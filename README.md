@@ -192,6 +192,7 @@ flowchart LR
 | `docs/` | `simple_run.md` (the step-by-step run), `evaluation.md` and the screenshots. |
 | `Dockerfile`, `docker-compose.yml`, `requirements*.txt`, `requirements.lock` | The image and the local stack. |
 | `.github/workflows/ci.yml` | CI. |
+| `CLAUDE.md`, `.claude/settings.json` | Shared instructions and permissions for Claude Code. Personal ones go into the git-ignored `CLAUDE.local.md` and `.claude/settings.local.json`. |
 
 ## Run locally
 

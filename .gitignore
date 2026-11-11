@@ -9,6 +9,10 @@
 .env
 .venv/
 
+# Personal Claude Code instructions and permissions (the shared ones are CLAUDE.md and .claude/settings.json)
+CLAUDE.local.md
+.claude/settings.local.json
+
 # macOS Finder metadata (anywhere in the tree)
 .DS_Store
 
