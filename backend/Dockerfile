@@ -12,7 +12,7 @@ COPY frontend/package.json frontend/package-lock.json frontend/.npmrc ./
 # .npmrc: min-release-age, ignore-scripts, no git or tarball dependencies.
 RUN npm ci --ignore-scripts
 COPY frontend/ ./
-RUN npm run typecheck && npm run lint && npm run test && npm run build
+RUN npm run typecheck && npm run lint && npm run test && npm run build && npm run check:dist
 
 FROM eclipse-temurin:25.0.5.1_2-jdk-noble@sha256:e1a6ad3d4280bd8c0e501c240b51c85534caf2322a2ae9156fc64ed263f3892f AS deps
 ENV GRADLE_USER_HOME=/opt/gradle-home

@@ -1,0 +1,15 @@
+{
+ "cached": false,
+ "email_sha256": "bfaef606e624ed8d045c17836947ba29ca467631cd09cb67b583d7d8565694ed",
+ "history_status": "skipped",
+ "indicators": [],
+ "input_type": "body_only",
+ "notes": [
+  "Body text only (no email headers): authentication, sender and history checks were skipped."
+ ],
+ "raise_reason": null,
+ "raised_from": null,
+ "score": 0,
+ "sender_domain": null,
+ "verdict": "likely_legitimate"
+}

@@ -1,0 +1,63 @@
+{
+ "cached": false,
+ "email_sha256": "fe9fbcac2e470628649228b5274360dcd31edfef34e0868657a3c877bb6a2e11",
+ "history_status": "skipped",
+ "indicators": [
+  {
+   "category": "links",
+   "evidence": [
+    "hxxp://198[.]51[.]100[.]23/secure/login"
+   ],
+   "id": "links.ip_host",
+   "reason": "A link points to a bare IP address instead of a domain name",
+   "weight": 30
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"dear customer\""
+   ],
+   "id": "wording.generic_greeting",
+   "reason": "Generic greeting instead of the recipient's name",
+   "weight": 30
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"verify ... password\""
+   ],
+   "id": "wording.credentials",
+   "reason": "Asks to verify an account or to enter a password",
+   "weight": 25
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"account ... suspended\"",
+    "\"will be suspended\"",
+    "\"suspicious activity\""
+   ],
+   "id": "wording.threat",
+   "reason": "Threats of suspension, closure or other trouble",
+   "weight": 15
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"within 24 hours\""
+   ],
+   "id": "wording.urgency",
+   "reason": "Urgent or time-pressure wording",
+   "weight": 10
+  }
+ ],
+ "input_type": "body_only",
+ "notes": [
+  "Body text only (no email headers): authentication, sender and history checks were skipped."
+ ],
+ "raise_reason": null,
+ "raised_from": null,
+ "score": 100,
+ "sender_domain": null,
+ "verdict": "phishing"
+}

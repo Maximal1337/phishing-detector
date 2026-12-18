@@ -1,0 +1,41 @@
+{
+ "cached": false,
+ "email_sha256": "7bd9978da19d83c538ef20d53b3c19bc242e403d45a26788375ff27688a2e71c",
+ "history_status": "ok",
+ "indicators": [
+  {
+   "category": "links",
+   "evidence": [
+    "click[.]esp[.]example[.]net forwards to www[.]example[.]org"
+   ],
+   "id": "links.redirect_param",
+   "reason": "A link passes through a redirect to another site",
+   "weight": 10
+  },
+  {
+   "category": "auth",
+   "evidence": [
+    "example[.]org"
+   ],
+   "id": "auth.dmarc_pass",
+   "reason": "DMARC passed for the From domain (not suspicious; the history check trusts it)",
+   "weight": 0
+  },
+  {
+   "category": "sender",
+   "evidence": [
+    "bounces go to example[.]net"
+   ],
+   "id": "sender.return_path_mismatch",
+   "reason": "The bounce address (Return-Path) is at another domain (common for mailing services too)",
+   "weight": 0
+  }
+ ],
+ "input_type": "email",
+ "notes": [],
+ "raise_reason": null,
+ "raised_from": null,
+ "score": 10,
+ "sender_domain": "example.org",
+ "verdict": "likely_legitimate"
+}

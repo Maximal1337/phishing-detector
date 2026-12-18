@@ -1,0 +1,52 @@
+{
+ "cached": false,
+ "email_sha256": "42905fa1346e7196ece8be03c6f6f0cb074508f6fe02c19d08d5094a2b481bc2",
+ "history_status": "ok",
+ "indicators": [
+  {
+   "category": "wording",
+   "evidence": [
+    "\"bank details\""
+   ],
+   "id": "wording.payment",
+   "reason": "Payment, invoice or money-transfer pressure",
+   "weight": 25
+  },
+  {
+   "category": "auth",
+   "evidence": [
+    "promo[.]example[.]net"
+   ],
+   "id": "auth.dmarc_pass",
+   "reason": "DMARC passed for the From domain (not suspicious; the history check trusts it)",
+   "weight": 0
+  },
+  {
+   "category": "sender",
+   "evidence": [
+    "replies go to example[.]org"
+   ],
+   "id": "sender.reply_to_mismatch",
+   "reason": "Replies would go to a different domain than the sender's",
+   "weight": 0
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"you have been selected\"",
+    "\"winner\"",
+    "\"claim your prize\""
+   ],
+   "id": "wording.prize",
+   "reason": "Prize, lottery or reward bait",
+   "weight": 0
+  }
+ ],
+ "input_type": "email",
+ "notes": [],
+ "raise_reason": null,
+ "raised_from": null,
+ "score": 25,
+ "sender_domain": "promo.example.net",
+ "verdict": "suspicious"
+}

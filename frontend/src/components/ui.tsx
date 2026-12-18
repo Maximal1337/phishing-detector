@@ -1,0 +1,187 @@
+// About ten hand-written components on Tailwind classes: no component or chart library. Bars are
+// SVG with width attributes, never style attributes, so CSP "default-src 'self'" holds (no inline styles at all).
+// Every server value is rendered as a text node.
+
+import { useId, useState, type DragEvent, type ReactNode } from "react";
+
+import type { Verdict } from "../api/types";
+import { verdictLabel } from "../lib/format";
+
+export function Button({ children, kind = "primary", type = "button", disabled, onClick }: {
+  children: ReactNode;
+  kind?: "primary" | "secondary";
+  type?: "button" | "submit";
+  disabled?: boolean;
+  onClick?: () => void;
+}) {
+  const look =
+    kind === "primary"
+      ? "bg-slate-900 text-white hover:bg-slate-700 disabled:bg-slate-400"
+      : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 disabled:text-slate-400";
+  return (
+    <button
+      type={type}
+      disabled={disabled}
+      onClick={onClick}
+      className={`rounded-md px-4 py-2 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 ${look}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function Card({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+      {title ? <h2 className="mb-3 text-base font-semibold text-slate-900">{title}</h2> : null}
+      {children}
+    </section>
+  );
+}
+
+const VERDICT_LOOK: Record<Verdict, { classes: string; icon: string }> = {
+  phishing: { classes: "bg-red-100 text-red-900 ring-red-300", icon: "✖" },
+  suspicious: { classes: "bg-amber-100 text-amber-900 ring-amber-300", icon: "!" },
+  likely_legitimate: { classes: "bg-emerald-100 text-emerald-900 ring-emerald-300", icon: "✓" },
+};
+
+/** Colour, an icon and the text: the verdict never depends on colour alone. */
+export function VerdictBadge({ verdict, large = false }: { verdict: Verdict; large?: boolean }) {
+  const look = VERDICT_LOOK[verdict];
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full font-semibold ring-1 ${look.classes} ${large ? "px-3 py-1 text-base" : "px-2 py-0.5 text-xs"}`}>
+      <span aria-hidden="true">{look.icon}</span>
+      {verdictLabel(verdict)}
+    </span>
+  );
+}
+
+export function Chip({ children, muted = false }: { children: ReactNode; muted?: boolean }) {
+  return (
+    <span className={`inline-block rounded px-1.5 py-0.5 font-mono text-xs ${muted ? "bg-slate-50 text-slate-500" : "bg-slate-100 text-slate-700"}`}>
+      {children}
+    </span>
+  );
+}
+
+export function Banner({ children, tone = "amber" }: { children: ReactNode; tone?: "amber" | "red" }) {
+  const look = tone === "amber" ? "border-amber-300 bg-amber-50 text-amber-950" : "border-red-300 bg-red-50 text-red-900";
+  return (
+    <div role="alert" className={`rounded-md border px-4 py-3 text-sm ${look}`}>
+      {children}
+    </div>
+  );
+}
+
+export function Tabs<T extends string>({ tabs, value, onChange, label }: {
+  tabs: { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+  label: string;
+}) {
+  return (
+    <div role="tablist" aria-label={label} className="mb-3 inline-flex rounded-md border border-slate-300 bg-slate-50 p-0.5">
+      {tabs.map((tab) => (
+        <button
+          key={tab.value}
+          type="button"
+          role="tab"
+          aria-selected={tab.value === value}
+          onClick={() => onChange(tab.value)}
+          className={`rounded px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 ${tab.value === value ? "bg-white font-medium text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+        >
+          {tab.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The score on a 0-100 bar, with ticks at 25 (suspicious) and 50 (phishing). */
+export function ScoreBar({ score }: { score: number }) {
+  const width = Math.max(0, Math.min(100, score)) * 3;
+  const fill = score >= 50 ? "fill-red-600" : score >= 25 ? "fill-amber-500" : "fill-emerald-600";
+  return (
+    <svg width="300" height="26" viewBox="0 0 300 26" role="img" aria-label={`Score ${score} of 100`} className="max-w-full">
+      <rect x="0" y="4" width="300" height="12" rx="3" className="fill-slate-200" />
+      <rect x="0" y="4" width={width} height="12" rx="3" className={fill} />
+      {[25, 50].map((tick) => (
+        <g key={tick}>
+          <line x1={tick * 3} x2={tick * 3} y1="1" y2="19" className="stroke-slate-600" strokeWidth="1" />
+          <text x={tick * 3} y="26" textAnchor="middle" className="fill-slate-500 text-[8px]">{tick}</text>
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+/** An indicator's weight as a small bar (the largest weight is 100 points). */
+export function WeightBar({ weight }: { weight: number }) {
+  return (
+    <svg width="80" height="8" viewBox="0 0 80 8" aria-hidden="true">
+      <rect x="0" y="0" width="80" height="8" rx="2" className="fill-slate-200" />
+      <rect x="0" y="0" width={Math.max(0, Math.min(100, weight)) * 0.8} height="8" rx="2" className="fill-slate-700" />
+    </svg>
+  );
+}
+
+/** Horizontal bars for counts: one row per label. */
+export function BarList({ rows, label }: { rows: { label: string; count: number }[]; label: string }) {
+  const most = Math.max(1, ...rows.map((row) => row.count));
+  return (
+    <table className="w-full text-sm" aria-label={label}>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.label}>
+            <th scope="row" className="w-40 py-0.5 pr-2 text-left font-mono text-xs font-normal text-slate-700">{row.label}</th>
+            <td className="py-0.5">
+              <svg width="200" height="12" viewBox="0 0 200 12" aria-hidden="true" className="max-w-full">
+                <rect x="0" y="1" width={(row.count / most) * 200} height="10" rx="2" className="fill-sky-700" />
+              </svg>
+            </td>
+            <td className="w-12 py-0.5 text-right tabular-nums text-slate-800">{row.count}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** A file picker that also takes a dropped file. */
+export function FileDrop({ file, onFile, accept }: { file: File | null; onFile: (file: File | null) => void; accept: string }) {
+  const id = useId();
+  const [over, setOver] = useState(false);
+  const drop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setOver(false);
+    onFile(event.dataTransfer.files[0] ?? null);
+  };
+  return (
+    <div
+      onDragOver={(event) => {
+        event.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={drop}
+      className={`rounded-md border-2 border-dashed p-6 text-center text-sm ${over ? "border-sky-600 bg-sky-50" : "border-slate-300 bg-slate-50"}`}
+    >
+      <label htmlFor={id} className="cursor-pointer font-medium text-sky-800 underline">
+        Choose an email file
+      </label>
+      <span className="text-slate-600"> or drop it here (.eml, .txt)</span>
+      <input
+        id={id}
+        type="file"
+        accept={accept}
+        className="sr-only"
+        onChange={(event) => onFile(event.target.files?.[0] ?? null)}
+      />
+      {file ? (
+        <p className="mt-3 text-slate-800">
+          Selected: <span className="font-mono">{file.name}</span> ({file.size.toLocaleString("en")} bytes)
+        </p>
+      ) : null}
+    </div>
+  );
+}

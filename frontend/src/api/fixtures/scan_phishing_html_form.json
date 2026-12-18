@@ -1,0 +1,52 @@
+{
+ "cached": false,
+ "email_sha256": "54422b63a8b14d61c61d38e6a615d32bb86d66bc82f1da08b1615d068b572a66",
+ "history_status": "ok",
+ "indicators": [
+  {
+   "category": "links",
+   "evidence": [
+    "1 password field(s) in the HTML"
+   ],
+   "id": "links.password_form",
+   "reason": "The email itself contains a password field",
+   "weight": 35
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"dear user\""
+   ],
+   "id": "wording.generic_greeting",
+   "reason": "Generic greeting instead of the recipient's name",
+   "weight": 30
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"sign in below\""
+   ],
+   "id": "wording.credentials",
+   "reason": "Asks to verify an account or to enter a password",
+   "weight": 25
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"will be closed\""
+   ],
+   "id": "wording.threat",
+   "reason": "Threats of suspension, closure or other trouble",
+   "weight": 15
+  }
+ ],
+ "input_type": "email",
+ "notes": [
+  "No Authentication-Results header: SPF, DKIM and DMARC were not checked (treated as neutral)."
+ ],
+ "raise_reason": null,
+ "raised_from": null,
+ "score": 100,
+ "sender_domain": "helpdesk.example.net",
+ "verdict": "phishing"
+}

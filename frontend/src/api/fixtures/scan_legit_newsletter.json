@@ -1,0 +1,23 @@
+{
+ "cached": false,
+ "email_sha256": "0fd0d589f22eb01627372bf0fae7bcc4cc1fc03f238e1e1723694dcbce5e69f6",
+ "history_status": "ok",
+ "indicators": [
+  {
+   "category": "auth",
+   "evidence": [
+    "example[.]org"
+   ],
+   "id": "auth.dmarc_pass",
+   "reason": "DMARC passed for the From domain (not suspicious; the history check trusts it)",
+   "weight": 0
+  }
+ ],
+ "input_type": "email",
+ "notes": [],
+ "raise_reason": null,
+ "raised_from": null,
+ "score": 0,
+ "sender_domain": "example.org",
+ "verdict": "likely_legitimate"
+}

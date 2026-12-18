@@ -1,0 +1,32 @@
+{
+ "cached": false,
+ "email_sha256": "726a9a4fbb59764531700c7435b81d4e3ff61cee57983268e25d9a2979637daf",
+ "history_status": "ok",
+ "indicators": [
+  {
+   "category": "links",
+   "evidence": [
+    "\"open document\""
+   ],
+   "id": "links.cta_text",
+   "reason": "A link's text asks to sign in, verify or open a document",
+   "weight": 10
+  },
+  {
+   "category": "auth",
+   "evidence": [
+    "docs[.]example[.]com"
+   ],
+   "id": "auth.dmarc_pass",
+   "reason": "DMARC passed for the From domain (not suspicious; the history check trusts it)",
+   "weight": 0
+  }
+ ],
+ "input_type": "email",
+ "notes": [],
+ "raise_reason": null,
+ "raised_from": null,
+ "score": 10,
+ "sender_domain": "docs.example.com",
+ "verdict": "likely_legitimate"
+}

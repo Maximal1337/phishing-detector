@@ -1,0 +1,96 @@
+{
+ "cached": false,
+ "email_sha256": "42e6fa99a14d47cbdf7fa9b4832bff0cf61532068f4f44fb6207a6c7e25198af",
+ "history_status": "ok",
+ "indicators": [
+  {
+   "category": "links",
+   "evidence": [
+    "hxxp://203[.]0[.]113[.]45:8080/examplebank/verify"
+   ],
+   "id": "links.ip_host",
+   "reason": "A link points to a bare IP address instead of a domain name",
+   "weight": 30
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"dear customer\""
+   ],
+   "id": "wording.generic_greeting",
+   "reason": "Generic greeting instead of the recipient's name",
+   "weight": 30
+  },
+  {
+   "category": "auth",
+   "evidence": [
+    "dmarc=fail"
+   ],
+   "id": "auth.dmarc_fail",
+   "reason": "DMARC failed: the From domain is probably spoofed",
+   "weight": 25
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"confirm ... identity\""
+   ],
+   "id": "wording.credentials",
+   "reason": "Asks to verify an account or to enter a password",
+   "weight": 25
+  },
+  {
+   "category": "auth",
+   "evidence": [
+    "spf=fail"
+   ],
+   "id": "auth.spf_fail",
+   "reason": "SPF failed: the sending server isn't allowed to send for that domain",
+   "weight": 15
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"card ... locked\"",
+    "\"unauthorized activity\""
+   ],
+   "id": "wording.threat",
+   "reason": "Threats of suspension, closure or other trouble",
+   "weight": 15
+  },
+  {
+   "category": "links",
+   "evidence": [
+    "hxxp://203[.]0[.]113[.]45:8080/examplebank/verify"
+   ],
+   "id": "links.nonstandard_port",
+   "reason": "A link uses an unusual port number",
+   "weight": 0
+  },
+  {
+   "category": "sender",
+   "evidence": [
+    "replies go to example[.]net"
+   ],
+   "id": "sender.reply_to_mismatch",
+   "reason": "Replies would go to a different domain than the sender's",
+   "weight": 0
+  },
+  {
+   "category": "sender",
+   "evidence": [
+    "bounces go to example[.]net"
+   ],
+   "id": "sender.return_path_mismatch",
+   "reason": "The bounce address (Return-Path) is at another domain (common for mailing services too)",
+   "weight": 0
+  }
+ ],
+ "input_type": "email",
+ "notes": [],
+ "raise_reason": null,
+ "raised_from": null,
+ "score": 100,
+ "sender_domain": "examplebank.test",
+ "verdict": "phishing"
+}

@@ -1,0 +1,69 @@
+{
+ "cached": false,
+ "email_sha256": "14ac3a6f8b664a6ad466361c1685dace112013db5ad7e093dd5a884ee0c55e0e",
+ "history_status": "ok",
+ "indicators": [
+  {
+   "category": "sender",
+   "evidence": [
+    "name claims examplebank",
+    "sender domain news[.]example[.]net"
+   ],
+   "id": "sender.brand_mismatch",
+   "reason": "The display name names a brand, but the mail doesn't come from that brand's domain",
+   "weight": 30
+  },
+  {
+   "category": "links",
+   "evidence": [
+    "hxxp://xn--exmplebank-0qi[.]test/statement"
+   ],
+   "id": "links.punycode",
+   "reason": "A link uses an international (punycode) domain, a common disguise",
+   "weight": 20
+  },
+  {
+   "category": "links",
+   "evidence": [
+    "xn--exmplebank-0qi[.]test looks like examplebank[.]test"
+   ],
+   "id": "links.lookalike_domain",
+   "reason": "A link goes to a domain that imitates a known brand",
+   "weight": 15
+  },
+  {
+   "category": "links",
+   "evidence": [
+    "\"view statement\""
+   ],
+   "id": "links.cta_text",
+   "reason": "A link's text asks to sign in, verify or open a document",
+   "weight": 10
+  },
+  {
+   "category": "links",
+   "evidence": [
+    "names examplebank, links go elsewhere"
+   ],
+   "id": "links.brand_link_mismatch",
+   "reason": "The email names a brand, but none of its links goes to that brand",
+   "weight": 5
+  },
+  {
+   "category": "auth",
+   "evidence": [
+    "news[.]example[.]net"
+   ],
+   "id": "auth.dmarc_pass",
+   "reason": "DMARC passed for the From domain (not suspicious; the history check trusts it)",
+   "weight": 0
+  }
+ ],
+ "input_type": "email",
+ "notes": [],
+ "raise_reason": null,
+ "raised_from": null,
+ "score": 80,
+ "sender_domain": "news.example.net",
+ "verdict": "phishing"
+}

@@ -1,0 +1,59 @@
+{
+ "cached": false,
+ "email_sha256": "9eca96a27eb7c828a8aea0d4d2b8e7a27fd21ab505a02355a772d6d066235638",
+ "history_status": "ok",
+ "indicators": [
+  {
+   "category": "attach",
+   "evidence": [
+    "invoice_4471.pdf.exe"
+   ],
+   "id": "attach.executable",
+   "reason": "An attachment is a program or script",
+   "weight": 40
+  },
+  {
+   "category": "attach",
+   "evidence": [
+    "invoice_4471.pdf.exe"
+   ],
+   "id": "attach.double_extension",
+   "reason": "An attachment disguises its real type (double extension or right-to-left trick)",
+   "weight": 35
+  },
+  {
+   "category": "attach",
+   "evidence": [
+    "invoice_4471.pdf.exe declared as application/pdf"
+   ],
+   "id": "attach.type_mismatch",
+   "reason": "An attachment is declared as a harmless type but its name says otherwise",
+   "weight": 25
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"outstanding balance\""
+   ],
+   "id": "wording.payment",
+   "reason": "Payment, invoice or money-transfer pressure",
+   "weight": 25
+  },
+  {
+   "category": "auth",
+   "evidence": [
+    "spf=softfail"
+   ],
+   "id": "auth.spf_softfail",
+   "reason": "SPF soft-failed: the sending server is probably not allowed",
+   "weight": 5
+  }
+ ],
+ "input_type": "email",
+ "notes": [],
+ "raise_reason": null,
+ "raised_from": null,
+ "score": 100,
+ "sender_domain": "billing.example.net",
+ "verdict": "phishing"
+}

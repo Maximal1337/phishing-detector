@@ -1,0 +1,89 @@
+{
+ "cached": false,
+ "email_sha256": "7a2dacb8e4f9f5d9d24d070c907f5504ef68d903a1190d36d07361c4ea6d2c88",
+ "history_status": "ok",
+ "indicators": [
+  {
+   "category": "sender",
+   "evidence": [
+    "examp1ebank[.]test looks like examplebank[.]test"
+   ],
+   "id": "sender.lookalike_domain",
+   "reason": "The sender domain imitates a known brand domain",
+   "weight": 35
+  },
+  {
+   "category": "sender",
+   "evidence": [
+    "name claims examplebank",
+    "sender domain examp1ebank[.]test"
+   ],
+   "id": "sender.brand_mismatch",
+   "reason": "The display name names a brand, but the mail doesn't come from that brand's domain",
+   "weight": 30
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"verify ... account\""
+   ],
+   "id": "wording.credentials",
+   "reason": "Asks to verify an account or to enter a password",
+   "weight": 25
+  },
+  {
+   "category": "links",
+   "evidence": [
+    "examp1ebank[.]test looks like examplebank[.]test"
+   ],
+   "id": "links.lookalike_domain",
+   "reason": "A link goes to a domain that imitates a known brand",
+   "weight": 15
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"will be suspended\"",
+    "\"unusual sign-in attempt\"",
+    "\"unusual sign-in\""
+   ],
+   "id": "wording.threat",
+   "reason": "Threats of suspension, closure or other trouble",
+   "weight": 15
+  },
+  {
+   "category": "links",
+   "evidence": [
+    "text shows examplebank[.]test, link goes to examp1ebank[.]test"
+   ],
+   "id": "links.text_href_mismatch",
+   "reason": "A link's text shows one domain but the link goes to another",
+   "weight": 10
+  },
+  {
+   "category": "wording",
+   "evidence": [
+    "\"within 24 hours\""
+   ],
+   "id": "wording.urgency",
+   "reason": "Urgent or time-pressure wording",
+   "weight": 10
+  },
+  {
+   "category": "auth",
+   "evidence": [
+    "examp1ebank[.]test"
+   ],
+   "id": "auth.dmarc_pass",
+   "reason": "DMARC passed for the From domain (not suspicious; the history check trusts it)",
+   "weight": 0
+  }
+ ],
+ "input_type": "email",
+ "notes": [],
+ "raise_reason": null,
+ "raised_from": null,
+ "score": 100,
+ "sender_domain": "examp1ebank.test",
+ "verdict": "phishing"
+}

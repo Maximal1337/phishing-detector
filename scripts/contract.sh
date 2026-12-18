@@ -9,6 +9,8 @@
 #   scripts/contract.sh java       Java integration tests, then contract suite, differential (legacy against Java, with
 #                                  and without a cache), shared state, faults, smoke and logs: the Spring Boot API
 #   scripts/contract.sh load       load_test.py at 10 and 50 threads against legacy and java (local numbers only)
+#   scripts/contract.sh fixtures   the contract suite against java, then its recorded responses into
+#                                  frontend/src/api/fixtures (the UI's type-guard tests read them)
 #   scripts/contract.sh all        pytest, legacy, java
 #   scripts/contract.sh down       remove the test stacks and their volume
 #
@@ -220,13 +222,25 @@ cmd_load() {
     done
 }
 
+cmd_fixtures() {
+    build api runner
+    "${COMPOSE[@]}" up -d --wait api >/dev/null
+    say "contract suite against java, recording its responses"
+    runner -e TARGET_URL=http://api:8000 -e TARGET_KIND=java contract_tests/test_contract.py
+    rm -f frontend/src/api/fixtures/*.json
+    mkdir -p frontend/src/api/fixtures
+    "${COMPOSE[@]}" run --rm -T runner tar -C /results/fixtures/java -cf - . | tar -C frontend/src/api/fixtures -xf -
+    say "fixtures: $(ls frontend/src/api/fixtures | wc -l) files in frontend/src/api/fixtures"
+}
+
 case "${1:-}" in
     pytest) trap down EXIT; cmd_pytest ;;
     legacy) trap down EXIT; cmd_legacy ;;
     java) trap down EXIT; cmd_java ;;
     load) trap down EXIT; cmd_load ;;
+    fixtures) trap down EXIT; cmd_fixtures ;;
     all) trap down EXIT; cmd_pytest; cmd_legacy; cmd_java ;;
     down) down ;;
-    *) echo "usage: $0 pytest|legacy|java|load|all|down" >&2; exit 2 ;;
+    *) echo "usage: $0 pytest|legacy|java|load|fixtures|all|down" >&2; exit 2 ;;
 esac
 say "done: $1"
