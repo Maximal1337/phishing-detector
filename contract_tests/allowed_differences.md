@@ -2,13 +2,14 @@
 
 These are the only differences the contract suite and the differential run accept between `legacy` (the Flask app on
 `main`) and `java` (the Spring Boot API). Any other difference is a bug, or a question for the project owner. The same
-list is in the README, under "Assumptions". Approved as a set by the project owner.
+table is in the README, under "Phase 1: intended differences from the Flask app" (in "Assumptions"), and
+`tests/test_allowed_differences.py` checks that the two tables are identical. Approved as a set by the project owner.
 
 | # | Difference | Where the suite checks it |
 |---|---|---|
-| 1 | 404, 405, 500 and malformed-multipart errors return JSON `{"error": ...}` instead of Werkzeug's HTML page. | `test_contract.py` (`assert_error_body`), `test_differential.py` (an HTML error on the legacy side against a JSON error on the Java side) |
+| 1 | 404, 405 and 500 errors return JSON `{"error": ...}` instead of Werkzeug's HTML page. | `test_contract.py` (`assert_error_body`), `test_differential.py` (an HTML error on the legacy side against a JSON error on the Java side) |
 | 2 | The JSON byte format differs: Jackson doesn't sort keys or escape non-ASCII. The parsed JSON is identical. | every comparison is of parsed JSON |
-| 3 | A new failure mode: the detector being down or slow gives 503 `{"error": "the analysis service is unavailable"}` within about 11 s; a crash in the rules gives a JSON 500 `{"error": "the analysis failed"}`. | `test_faults.py` (`detector_stopped`, `slow_input`) |
+| 3 | A new failure mode: the detector being down or slow gives 503 `{"error": "the analysis service is unavailable"}` within about 11 s; a crash in the rules gives a JSON 500 `{"error": "the analysis failed"}`. | `test_faults.py` (`detector_stopped`, `slow_input`), `test_contract.py` (`test_a_crash_in_the_rules_is_500_with_the_security_headers`) |
 | 4 | Pasted text over 500,000 bytes (a multipart `text` field) gets 413 `{"error": "pasted text is larger than 500 KB"}` instead of the misleading `upload is larger than 1024 KB`. | `test_contract.py` (`assert_too_large(pasted=True)`) |
 | 5 | More than 10 multipart parts gives 413 (Flask allows 1,000). | Java unit tests |
 | 6 | `X-Request-Id` is echoed only if it matches `^[A-Za-z0-9._-]{1,64}$`; otherwise a new 32-hex id replaces it. | `test_contract.py` (`test_request_ids_are_echoed_when_valid`) |
@@ -19,11 +20,16 @@ list is in the README, under "Assumptions". Approved as a set by the project own
 | 11 | `AUTH_SECRET_ARN` or `DB_SECRET_ARN` makes the API refuse to start, until the AWS track adds the Secrets Manager provider. | Java unit tests |
 | 12 | Log lines gain `ts` and `level`; there are new events; framework lines use `event: spring` instead of `gunicorn`. | `check_logs.py` |
 | 13 | A history `limit` with surrounding whitespace, underscores or non-ASCII digits falls back to 20 (Python's `int()` accepts them; Java's parser doesn't). | `test_contract.py` (`test_history_limit_that_only_python_parses`) |
+| 14 | `/history` and `/dashboard` serve the new UI (200 with `index.html`) after auth; the Flask app gives 404. | `test_contract.py` (`test_the_ui_pages`, both apps) |
+| 15 | With the database paused, the Java API answers a scan with the cautious verdict in about 6 s; the Flask app hangs for more than 30 s (the contract suite pins that hang: a scan with a 15 s client timeout times out). | `test_faults.py` (phase `db_paused`: `test_database_paused_a_flask_scan_hangs` on Flask, `test_database_down_gives_the_cautious_verdict_and_caches_nothing` on Java) |
+| 16 | After the first Valkey error in a scan, the scan's other cache calls are skipped (so fewer `cache_failed` lines; it is what keeps a cache outage under 5 s per scan). The domain's reputation mark is then not read in that scan: if the database fails too, the verdict is raised where the Flask app could still flag the domain from the mark. | `test_faults.py` (phases `cache_paused` and `cache_stopped`: `test_cache_down_gives_the_same_verdicts_quickly`, `test_cache_down_the_history_still_flags_a_domain`; under 5 s on Java), Java unit tests |
+| 17 | The new UI: Paste and Upload tabs, only the open tab is scanned, plus the History and Dashboard pages. | the UI's tests (`frontend/src/pages/pages.test.tsx`, Vitest, run in the API image's build), not the contract suite |
+| 18 | A request with both `Transfer-Encoding: chunked` and `Content-Length` is read by its chunks (Tomcat drops the `Content-Length` before the API sees it), answered, and its connection closed; gunicorn refuses it with 400. | `test_contract.py` (`test_transfer_encoding_chunked_with_a_content_length`, `test_after_chunked_with_a_content_length_the_connection_is_closed`, both apps) |
+| 19 | A body shorter than its Content-Length (the client stops sending) gets 400 from Tomcat, where the Flask app parses the bytes that came. | `test_contract.py` (`test_a_body_shorter_than_its_content_length`, both apps) |
 
 ## Not differences (Flask's behaviour, which the Java API mirrors)
 
-Observed on the Flask app on 2026-12-18 and pinned by the contract suite (they differ from values first written in
-the plan):
+Observed on the Flask app on 2026-12-18 and pinned by the contract suite:
 
 - A whole multipart body of exactly 1,048,576 bytes is refused with 413, like 1,048,577; the largest accepted is
   1,048,575 bytes (Werkzeug's multipart parser stops at the limit itself).
@@ -31,14 +37,22 @@ the plan):
   request limit: a `text` field of more than 500,000 bytes is accepted there, and a body of 1,048,576 bytes too.
 - The Basic scheme name is case-insensitive; base64 must be strict (no missing padding, no extra spaces); the
   credentials must be UTF-8; the user name ends at the first colon.
+- A repeated `Host` or `Content-Length` header gets 400 from the HTTP server itself (gunicorn on the Flask app,
+  Tomcat on the API), before the app runs; neither answer is the app's JSON or carries its headers. A repeated
+  `Content-Type` gets 400 on both too, before auth (gunicorn's page on the Flask app, JSON on the API).
 - An empty file part with a filename wins over the `text` field, so the request is "empty" (400).
+- A malformed multipart body (no boundary parameter, no closing boundary, or a part without
+  `Content-Disposition`) is read as an empty form, so the scan gets the same 400 JSON as an empty request.
 
 ## Kept for parity, named as known issues in the README
 
 Fixed in the detector-hardening task right after phase 1:
 
 - the bracketed-URL crash (`phishing_detector/checks/links.py`): a 500 on both apps;
-- the quadratic regular expressions (README, "Known issues"): in the Java stack bounded to one detector process
-  and 10 s;
+- the quadratic regular expressions (README, "Known limitations before production"): in the Java stack bounded to one
+  detector process and 10 s;
 - forged `Authentication-Results` headers being trusted;
-- an outage-raised verdict stored as a trusted flag.
+- an outage-raised verdict stored as a trusted flag;
+- a chunked urlencoded text larger than 1 MiB is not refused, and only its first 1,048,576 bytes are checked
+  (Werkzeug's LimitedStream on the Flask app, a bounded read on the API; `test_contract.py`,
+  `test_chunked_urlencoded_bodies_over_1_mib`).

@@ -4,9 +4,11 @@
 #
 #   scripts/ci_local.sh
 #
+# Needs: Docker with buildx, Python 3.13 as `python` (or set PYTHON), gitleaks v8.30.1 on PATH, sha256sum and curl.
+#
 # What it can't prove: ci.yml's own syntax and the Actions' behaviour; the runner's tool versions (ubuntu-latest);
 # Linux file modes on a Linux checkout (it checks the modes recorded in git instead); the gitleaks job's image (the
-# local gitleaks binary runs instead); the terraform and checkov jobs, which this branch doesn't change.
+# local gitleaks binary runs instead); the terraform and checkov jobs, which phase 1 doesn't change.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
@@ -27,8 +29,10 @@ echo "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8  backend/
 step "gitleaks: the whole history (local binary)"
 gitleaks git --redact --no-banner .
 
-step "backend: the image's test stage (UI checks, Java unit tests)"
-docker build --platform linux/amd64 --provenance=false --sbom=false -f backend/Dockerfile --target test .
+step "backend: the image's build stage (UI checks, Java unit tests, the jar)"
+# The build stage needs the web stage (the UI's checks) and the test stage (the Java unit tests); --target test alone
+# would skip the UI's checks, because BuildKit builds only the stages a target needs.
+docker build --platform linux/amd64 --provenance=false --sbom=false -f backend/Dockerfile --target build .
 
 step "images: api, detector and legacy with the EC2 flags and nothing else running"
 # Other host ports than the dev stack's 8000, so a running dev stack doesn't matter.

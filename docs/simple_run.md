@@ -107,7 +107,9 @@ Windows: `source .venv/Scripts/activate`.
 pip install --require-hashes -r requirements.lock -r requirements-dev.lock
 ```
 
-Every package comes with its hash from the lock files. Took 56 s on Windows (with the earlier unlocked file).
+Every package comes with its hash from the lock files. On Windows pip also installs `colorama` and `tzdata`, which
+pytest and psycopg need only there: `requirements-dev.lock` pins them for Windows alone (marker
+`sys_platform == "win32"`). This locked install has not been timed on Windows yet.
 
 ```bash
 which python aws terraform docker
@@ -119,9 +121,11 @@ which python aws terraform docker
 python -m pytest -q
 ```
 
-Expected: `318 passed, 10 skipped`, in about 6 s (measured 2026-12-18 in the Python 3.13 image). The 10 skipped are
-the PostgreSQL tests, which need `TEST_DATABASE_URL`; `bash scripts/contract.sh pytest` runs all of them in Docker,
-PostgreSQL included (`328 passed`).
+Expected: `385 passed, 10 skipped`, in about 30 s (measured 2026-12-18 on Windows with Python 3.13 and git on the
+PATH). The 10 skipped are the PostgreSQL tests, which need `TEST_DATABASE_URL`. `bash scripts/contract.sh pytest` runs
+the suites in Docker with PostgreSQL: `358 passed, 4 skipped` there, because the test image has no git, no README and no
+`backend/` (the tests of `check_repo.py`, of the differences table, of the Werkzeug case file and of the trusted
+expression skip there; CI's tests job runs them).
 
 ## 3. Local stack with docker compose (optional)
 
@@ -539,7 +543,7 @@ design: the `AWSServiceRoleForAutoScaling` service-linked role and the empty loc
   Wait until `curl -s "$URL/healthz"` prints `{"status":"ok"}`, then run the smoke test again.
 - **`build_push.sh` says "uncommitted changes".** It refuses to build when the working tree differs from the commit,
   so the image tag always names the code inside. `git status --porcelain` shows what differs. macOS `.DS_Store` files
-  are ignored by `.gitignore`. Don't run "Updating the dependency lock" from the README unless you changed
-  `requirements.txt`: it rewrites `requirements.lock`.
+  are ignored by `.gitignore`. Don't run "Updating the dependency locks" from the README unless you changed a
+  dependency: it rewrites the lock files.
 - **The foundation apply fails on the secret's name** right after a destroy with the same prefix. Secrets Manager
   finishes the deletion in the background; run the apply again a little later.

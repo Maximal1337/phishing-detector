@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# CI job "images", and scripts/ci_local.sh: build one image and start it with the EC2 flags (read-only root, /tmp in
-# memory, no capabilities, no privilege gain, user 10001) and with no database, cache or detector. /healthz must
-# answer exactly {"status":"ok"} and Docker's health status must become healthy.
+# CI job "images", and scripts/ci_local.sh: build one image, check that its own user is 10001 (EC2 passes no --user),
+# and start it with the EC2 flags (read-only root, /tmp in memory, no capabilities, no privilege gain) and with no
+# database, cache or detector. /healthz must answer exactly {"status":"ok"} and Docker's health status must become
+# healthy.
 #
 #   scripts/ci_image_check.sh <name> <dockerfile> <container port>     (HOST_PORT overrides the published port)
 set -euo pipefail
@@ -16,9 +17,19 @@ image="phishdet-ci-$name:ci"
 container="phishdet-ci-$name"
 
 docker build --platform linux/amd64 --provenance=false --sbom=false --build-arg APP_VERSION=ci -f "$dockerfile" -t "$image" .
+
+# EC2 runs the image with no --user, so an image that lost its USER line would run as root there.
+user=$(docker image inspect -f '{{.Config.User}}' "$image")
+if [[ $user != 10001 ]]; then
+    echo "$name: the image's user is '$user', not 10001" >&2
+    exit 1
+fi
+
+# A container left by an aborted run would block the name; the trap is set before the run, so it cleans up either way.
+docker rm -f "$container" >/dev/null 2>&1 || true
+trap 'docker logs "$container" 2>&1 | tail -n 20 || true; docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
 docker run -d --name "$container" -p "127.0.0.1:$host_port:$port" --read-only --tmpfs /tmp --cap-drop ALL \
-    --security-opt no-new-privileges --user 10001 "$image" >/dev/null
-trap 'docker logs "$container" 2>&1 | tail -n 20; docker rm -f "$container" >/dev/null' EXIT
+    --security-opt no-new-privileges "$image" >/dev/null
 
 body=""
 for _ in $(seq 60); do

@@ -76,8 +76,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # Built as scripts/build_push.sh builds (no push), then started with the EC2 flags and no
-      # database, cache or detector: /healthz must be exactly {"status":"ok"} and the container healthy.
+      # Built as scripts/build_push.sh builds (no push); the image's own user must be 10001, because EC2
+      # passes no --user. Then started with the EC2 flags (read-only root, /tmp in memory, no capabilities,
+      # no privilege gain) and no database, cache or detector: /healthz must be exactly {"status":"ok"}
+      # and the container healthy.
       - name: Build, start and check
         env:
           NAME: ${{ matrix.name }}
@@ -93,10 +95,11 @@ jobs:
         with:
           persist-credentials: false
 
-      # The UI's checks (npm ci without scripts, tsc, ESLint, Vitest, the build and its CSP check) and the
-      # Java unit tests, all inside the image's build stages.
-      - name: Build the test stage
-        run: docker build --platform linux/amd64 --provenance=false --sbom=false -f backend/Dockerfile --target test .
+      # The build stage needs the web stage (npm ci without scripts, tsc, ESLint, Vitest, the build and its
+      # CSP check) and the test stage (the Java unit tests), and stops before the runtime image. BuildKit
+      # builds only the stages a target needs, so --target test alone would skip the UI's checks.
+      - name: UI checks and Java unit tests (the build stage)
+        run: docker build --platform linux/amd64 --provenance=false --sbom=false -f backend/Dockerfile --target build .
 
   integration:
     runs-on: ubuntu-latest
@@ -108,7 +111,8 @@ jobs:
 
       # compose.test.yml (project phishdet-test): the Python suites, the Java integration tests, the contract
       # suite against Flask and Java, the differential, shared-state and fault runs, smoke and the log checks.
-      # On a failure the script prints the services' last log lines (JSON, ids and class names only).
+      # On a failure the script prints the services' last log lines (the apps' are JSON lines without email
+      # content).
       - name: scripts/contract.sh all
         env:
           CONTRACT_LOGS_ON_FAILURE: "1"
@@ -121,13 +125,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole history, origin/main included: check_repo.py reads the commit messages since main.
+          fetch-depth: 0
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
-      # Every FROM and image: pinned by digest, every uses: by a 40-hex SHA, script modes and line endings.
-      - name: Pins, modes and line endings
+      # Every image pinned by digest (each FROM, each image: in compose files and workflows, each image a
+      # workflow passes to docker run), every uses: by a 40-hex SHA, script modes, line endings, and no
+      # references to private working notes in tracked files or the branch's commit messages.
+      - name: Pins, modes, line endings and note references
         run: python scripts/check_repo.py
 
       # Every pinned release is at least 7 days old, by the registries' own dates.
