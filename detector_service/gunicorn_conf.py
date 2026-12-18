@@ -8,9 +8,9 @@ import logging
 import os
 
 bind = "0.0.0.0:8080"  # reachable only on the compose network `backend`, which has no route out
-# Sync workers: one request per process. A slow input (the quadratic patterns, README "Known issues") stalls one
-# process, and gunicorn kills a worker stuck longer than `timeout`; the API's read timeout (11 s) is longer, so the
-# kill, not the client, ends the work and nothing is left running.
+# Sync workers: one request per process. A slow input (the quadratic patterns, README "Known limitations before
+# production") stalls one process, and gunicorn kills a worker stuck longer than `timeout`; the API's read timeout
+# (11 s) is longer, so the kill, not the client, ends the work and nothing is left running.
 worker_class = "sync"
 workers = int(os.environ.get("DETECTOR_WORKERS", "4"))
 timeout = 10

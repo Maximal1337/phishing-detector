@@ -2,7 +2,8 @@
 
     POST /internal/v1/analysis  the raw email bytes (application/octet-stream) -> {"rules_version", "static"}
     POST /internal/v1/verdict   {"rules_version", "static", "facts": {"history": H}} -> {"rules_version", "result"}
-                                H: {"status": "ok", "trusted_flags": 0..5} | {"status": "unavailable"} | {"status": "skipped"}
+                                H: {"status": "ok", "trusted_flags": n} (any integer n >= 0) | {"status": "unavailable"}
+                                   | {"status": "skipped"}
     GET  /internal/v1/version   {"rules_version", "trusted_signals", "python"}
     GET  /healthz               {"status": "ok"}
 
@@ -31,9 +32,13 @@ from phishing_detector.models import StaticAnalysis
 from phishing_detector.scoring import analyze_static, finish
 from phishing_detector.version import rules_version as current_rules_version
 
-MAX_BODY_BYTES = 1024 * 1024  # the API sends at most 1 MiB of email; the static JSON of such an email stays far below
-MAX_TRUSTED_FLAGS = 5  # the API reads at most FLAG_SHAS flags (webapp/storage.py)
-REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+# The request limit, for both POST routes. The API sends at most a 1 MiB email, except for a pasted multipart text
+# field: up to 500,000 bytes, but each invalid UTF-8 byte comes back as U+FFFD (3 bytes) once decoded, so up to
+# 1,500,000 bytes, as the web app analyses it. 2 MiB covers that with a margin. /verdict's body is the static JSON,
+# far below either limit.
+MAX_BODY_BYTES = 2 * 1024 * 1024
+# The whole value must match (fullmatch): a trailing newline is not part of an id.
+REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 _log_lock = threading.Lock()
 
@@ -77,7 +82,8 @@ def history_store(facts, static: StaticAnalysis):
     status = history.get("status")
     if status == "ok":
         count = history.get("trusted_flags")
-        if type(count) is not int or not 0 <= count <= MAX_TRUSTED_FLAGS:
+        # Any count, as the web app reads a reputation mark of any length; not a bool, a float or a negative number.
+        if type(count) is not int or count < 0:
             raise ApiError(400, "bad_request")
         return _Flags(count)
     if status == "unavailable":
@@ -98,7 +104,7 @@ def create_app(*, rules_version: str | None = None) -> Flask:
     @app.before_request
     def start():
         given = request.headers.get("X-Request-Id", "")
-        g.request_id = given if REQUEST_ID.match(given) else uuid.uuid4().hex
+        g.request_id = given if REQUEST_ID.fullmatch(given) else uuid.uuid4().hex
         g.started = time.perf_counter()
 
     @app.after_request

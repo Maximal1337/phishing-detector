@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 
 import pytest
@@ -77,16 +78,28 @@ def test_analysis_errors(client):
     response = _analysis(client, b"x" * (MAX_BODY_BYTES + 1))
     assert (response.status_code, response.get_json()) == (413, {"error": "too_large"})
     assert _analysis(client, b"x" * MAX_BODY_BYTES).status_code == 200
+    response = client.post("/internal/v1/verdict", data=b"x" * (MAX_BODY_BYTES + 1), content_type="application/json")
+    assert (response.status_code, response.get_json()) == (413, {"error": "too_large"})  # the limit is global
     assert client.get("/internal/v1/analysis").status_code == 405
     assert client.get("/internal/v1/nope").get_json() == {"error": "not_found"}
 
 
 def test_a_crash_in_the_rules_is_a_json_500_with_the_class_only(client, capsys):
-    raw = make_email(text="Please log in at http://[bad/login today.\n")  # urlsplit raises ValueError (README, known issues)
+    raw = make_email(text="Please log in at http://[bad/login today.\n")  # urlsplit raises ValueError, kept for parity (README)
     response = _analysis(client, raw)
     assert (response.status_code, response.get_json()) == (500, {"error": "analysis_failed", "error_class": "ValueError"})
     failed = [json.loads(line) for line in capsys.readouterr().out.splitlines() if '"analysis_failed"' in line]
     assert failed and set(failed[0]) == {"event", "error", "request_id"} and failed[0]["error"] == "ValueError"
+
+
+def test_a_pasted_field_of_invalid_utf8_fits_once_decoded(client):
+    # The API decodes a 500,000-byte multipart text field and encodes it again: each invalid byte becomes U+FFFD,
+    # 3 bytes, so the detector gets up to 1,500,000 bytes, as the web app analyses them.
+    raw = (b"\xff" * 500_000).decode("utf-8", "replace").encode("utf-8")
+    assert len(raw) == 1_500_000 and len(raw) < MAX_BODY_BYTES
+    response = _analysis(client, raw)
+    assert response.status_code == 200
+    assert response.get_json() == {"rules_version": rules_version(), "static": analyze_static(raw).to_dict()}
 
 
 # --- /verdict ----------------------------------------------------------------------------------------------------
@@ -95,6 +108,7 @@ FACTS = {
     "ok0": ({"status": "ok", "trusted_flags": 0}, lambda: _Count(0)),
     "ok1": ({"status": "ok", "trusted_flags": 1}, lambda: _Count(1)),
     "ok5": ({"status": "ok", "trusted_flags": 5}, lambda: _Count(5)),
+    "ok7": ({"status": "ok", "trusted_flags": 7}, lambda: _Count(7)),  # a mark of any length counts, as in the web app
     "unavailable": ({"status": "unavailable"}, lambda: _Down()),
     "skipped": ({"status": "skipped"}, lambda: None),
 }
@@ -133,22 +147,27 @@ def test_verdict_errors(client):
         response = _verdict(client, {"rules_version": rules_version(), "static": static, "facts": ok})
         assert (response.status_code, response.get_json()) == (422, {"error": "bad_static"}), static
     for facts in (None, {}, {"history": "ok"}, {"history": {"status": "maybe"}}, {"history": {"status": "ok"}},
-                  {"history": {"status": "ok", "trusted_flags": 6}}, {"history": {"status": "ok", "trusted_flags": -1}},
-                  {"history": {"status": "ok", "trusted_flags": True}}, {"history": {"status": "ok", "trusted_flags": "1"}}):  # fmt: skip
+                  {"history": {"status": "ok", "trusted_flags": -1}}, {"history": {"status": "ok", "trusted_flags": True}},
+                  {"history": {"status": "ok", "trusted_flags": "1"}}, {"history": {"status": "ok", "trusted_flags": 1.0}},
+                  {"history": {"status": "ok", "trusted_flags": None}}):  # fmt: skip
         response = _verdict(client, {**analysis, "facts": facts})
         assert (response.status_code, response.get_json()) == (400, {"error": "bad_request"}), facts
+    for count in (0, 6, 1000):  # any non-negative integer: the web app counts a reputation mark of any length
+        response = _verdict(client, {**analysis, "facts": {"history": {"status": "ok", "trusted_flags": count}}})
+        assert response.status_code == 200, count
     for body in (b"not json", b"[1, 2]", b""):
         response = client.post("/internal/v1/verdict", data=body, content_type="application/json")
         assert (response.status_code, response.get_json()) == (400, {"error": "bad_request"}), body
 
 
 def test_static_json_of_a_1_mib_email_stays_well_below_the_request_limit(client):
+    one_mib = 1024 * 1024  # the API's limit on an email file, the largest input that can be full of links
     links = "".join(f"Open http://192.0.2.{i % 250}/a{i}?u=x and http://login-{i}.example.test/verify now.\n" for i in range(13000))
-    raw = make_email(text=links)[:MAX_BODY_BYTES]
-    assert len(raw) == MAX_BODY_BYTES
+    raw = make_email(text=links)[:one_mib]
+    assert len(raw) == one_mib
     size = len(_analysis(client, raw).get_data())
     print(f"static JSON of a 1 MiB email with about 25,000 links: {size} B")
-    assert size < MAX_BODY_BYTES // 4
+    assert size < one_mib // 4 < MAX_BODY_BYTES
 
 
 # --- logs ----------------------------------------------------------------------------------------------------------
@@ -159,11 +178,15 @@ def test_log_lines_are_json_without_email_content(client, capsys):
     analysis = _analysis(client, raw, **{"X-Request-Id": "abc-123"}).get_json()
     _verdict(client, {**analysis, "facts": {"history": {"status": "ok", "trusted_flags": 0}}})
     _analysis(client, raw, **{"X-Request-Id": "bad id with spaces"})
+    # A trailing newline doesn't pass either (the whole value must match). The test client refuses a newline in a
+    # header, so the value goes into the WSGI environment directly.
+    client.post("/internal/v1/analysis", data=raw, headers=OCTET, environ_overrides={"HTTP_X_REQUEST_ID": "abc\n"})
     client.get("/healthz")
     out = capsys.readouterr().out
     lines = [json.loads(line) for line in out.splitlines()]
-    assert [line["event"] for line in lines] == ["detector_request"] * 3  # a healthy /healthz isn't logged
-    assert lines[0]["request_id"] == "abc-123" and len(lines[2]["request_id"]) == 32
+    assert [line["event"] for line in lines] == ["detector_request"] * 4  # a healthy /healthz isn't logged
+    assert lines[0]["request_id"] == "abc-123"
+    assert re.fullmatch("[0-9a-f]{32}", lines[2]["request_id"]) and re.fullmatch("[0-9a-f]{32}", lines[3]["request_id"])
     assert set(lines[0]) == {"event", "request_id", "path", "status", "duration_ms", "rules_version"}
     for phrase in ("unusual sign-in", "examp1ebank", "203.0.113", "Subject"):
         assert phrase not in out

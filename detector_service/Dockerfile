@@ -1,4 +1,4 @@
-# The detector service image. Build context: the repository root.
+# The detector service image (phase 1). Build context: the repository root.
 #   docker build -f detector_service/Dockerfile -t phishdet-detector .
 # Base: main's Python image, by the same digest as the root Dockerfile.
 FROM python:3.13.18-slim@sha256:09a17cad02668ae61ece136b4fd36ac3849e14f670ebedb637ea3e15580525bc

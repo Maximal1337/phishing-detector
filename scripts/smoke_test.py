@@ -5,9 +5,12 @@
 
 The secret name is the foundation output auth_secret_name.
 
-    BASIC_AUTH_USER=... BASIC_AUTH_PASSWORD=... python scripts/smoke_test.py http://api:8000 --auth-env
+    docker compose -p phishdet-test -f compose.test.yml run --rm runner python scripts/smoke_test.py http://api:8000 --auth-env
 
 --auth-env reads the credentials from BASIC_AUTH_USER and BASIC_AUTH_PASSWORD instead (local and test stacks).
+compose.test.yml's runner sets them to its fixed test placeholders (scripts/contract.sh runs it this way). For your
+own stack, type the password with `read -rs`, as in the README's "Basic-auth password for the web UI", so it stays
+out of the shell history: `read -rs BASIC_AUTH_PASSWORD && export BASIC_AUTH_PASSWORD`.
 
 --watch SECONDS keeps scanning one sample every 2 seconds during a rollout and reports every
 non-200 answer and every change of the version that answers (/api/version).

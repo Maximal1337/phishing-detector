@@ -8,10 +8,12 @@ Lock formats and where the date comes from:
   *.lock (pip, `name==version` with hashes)   PyPI JSON API: the earliest upload of the release's files
   package-lock.json (npm, lockfileVersion 3)  the npm registry document: time[version]; also checks that every
                                               package resolves from registry.npmjs.org with an integrity hash
-  *gradle.lockfile (Gradle dependency locks)  Maven Central, then the Gradle Plugin Portal: Last-Modified of the POM
+  *gradle.lockfile (Gradle dependency locks)  Maven Central (the build's only repository): Last-Modified of the POM
 
-Prints one line per release, then the releases younger than the limit; exits 1 if there is any, or if a date can't
-be found. Base images follow their own rule (the newest digest of a tag that is at least 7 days old, README).
+Prints one line per release, then the releases younger than the limit; exits 1 if there is any, if a date can't be
+found, if a lock's file name is none of the three formats, or if a lock yields no release at all (an emptied or
+reformatted file must not pass in silence). Base images follow their own rule (the newest digest of a tag that is at
+least 7 days old, README).
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ from pathlib import Path
 
 AGENT = "phishdet-check-release-age"
 NPM_REGISTRY = "https://registry.npmjs.org/"
-MAVEN_REPOSITORIES = ("https://repo1.maven.org/maven2/", "https://plugins.gradle.org/m2/")
+MAVEN_CENTRAL = "https://repo1.maven.org/maven2/"  # backend/settings.gradle.kts resolves from Maven Central only
 
 
 # --- parsing (no network) -------------------------------------------------------------------------------------------
@@ -107,14 +109,13 @@ def npm_date(name: str, version: str) -> datetime:
 
 def maven_date(group: str, artifact: str, version: str) -> datetime:
     path = f"{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.pom"
-    for repository in MAVEN_REPOSITORIES:
-        try:
-            with _get(repository + path, method="HEAD", accept="*/*") as response:
-                return parsedate_to_datetime(response.headers["Last-Modified"])
-        except urllib.error.HTTPError as error:
-            if error.code != 404:
-                raise
-    raise LookupError(f"{group}:{artifact}:{version} is in neither Maven Central nor the Gradle Plugin Portal")
+    try:
+        with _get(MAVEN_CENTRAL + path, method="HEAD", accept="*/*") as response:
+            return parsedate_to_datetime(response.headers["Last-Modified"])
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise LookupError(f"{group}:{artifact}:{version} is not on Maven Central") from None
+        raise
 
 
 # --- the check -------------------------------------------------------------------------------------------------------
@@ -128,20 +129,29 @@ def releases_of(path: Path) -> tuple[list[tuple[str, object]], list[str]]:
         return [(f"npm {n}@{v}", lambda n=n, v=v: npm_date(n, v)) for n, v in found], problems
     if path.name.endswith("gradle.lockfile"):
         return [(f"maven {g}:{a}:{v}", lambda g=g, a=a, v=v: maven_date(g, a, v)) for g, a, v in gradle_lock(text)], []
-    return [(f"pypi {n}=={v}", lambda n=n, v=v: pypi_date(n, v)) for n, v in pip_lock(text)], []
+    if path.name.endswith(".lock"):
+        return [(f"pypi {n}=={v}", lambda n=n, v=v: pypi_date(n, v)) for n, v in pip_lock(text)], []
+    raise ValueError("not a known lock: *.lock (pip), package-lock.json (npm) or *gradle.lockfile (Gradle)")
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
+    """`now` is for the tests: the age at the limit must not depend on when they run."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("locks", nargs="+", type=Path)
     parser.add_argument("--min-days", type=int, default=7)
     args = parser.parse_args(argv)
-    now = datetime.now(timezone.utc)
+    now = now or datetime.now(timezone.utc)
     limit = timedelta(days=args.min_days)
     too_new, failed, problems, count = [], [], [], 0
     for lock in args.locks:
-        releases, lock_problems = releases_of(lock)
+        try:
+            releases, lock_problems = releases_of(lock)
+        except (OSError, ValueError) as exc:  # unreadable, unparsable or an unknown format: the rule can't be shown
+            problems.append(f"{lock}: {type(exc).__name__}: {exc}")
+            continue
         problems += [f"{lock}: {p}" for p in lock_problems]
+        if not releases:
+            problems.append(f"{lock}: no releases found")
         for label, date_of in releases:
             count += 1
             try:

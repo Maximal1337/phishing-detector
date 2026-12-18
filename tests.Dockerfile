@@ -1,4 +1,4 @@
-# The Python test runner: the existing pytest suites, the detector service tests and the HTTP contract suite.
+# The Python test runner (phase 1): the existing pytest suites, the detector service tests and the HTTP contract suite.
 # Build context: the repository root. Used only through compose.test.yml and scripts/contract.sh.
 FROM python:3.13.18-slim@sha256:09a17cad02668ae61ece136b4fd36ac3849e14f670ebedb637ea3e15580525bc
 
