@@ -19,9 +19,9 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class EventLog {
 
-    public static final String INFO = "INFO";
-    public static final String WARN = "WARN";
-    public static final String ERROR = "ERROR";
+    private static final String INFO = "INFO";
+    private static final String WARN = "WARN";
+    private static final String ERROR = "ERROR";
 
     private static final JsonMapper JSON = JsonMapper.shared();
     private static final Object LOCK = new Object();
@@ -43,7 +43,7 @@ public final class EventLog {
     }
 
     /** One line: {@code fields} are name, value pairs, written in that order after event, ts and level. */
-    public static void write(String level, String event, Object... fields) {
+    private static void write(String level, String event, Object... fields) {
         if (fields.length % 2 != 0) {
             throw new IllegalArgumentException("fields come in name, value pairs");
         }

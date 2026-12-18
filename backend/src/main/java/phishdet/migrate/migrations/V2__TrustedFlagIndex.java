@@ -16,7 +16,9 @@ import org.flywaydb.core.api.migration.Context;
  * <li>the indexes of earlier versions are dropped;</li>
  * <li>ANALYZE, so the planner has statistics for the generated column at once.</li>
  * </ol>
- * If a run is interrupted, the README's runbook says: flyway repair, then migrate again; the rerun rebuilds the index.
+ * If a run is interrupted, Flyway records a failed entry for V2. Delete it from flyway_schema_history and run the
+ * migrate job again (the README's migration runbook gives both commands); the rerun drops the invalid index and builds
+ * it again.
  */
 public class V2__TrustedFlagIndex extends BaseJavaMigration {
 

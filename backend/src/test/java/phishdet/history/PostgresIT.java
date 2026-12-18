@@ -187,11 +187,11 @@ class PostgresIT {
     }
 
     @Test
-    void anInterruptedIndexBuildIsRebuiltByRepairThenMigrate() throws SQLException {
+    void anInterruptedIndexBuildIsRebuiltWhenTheFailedEntryIsDeletedAndMigrateRunsAgain() throws SQLException {
         try (var db = new TestDatabase()) {
             migrate(db);
             db.execute("UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass('scans_trusted_flag_shas')",
-                    // What repair leaves after V2 failed: no entry for it, and V3 never ran.
+                    // The README's runbook after V2 failed: its failed entry is deleted, and V3 never ran.
                     "DELETE FROM flyway_schema_history WHERE version IN ('2', '3')");
             assertThat(applied(migrate(db))).containsExactly("2", "3");
             assertThat(db.column("SELECT indisvalid::text FROM pg_index WHERE indexrelid = to_regclass('scans_trusted_flag_shas')"))
@@ -234,7 +234,8 @@ class PostgresIT {
                         + "', 'x.test', 'phishing', 80, '[]')");
                 assertThat(statement.executeQuery("SELECT count(*) FROM scans").next()).isTrue();
                 for (var forbidden : List.of("UPDATE scans SET score = 0", "DELETE FROM scans", "TRUNCATE scans",
-                        "CREATE TABLE other (id int)", "DROP TABLE scans", "ALTER TABLE scans ADD COLUMN x int",
+                        "CREATE TABLE other (id int)", "CREATE TEMP TABLE t (i int)", "DROP TABLE scans",
+                        "ALTER TABLE scans ADD COLUMN x int",
                         "CREATE INDEX x ON scans (score)", "INSERT INTO scans (email_sha256, verdict, score, signals, trusted)"
                                 + " VALUES ('" + sha('b') + "', 'phishing', 1, '[]', true)")) {
                     assertThatThrownBy(() -> statement.execute(forbidden)).as(forbidden).isInstanceOf(SQLException.class);
@@ -244,8 +245,7 @@ class PostgresIT {
     }
 
     private static PostgresScanStore store(Env env) {
-        var pool = new HikariDataSource(AppConfig.hikari(env));
-        return new PostgresScanStore(pool, pool);
+        return new PostgresScanStore(new HikariDataSource(AppConfig.hikari(env)));
     }
 
     @Test

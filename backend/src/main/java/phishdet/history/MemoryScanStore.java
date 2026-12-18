@@ -29,13 +29,16 @@ public final class MemoryScanStore implements ScanStore {
     }
 
     @Override
-    public synchronized boolean insert(ScanRow row) {
+    public boolean insert(ScanRow row) {
         var ids = row.signals().stream().map(Signal::id).toList();
+        // Outside the lock: after a rules version change this asks the detector, and no other scan should wait for it.
         boolean trusted = trustedSignals.get().stream().anyMatch(ids::contains);
-        // Python's datetime.now(timezone.utc): microseconds, UTC.
-        var now = OffsetDateTime.ofInstant(Instant.now().truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
-        rows.add(new Entry(new StoredScan(rows.size() + 1, now, row.emailSha256(), row.senderDomain(), row.verdict(),
-                row.score(), ids), row.signals(), trusted));
+        synchronized (this) {
+            // Python's datetime.now(timezone.utc): microseconds, UTC.
+            var now = OffsetDateTime.ofInstant(Instant.now().truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
+            rows.add(new Entry(new StoredScan(rows.size() + 1, now, row.emailSha256(), row.senderDomain(), row.verdict(),
+                    row.score(), ids), row.signals(), trusted));
+        }
         return trusted;
     }
 
@@ -46,7 +49,7 @@ public final class MemoryScanStore implements ScanStore {
             var entry = rows.get(i);
             var scan = entry.scan();
             if (Objects.equals(scan.senderDomain(), senderDomain) && !scan.emailSha256().equals(excludeSha256)
-                    && isTrustedFlag(scan.verdict(), scan.senderDomain(), entry.trusted())) {
+                    && ScanStore.isTrustedFlag(scan.verdict(), scan.senderDomain(), entry.trusted())) {
                 shas.add(scan.emailSha256());
             }
         }
@@ -60,10 +63,5 @@ public final class MemoryScanStore implements ScanStore {
             latest.add(rows.get(i).scan());
         }
         return latest;
-    }
-
-    /** webapp/storage.py is_trusted_flag: a row that counts against its sender domain. */
-    public static boolean isTrustedFlag(String verdict, String senderDomain, boolean trusted) {
-        return "phishing".equals(verdict) && senderDomain != null && !senderDomain.isEmpty() && trusted;
     }
 }

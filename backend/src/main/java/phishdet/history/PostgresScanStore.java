@@ -5,9 +5,9 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 
-import javax.sql.DataSource;
-
 import org.springframework.jdbc.core.simple.JdbcClient;
+
+import com.zaxxer.hikari.HikariDataSource;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -36,11 +36,11 @@ public final class PostgresScanStore implements ScanStore {
     private static final JsonMapper JSON = JsonMapper.shared();
 
     private final JdbcClient jdbc;
-    private final AutoCloseable pool;
+    private final HikariDataSource pool;
 
-    /** {@code pool} is closed with the store (the Hikari pool of DataConfig; a no-op in tests). */
-    public PostgresScanStore(DataSource dataSource, AutoCloseable pool) {
-        this.jdbc = JdbcClient.create(dataSource);
+    /** The store owns {@code pool} (built in config/AppConfig.scanStore) and closes it with itself. */
+    public PostgresScanStore(HikariDataSource pool) {
+        this.jdbc = JdbcClient.create(pool);
         this.pool = pool;
     }
 
@@ -89,9 +89,6 @@ public final class PostgresScanStore implements ScanStore {
 
     @Override
     public void close() {
-        try {
-            pool.close();
-        } catch (Exception ignored) { // shutting down: nothing left to do with the error
-        }
+        pool.close();
     }
 }

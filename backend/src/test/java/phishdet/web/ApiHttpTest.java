@@ -7,25 +7,33 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.web.filter.FormContentFilter;
 
 import phishdet.config.Env;
 import phishdet.log.EventLog;
+import phishdet.scan.ScanService;
 import phishdet.security.JsonAuthenticationEntryPoint;
 import phishdet.testing.Emails;
 import phishdet.testing.FakeDetector;
 import phishdet.testing.Http;
 import phishdet.testing.Http.Part;
 import phishdet.testing.Http.Response;
+import phishdet.testing.RawHttp;
+import phishdet.testing.RawHttp.Body;
+import phishdet.testing.RawHttp.Framing;
 
 /**
  * The API over HTTP on a real Tomcat, with the fake detector, the memory store and no cache: auth, headers, request ids,
@@ -59,6 +67,9 @@ class ApiHttpTest {
     @LocalServerPort
     int port;
 
+    @Autowired
+    ApplicationContext context;
+
     @BeforeAll
     static void capture() {
         log = EventLog.capture();
@@ -72,6 +83,10 @@ class ApiHttpTest {
 
     private Http http() {
         return new Http(port);
+    }
+
+    private RawHttp raw() {
+        return new RawHttp(port);
     }
 
     private static void assertSecurityHeaders(Response response) {
@@ -129,7 +144,7 @@ class ApiHttpTest {
                 "Bearer x", "Basic !!!!", "Basic " + padded.replace("=", ""), "Basic  " + padded,
                 Http.basic(Http.USER, Http.PASSWORD + ":x")));
         for (var header : refused) {
-            for (var path : List.of("/api/version", "/api/history", "/", "/static/app.js", "/no/such/path")) {
+            for (var path : List.of("/api/version", "/api/history", "/", "/static/app.js", "/no/such/path", "/error")) {
                 var response = http().get(path, header == null ? Map.of() : Map.of("Authorization", header));
                 assertThat(response.status()).as("%s %s", header, path).isEqualTo(401);
                 assertThat(response.json().toString()).isEqualTo("{\"error\":\"authentication required\"}");
@@ -151,6 +166,11 @@ class ApiHttpTest {
         assertJsonError(http().get("/no/such/path"), 404);
         assertJsonError(http().get("/static/app.js"), 404); // difference 10
         assertJsonError(http().get("/assets/missing.js"), 404);
+        for (var method : List.of("GET", "POST", "DELETE", "OPTIONS")) { // /error is only the container's error page
+            var error = http().send(method, "/error", new byte[0], Map.of("Authorization", Http.AUTH));
+            assertJsonError(error, 404);
+            assertThat(error.json().path("error").asString()).isEqualTo("not found");
+        }
         for (var request : List.of(List.of("GET", "/api/scan"), List.of("DELETE", "/api/history"), List.of("PUT", "/api/version"))) {
             var response = http().send(request.get(0), request.get(1), new byte[0], Map.of("Authorization", Http.AUTH));
             assertJsonError(response, 405);
@@ -240,27 +260,65 @@ class ApiHttpTest {
         assertThat(response.json().path("error").asString()).isEqualTo(ScanController.EMPTY_INPUT);
     }
 
-    // --- size limits -----------------------------------------------------------------------------------------------------
+    /** The body is read by the port of Werkzeug's parser (phishdet.web.multipart), not by Tomcat. */
+    @Test
+    void multipartBodiesAreReadAsWerkzeugReadsThem() {
+        var text = "Grüße,\r\nbitte bestätigen Sie Ihr Konto.\r\n";
+        var crlf = http().scanText(text);
+        assertThat(crlf.status()).isEqualTo(200);
+        assertThat(crlf.json().path("email_sha256").asString()).isEqualTo(ScanService.sha256Hex(text.getBytes(StandardCharsets.UTF_8)));
+        var type = "multipart/form-data; boundary=x";
+        var lfOnly = http().post("/api/scan", "--x\nContent-Disposition: form-data; name=\"text\"\n\nhello\n--x--\n"
+                .getBytes(StandardCharsets.UTF_8), type, Map.of());
+        assertThat(lfOnly.json().path("email_sha256").asString()).isEqualTo(ScanService.sha256Hex("hello".getBytes(StandardCharsets.UTF_8)));
+        // Werkzeug drops the whole form for a part without Content-Disposition, or with part headers that aren't
+        // UTF-8, so the text in a later part is not scanned either: 400.
+        var noDisposition = "--x\r\nContent-Type: text/plain\r\n\r\nignored\r\n--x\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nhello\r\n--x--\r\n";
+        var notUtf8 = new java.io.ByteArrayOutputStream();
+        notUtf8.writeBytes("--x\r\nContent-Disposition: form-data; name=\"text\"; x=\"".getBytes(StandardCharsets.UTF_8));
+        notUtf8.write(0xff);
+        notUtf8.writeBytes("\"\r\n\r\nhello\r\n--x--\r\n".getBytes(StandardCharsets.UTF_8));
+        for (var body : List.of(noDisposition.getBytes(StandardCharsets.UTF_8), notUtf8.toByteArray())) {
+            var response = http().post("/api/scan", body, type, Map.of());
+            assertJsonError(response, 400);
+            assertThat(response.json().path("error").asString()).isEqualTo(ScanController.EMPTY_INPUT);
+        }
+    }
 
-    private Response multipartOfSize(int total) {
-        var boundary = "B".repeat(32);
-        var head = ("--" + boundary + "\r\nContent-Disposition: form-data; name=\"email\"; filename=\"big.eml\"\r\n\r\n").getBytes(StandardCharsets.UTF_8);
-        var tail = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
+    // --- size limits (as measured on the Flask app) --------------------------------------------------------------------
+
+    private static final String BOUNDARY = "B".repeat(32);
+    private static final String MULTIPART = "multipart/form-data; boundary=" + BOUNDARY;
+    private static final String FORM = "application/x-www-form-urlencoded";
+
+    /** A multipart body of exactly {@code total} bytes: one file part, filled with "x". */
+    private static byte[] multipartOfSize(int total) {
+        var head = ("--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"email\"; filename=\"big.eml\"\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+        var tail = ("\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8);
         var prefix = "From: a@example.com\r\nSubject: size\r\n\r\n".getBytes(StandardCharsets.UTF_8);
         var body = new byte[total];
         java.util.Arrays.fill(body, (byte) 'x');
         System.arraycopy(head, 0, body, 0, head.length);
         System.arraycopy(prefix, 0, body, head.length, prefix.length);
         System.arraycopy(tail, 0, body, total - tail.length, tail.length);
-        return http().post("/api/scan", body, "multipart/form-data; boundary=" + boundary, Map.of());
+        return body;
+    }
+
+    /** An urlencoded body of exactly {@code length} bytes: "text=" and then "z". */
+    private static Body urlencoded(long length) {
+        return Body.repeat("text=", 'z', length);
+    }
+
+    private static Map<String, String> authAnd(String contentType) {
+        return Map.of("Authorization", Http.AUTH, "Content-Type", contentType);
     }
 
     // test_upload_over_1_mb_is_refused
     @Test
     void multipartBodiesOf1MiBAndMoreAre413() {
-        assertThat(multipartOfSize(1_048_575).status()).isEqualTo(200);
+        assertThat(http().post("/api/scan", multipartOfSize(1_048_575), MULTIPART, Map.of()).status()).isEqualTo(200);
         for (var size : List.of(1_048_576, 1_048_577, 2 * 1024 * 1024)) {
-            var response = multipartOfSize(size);
+            var response = http().post("/api/scan", multipartOfSize(size), MULTIPART, Map.of());
             assertJsonError(response, 413);
             assertThat(response.json().path("error").asString()).isEqualTo(Requests.UPLOAD_TOO_LARGE);
         }
@@ -282,6 +340,91 @@ class ApiHttpTest {
         }
         var over = ("text=" + "z".repeat(1_048_577 - 5)).getBytes(StandardCharsets.UTF_8);
         assertJsonError(http().post("/api/scan", over, "application/x-www-form-urlencoded", Map.of()), 413);
+    }
+
+    @Test
+    void chunkedMultipartBodiesHaveTheSameLimits() { // no Content-Length: the parser's LimitedStream refuses
+        assertThat(raw().send("POST", "/api/scan", authAnd(MULTIPART), Body.of(multipartOfSize(1_048_575)), Framing.CHUNKED)
+                .status()).isEqualTo(200);
+        for (var size : List.of(1_048_576, 2 * 1024 * 1024)) {
+            var refused = raw().send("POST", "/api/scan", authAnd(MULTIPART), Body.of(multipartOfSize(size)), Framing.CHUNKED);
+            assertThat(refused.status()).as("%d", size).isEqualTo(413);
+            assertThat(refused.json().path("error").asString()).isEqualTo(Requests.UPLOAD_TOO_LARGE);
+        }
+        var boundary = "BOUNDARY0123456789";
+        var type = "multipart/form-data; boundary=" + boundary;
+        var text = Http.multipartBody(List.of(new Part("text", "y".repeat(500_000).getBytes(StandardCharsets.UTF_8), null)), boundary);
+        assertThat(raw().send("POST", "/api/scan", authAnd(type), Body.of(text), Framing.CHUNKED).status()).isEqualTo(200);
+        var tooLong = Http.multipartBody(List.of(new Part("text", "y".repeat(500_001).getBytes(StandardCharsets.UTF_8), null)), boundary);
+        var refused = raw().send("POST", "/api/scan", authAnd(type), Body.of(tooLong), Framing.CHUNKED);
+        assertThat(refused.status()).isEqualTo(413);
+        assertThat(refused.json().path("error").asString()).isEqualTo(Requests.TEXT_TOO_LARGE); // difference 4
+    }
+
+    /** Flask (Werkzeug's LimitedStream) reads only the first 1,048,576 bytes of a chunked urlencoded body. */
+    @Test
+    void aChunkedUrlencodedBodyIsReadUpTo1MiB() {
+        var whole = raw().send("POST", "/api/scan", authAnd(FORM), urlencoded(RawHttp.MIB), Framing.CHUNKED);
+        assertThat(whole.status()).isEqualTo(200);
+        var sha = whole.json().path("email_sha256").asString();
+        assertThat(sha).isEqualTo(ScanService.sha256Hex("z".repeat(1_048_576 - 5).getBytes(StandardCharsets.UTF_8)));
+        for (var length : List.of(RawHttp.MIB - 1, RawHttp.MIB + 1, 2 * RawHttp.MIB, 64 * RawHttp.MIB)) {
+            var answer = raw().send("POST", "/api/scan", authAnd(FORM), urlencoded(length), Framing.CHUNKED);
+            assertThat(answer.status()).as("%d", length).isEqualTo(200);
+            if (length > RawHttp.MIB) { // only the first 1 MiB counts
+                assertThat(answer.json().path("email_sha256").asString()).as("%d", length).isEqualTo(sha);
+            }
+            assertThat(http().get("/healthz", Map.of()).status()).isEqualTo(200); // still up
+        }
+        // No Content-Type: no form, so empty input, as on Flask.
+        var untyped = raw().send("POST", "/api/scan", Map.of("Authorization", Http.AUTH), urlencoded(100), Framing.CHUNKED);
+        assertThat(untyped.status()).isEqualTo(400);
+        assertThat(untyped.json().path("error").asString()).isEqualTo(ScanController.EMPTY_INPUT);
+    }
+
+    /** Main reads a body only in POST /api/scan: a large body elsewhere gets Flask's 404 or 405, never 413. */
+    @Test
+    void theSizeCheckIsOnlyOnPostApiScan() {
+        record Case(String method, String path, int status) {
+        }
+        // A multipart body is not parsed there either (only ScanController reads a body): no 413 before the 404 or 405.
+        for (var type : List.of(FORM, "multipart/form-data; boundary=XyZ")) {
+            for (var c : List.of(new Case("PUT", "/api/scan", 405), new Case("POST", "/api/history", 405),
+                    new Case("POST", "/healthz", 405), new Case("POST", "/nope", 404))) {
+                var answer = raw().answerBeforeBody(c.method(), c.path(), authAnd(type), urlencoded(2 * RawHttp.MIB),
+                        Framing.CONTENT_LENGTH);
+                assertThat(answer.status()).as("%s %s %s", type, c.method(), c.path()).isEqualTo(c.status());
+            }
+        }
+        for (var headers : List.of(authAnd(FORM), authAnd("application/octet-stream"), Map.of("Authorization", Http.AUTH))) {
+            var answer = raw().answerBeforeBody("POST", "/api/scan", headers, urlencoded(2 * RawHttp.MIB), Framing.CONTENT_LENGTH);
+            assertThat(answer.status()).as("%s", headers).isEqualTo(413); // every Content-Type, none included
+            assertThat(answer.json().path("error").asString()).isEqualTo(Requests.UPLOAD_TOO_LARGE);
+        }
+        var anonymous = raw().answerBeforeBody("POST", "/api/scan", Map.of("Content-Type", FORM), urlencoded(2 * RawHttp.MIB),
+                Framing.CONTENT_LENGTH);
+        assertThat(anonymous.status()).isEqualTo(401); // auth first, as today
+    }
+
+    @Test
+    void springsFormContentFilterIsOff() {
+        assertThat(context.getBeansOfType(FormContentFilter.class)).isEmpty();
+    }
+
+    /**
+     * Nothing reads a PUT, PATCH or DELETE form before auth: the 401 comes before a byte of the 64 MiB body is sent.
+     * Tomcat then drops up to 2 MB of it and closes the connection; the server stays up.
+     */
+    @Test
+    void anonymousFormWritesAre401BeforeTheBodyIsRead() {
+        for (var method : List.of("PUT", "PATCH", "DELETE")) {
+            for (var framing : Framing.values()) {
+                var answer = raw().answerBeforeBody(method, "/api/scan", Map.of("Content-Type", FORM),
+                        urlencoded(64 * RawHttp.MIB), framing);
+                assertThat(answer.status()).as("%s %s", method, framing).isEqualTo(401);
+                assertThat(http().get("/healthz", Map.of()).status()).isEqualTo(200);
+            }
+        }
     }
 
     @Test
@@ -346,5 +489,164 @@ class ApiHttpTest {
         assertThat(http().get("/api/history?limit=-3").json().path("scans").size()).isEqualTo(1);
         assertThat(http().get("/api/history?limit=7").json().path("scans").size()).isEqualTo(7);
         assertThat(http().get("/api/history?limit=%207").json().path("scans").size()).isEqualTo(20); // difference 13
+    }
+
+    // --- the HTTP layer around the form parser ------------------------------------------------------------------------
+
+    private static final String TEXT_FORM = "--x\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nhello\r\n--x--\r\n";
+
+    /** A request as bytes: the head's lines, each ending with CRLF, the blank line, then the body. */
+    private static byte[] rawRequest(List<String> head, String body) {
+        return (String.join("\r\n", head) + "\r\n\r\n" + body).getBytes(StandardCharsets.ISO_8859_1);
+    }
+
+    /** One chunk of a chunked body: the size in hex, CRLF, the data, CRLF. */
+    private static String chunk(String data) {
+        return Integer.toHexString(data.length()) + "\r\n" + data + "\r\n";
+    }
+
+    private static void assertJsonError(RawHttp.Answer answer, int status, String message) {
+        assertThat(answer.status()).isEqualTo(status);
+        assertThat(answer.header("Content-Type")).startsWith("application/json");
+        assertThat(answer.json().toString()).isEqualTo("{\"error\":\"" + message + "\"}");
+        RequestContextFilter.SECURITY_HEADERS.forEach((name, value) -> assertThat(answer.header(name)).as(name).isEqualTo(value));
+    }
+
+    /** The request's log line has this status, and no error line was written for it. */
+    private static void assertLoggedOnlyAsRequest(String requestId, int status) {
+        assertThat(log.events("request")).filteredOn(e -> requestId.equals(e.get("request_id")))
+                .singleElement().satisfies(e -> assertThat(e).containsEntry("status", status));
+        assertThat(log.lines()).filteredOn(e -> requestId.equals(e.get("request_id")))
+                .allSatisfy(e -> assertThat(e).containsEntry("event", "request"));
+    }
+
+    /**
+     * A body that can't be read is Werkzeug's ClientDisconnected, a 400 (werkzeug 3.1.9 wsgi.py:569-575, 499-515).
+     * gunicorn raises an IOError for each of these: a bad chunk-size line, a chunk without its CRLF, a chunked body
+     * that ends before its last chunk (gunicorn http/body.py:62-118). Tomcat throws an IOException for each and marks
+     * the response as a 400 itself; the answer (through the /error page) is JSON with the security headers, and no
+     * error line is written. The client gets it, then Tomcat closes the connection.
+     */
+    @Test
+    void aBodyThatCantBeReadIs400() {
+        record Case(String id, String contentType, String body, boolean endInput) {
+        }
+        var multipart = "multipart/form-data; boundary=x";
+        var cases = List.of(
+                new Case("bad-chunk-size-multipart", multipart,
+                        chunk(TEXT_FORM.substring(0, 20)) + "zz\r\n" + TEXT_FORM.substring(20) + "\r\n0\r\n\r\n", false),
+                new Case("bad-chunk-size-urlencoded", FORM, chunk("text=hel") + "zz\r\nlo\r\n0\r\n\r\n", false),
+                new Case("chunk-without-crlf", multipart,
+                        "5\r\n" + TEXT_FORM.substring(0, 5) + "XX" + chunk(TEXT_FORM.substring(5)) + "0\r\n\r\n", false),
+                new Case("no-last-chunk", multipart, chunk(TEXT_FORM.substring(0, 30)), true));
+        for (var c : cases) {
+            var raw = raw();
+            var answer = raw.sendBytes(rawRequest(List.of("POST /api/scan HTTP/1.1", raw.host(), "Authorization: " + Http.AUTH,
+                    "Content-Type: " + c.contentType(), "Transfer-Encoding: chunked", "X-Request-Id: " + c.id()), c.body()),
+                    c.endInput());
+            assertJsonError(answer, 400, "bad request");
+            assertThat(answer.header("Connection")).as(c.id()).isEqualTo("close");
+            assertLoggedOnlyAsRequest(c.id(), 400);
+        }
+    }
+
+    /**
+     * A Content-Length body cut short (the client sends less, then shuts its side): Tomcat reports it as a read error,
+     * so it is 400 "bad request" too, and the client still reads the answer. gunicorn ends such a body quietly instead
+     * (its LengthReader returns the short data, gunicorn http/body.py:121-148), so Flask parses what came.
+     */
+    @Test
+    void aContentLengthBodyCutShortIs400() {
+        for (var type : List.of("multipart/form-data; boundary=x", FORM)) {
+            var raw = raw();
+            var id = "cut-short-" + (type.equals(FORM) ? "urlencoded" : "multipart");
+            var body = type.equals(FORM) ? "text=hello" : TEXT_FORM;
+            var answer = raw.sendBytes(rawRequest(List.of("POST /api/scan HTTP/1.1", raw.host(), "Authorization: " + Http.AUTH,
+                    "Content-Type: " + type, "Content-Length: " + (body.length() + 100), "X-Request-Id: " + id), body), true);
+            assertJsonError(answer, 400, "bad request");
+            assertLoggedOnlyAsRequest(id, 400);
+        }
+    }
+
+    /**
+     * gunicorn 26.2.0 refuses a repeated Content-Type with 400 before Flask runs (gunicorn http/message.py:154-157,
+     * 237-240), where Tomcat would use the first. The API refuses it before auth, with the security headers and a
+     * request log line, whatever the method, path and values.
+     */
+    @Test
+    void aRepeatedContentTypeIs400BeforeAuth() {
+        var multipart = "Content-Type: multipart/form-data; boundary=x";
+        var length = "Content-Length: " + TEXT_FORM.length();
+        var auth = "Authorization: " + Http.AUTH;
+        var heads = List.of(
+                List.of("POST /api/scan HTTP/1.1", auth, multipart, "Content-Type: text/plain", length),
+                List.of("POST /api/scan HTTP/1.1", auth, "Content-Type: text/plain", multipart, length),
+                List.of("POST /api/scan HTTP/1.1", auth, multipart, multipart.toLowerCase(Locale.ROOT), length),
+                List.of("POST /api/scan HTTP/1.1", multipart, multipart, length), // no credentials: 400, not 401
+                List.of("GET /healthz HTTP/1.1", "Content-Type: text/plain", "Content-Type: text/plain"));
+        for (int i = 0; i < heads.size(); i++) {
+            var raw = raw();
+            var id = "repeated-content-type-" + i;
+            var head = new ArrayList<>(heads.get(i));
+            head.add(1, raw.host());
+            head.add("X-Request-Id: " + id);
+            var answer = raw.sendBytes(rawRequest(head, head.getFirst().startsWith("POST") ? TEXT_FORM : ""), false);
+            assertJsonError(answer, 400, "bad request");
+            assertThat(answer.header("X-Request-Id")).isEqualTo(id);
+            assertLoggedOnlyAsRequest(id, 400);
+        }
+        var raw = raw();
+        var once = raw.sendBytes(rawRequest(List.of("POST /api/scan HTTP/1.1", raw.host(), auth, multipart, length), TEXT_FORM), false);
+        assertThat(once.status()).isEqualTo(200);
+        assertThat(once.json().path("email_sha256").asString()).isEqualTo(ScanService.sha256Hex("hello".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /**
+     * Other framing headers gunicorn 26.2.0 refuses with 400 before Flask runs: a repeated Host (gunicorn
+     * http/message.py:154-157, 237-240), a repeated Content-Length (gunicorn http/message.py:408-411), and
+     * Transfer-Encoding together with Content-Length (gunicorn http/message.py:437-446). Tomcat itself refuses the first
+     * two with 400, before any filter: its own HTML page, as gunicorn's is, with no X-Request-Id and no request log
+     * line. The third it accepts: it drops the Content-Length, reads the chunked body and closes the connection after
+     * the answer (RFC 9112 section 6.3), which gunicorn doesn't.
+     */
+    @Test
+    void tomcatRefusesARepeatedHostOrContentLength() {
+        var multipart = "Content-Type: multipart/form-data; boundary=x";
+        var length = "Content-Length: " + TEXT_FORM.length();
+        var auth = "Authorization: " + Http.AUTH;
+        var raw = raw();
+        var heads = List.of(
+                List.of("POST /api/scan HTTP/1.1", raw.host(), "Host: other.example", auth, multipart, length),
+                List.of("GET /api/version HTTP/1.1", raw.host(), raw.host(), auth),
+                List.of("POST /api/scan HTTP/1.1", raw.host(), auth, multipart, length, length),
+                List.of("POST /api/scan HTTP/1.1", raw.host(), auth, multipart, length, "Content-Length: 5"));
+        for (var head : heads) {
+            var answer = raw.sendBytes(rawRequest(head, head.getFirst().startsWith("POST") ? TEXT_FORM : ""), false);
+            assertThat(answer.status()).as("%s", head).isEqualTo(400);
+            assertThat(answer.header("Content-Type")).as("%s", head).startsWith("text/html");
+            assertThat(answer.header("X-Request-Id")).as("%s", head).isNull();
+        }
+        var both = raw.sendBytes(rawRequest(List.of("POST /api/scan HTTP/1.1", raw.host(), auth, multipart, "Content-Length: 5",
+                "Transfer-Encoding: chunked"), chunk(TEXT_FORM) + "0\r\n\r\n"), false);
+        assertThat(both.status()).isEqualTo(200);
+        assertThat(both.header("Connection")).isEqualTo("close");
+        assertThat(both.json().path("email_sha256").asString()).isEqualTo(ScanService.sha256Hex("hello".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /**
+     * Werkzeug decodes a form as UTF-8 whatever charset the request's Content-Type names: an urlencoded body as a
+     * whole (werkzeug 3.1.9 formparser.py:293-297), a multipart part by its own Content-Type only
+     * (werkzeug 3.1.9 formparser.py:327-340). The API reads bytes, so no request character encoding is involved.
+     */
+    @Test
+    void aCharsetOnTheRequestChangesNothing() {
+        var sha = ScanService.sha256Hex("Grüße".getBytes(StandardCharsets.UTF_8));
+        for (var body : List.of("text=Grüße", "text=Gr%C3%BC%C3%9Fe")) {
+            var response = http().post("/api/scan", body.getBytes(StandardCharsets.UTF_8), FORM + "; charset=iso-8859-1", Map.of());
+            assertThat(response.json().path("email_sha256").asString()).as(body).isEqualTo(sha);
+        }
+        var multipart = Http.multipartBody(List.of(new Part("text", "Grüße".getBytes(StandardCharsets.UTF_8), null)), "x");
+        var response = http().post("/api/scan", multipart, "multipart/form-data; boundary=x; charset=iso-8859-1", Map.of());
+        assertThat(response.json().path("email_sha256").asString()).isEqualTo(sha);
     }
 }

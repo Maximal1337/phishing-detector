@@ -23,12 +23,14 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * One scan, step by step as today's POST /api/scan does it (webapp/__init__.py:166-208). It has no HTTP
- * types, so a queue consumer can call it in a later phase.
+ * One scan, step by step as today's POST /api/scan does it (webapp/__init__.py:166-208). It has no HTTP types, so a
+ * queue consumer can call it in a later phase.
  *
  * <p>The cache holds only what depends on the email itself; the history check and the score are computed on every
- * request, so a later flag on the sender always shows. The pipeline does the same DB and cache operations in the same
- * order as today, which keeps "the same verdicts with and without Valkey" (tests/test_webapp.py:360-373).
+ * request, so a later flag on the sender always shows. The pipeline does today's DB and cache operations in the same
+ * order, except that after the first cache failure in a scan the rest of that scan's cache calls are skipped
+ * (OneScanCache; difference 16 in contract_tests/allowed_differences.md). With a cache that works, this keeps "the
+ * same verdicts with and without Valkey" (tests/test_webapp.py:360-373).
  */
 public final class ScanService {
 

@@ -90,8 +90,9 @@ class ValkeyIT {
             var flagKey = prefix + "flag:aaaaaaaaaaaa:" + Emails.SHOP;
             assertThat(raw.ttl(staticKey)).isBetween(ScanService.STATIC_TTL_SECONDS - 5, ScanService.STATIC_TTL_SECONDS);
             assertThat(raw.ttl(flagKey)).isBetween(ReputationHistory.FLAG_TTL_SECONDS - 5, ReputationHistory.FLAG_TTL_SECONDS);
+            raw.expire(staticKey, 100); // a hit that wrote the entry again would put the TTL back to an hour
             assertThat(service.scan(mail, "rid").cached()).isTrue();
-            assertThat(raw.ttl(staticKey)).isBetween(ScanService.STATIC_TTL_SECONDS - 5, ScanService.STATIC_TTL_SECONDS);
+            assertThat(raw.ttl(staticKey)).isBetween(1L, 100L); // a hit never refreshes the TTL
             assertThat(log.events("cache_failed")).isEmpty();
         }
     }

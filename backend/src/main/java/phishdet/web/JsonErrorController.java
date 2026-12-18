@@ -6,8 +6,10 @@ import org.springframework.boot.webmvc.error.ErrorController;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -15,13 +17,20 @@ import jakarta.servlet.http.HttpServletResponse;
 /**
  * The error page for what the container itself refuses (a request the firewall rejects, a resource that isn't there):
  * JSON as everywhere else, with the security headers set again in case the container reset them. It replaces Spring
- * Boot's BasicErrorController, which would answer with the exception's details.
+ * Boot's BasicErrorController, which would answer with the exception's details. A request sent to /error itself (not an
+ * error dispatch) is 404 like any unknown path, after auth, as on Flask, which has no such route.
  */
 @RestController
 public class JsonErrorController implements ErrorController {
 
-    @RequestMapping("/error")
+    // Every method named, OPTIONS included: a mapping without methods doesn't match OPTIONS, and Spring would answer it
+    // with 200 and an Allow header instead of the 404 below.
+    @RequestMapping(value = "/error", method = { RequestMethod.GET, RequestMethod.HEAD, RequestMethod.POST,
+            RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.DELETE, RequestMethod.OPTIONS, RequestMethod.TRACE })
     public ResponseEntity<Map<String, String>> error(HttpServletRequest request, HttpServletResponse response) {
+        if (request.getDispatcherType() != DispatcherType.ERROR) {
+            return ApiErrors.body(HttpStatus.NOT_FOUND, "not found");
+        }
         var requestId = Requests.requestId(request);
         RequestContextFilter.setHeaders(response, requestId != null ? requestId : RequestContextFilter.requestId(null));
         var code = request.getAttribute(RequestDispatcher.ERROR_STATUS_CODE) instanceof Integer given ? given : 500;

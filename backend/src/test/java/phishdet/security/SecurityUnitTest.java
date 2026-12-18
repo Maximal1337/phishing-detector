@@ -12,11 +12,17 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import phishdet.StartupGuard;
 import phishdet.config.Env;
+import phishdet.log.EventLog;
 import phishdet.security.OperatorCredentials.BasicCredentials;
 
 /** The Basic header rules of webapp/__init__.py _authorized, the shared account check, and the credentials source. */
@@ -82,17 +88,62 @@ class SecurityUnitTest {
     }
 
     @Test
-    void theProviderAsksTheSourceEveryTimeAndRefusesWrongCredentials() {
-        var asked = new AtomicInteger();
+    void theProviderComparesWithTheCredentialsTheFilterRead() {
+        var provider = new SharedAccountAuthProvider();
+        var expected = new BasicCredentials("reviewer", "pw");
+        var result = provider.authenticate(new SharedAccountAuthProvider.Attempt(new BasicCredentials("reviewer", "pw"), expected));
+        assertThat(result.isAuthenticated()).isTrue();
+        assertThat(result.getCredentials()).isNull(); // the password isn't kept in the security context
+        assertThatThrownBy(() -> provider.authenticate(new SharedAccountAuthProvider.Attempt(new BasicCredentials("reviewer", "x"),
+                expected))).isInstanceOf(BadCredentialsException.class);
+        // A token without the expected credentials is never accepted.
+        assertThatThrownBy(() -> provider.authenticate(UsernamePasswordAuthenticationToken.unauthenticated("reviewer", "pw")))
+                .isInstanceOf(BadCredentialsException.class);
+    }
+
+    /**
+     * The source is read once per request, inside the fail-closed guard: with a source that fails from its second call
+     * on, the first request passes and the next one is the 503 auth_secret_unavailable, never a 500.
+     */
+    @Test
+    void theFilterReadsTheSourceOncePerRequest() throws Exception {
+        var calls = new AtomicInteger();
         OperatorCredentials source = () -> {
-            asked.incrementAndGet();
+            if (calls.incrementAndGet() > 1) {
+                throw new IllegalStateException("secret store unreachable");
+            }
             return Optional.of(new BasicCredentials("reviewer", "pw"));
         };
-        var provider = new SharedAccountAuthProvider(source);
-        assertThat(provider.authenticate(UsernamePasswordAuthenticationToken.unauthenticated("reviewer", "pw")).isAuthenticated()).isTrue();
-        assertThatThrownBy(() -> provider.authenticate(UsernamePasswordAuthenticationToken.unauthenticated("reviewer", "x")))
-                .isInstanceOf(BadCredentialsException.class);
-        assertThat(asked.get()).isEqualTo(2); // a rotated secret would be seen on the next request
+        var filter = new BasicAuthFilter(source, new ProviderManager(new SharedAccountAuthProvider()),
+                new JsonAuthenticationEntryPoint());
+        try (var log = EventLog.capture()) {
+            var chain = new MockFilterChain();
+            filter.doFilter(request("Basic " + b64("reviewer:pw")), new MockHttpServletResponse(), chain);
+            assertThat(chain.getRequest()).as("the request went on").isNotNull();
+            assertThat(calls.get()).isEqualTo(1);
+            var next = new MockHttpServletResponse();
+            filter.doFilter(request("Basic " + b64("reviewer:pw")), next, new MockFilterChain());
+            assertThat(calls.get()).isEqualTo(2); // asked again: a rotated secret is seen on the next request
+            assertThat(next.getStatus()).isEqualTo(503);
+            assertThat(next.getContentAsString()).isEqualTo("{\"error\":\"authentication is unavailable\"}");
+            assertThat(log.events("auth_secret_unavailable")).singleElement()
+                    .satisfies(e -> assertThat(e).containsEntry("error", "IllegalStateException"));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private static MockHttpServletRequest request(String authorization) {
+        var request = new MockHttpServletRequest("GET", "/api/version");
+        request.setServletPath("/api/version");
+        request.addHeader("Authorization", authorization);
+        return request;
+    }
+
+    @Test
+    void theEnvironmentPrintsOnlyItsNames() {
+        var env = new Env(Map.of("DB_PASSWORD", "db-secret", "BASIC_AUTH_PASSWORD", "auth-secret", "DB_HOST", "10.0.0.5"));
+        assertThat(env.toString()).isEqualTo("Env[names=[BASIC_AUTH_PASSWORD, DB_HOST, DB_PASSWORD]]");
     }
 
     @Test

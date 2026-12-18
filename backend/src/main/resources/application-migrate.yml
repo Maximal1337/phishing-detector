@@ -1,5 +1,7 @@
 # The one-shot migrate job (phishdet.migrate.MigrationRunner): no web server, and only the beans the job needs.
 spring:
   main:
+    # No Tomcat: the job connects, migrates and exits.
     web-application-type: none
+    # Beans are made only when used, so the job never builds the API's pool, cache or detector client.
     lazy-initialization: true

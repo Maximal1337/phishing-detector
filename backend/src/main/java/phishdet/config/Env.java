@@ -1,10 +1,11 @@
 package phishdet.config;
 
 import java.util.Map;
+import java.util.TreeSet;
 
 /**
- * The process environment, the API's only source of settings. Values are read as they are, never through
- * Spring's placeholder resolution, so a password that contains "${" is taken literally. Tests pass their own map.
+ * The process environment, the API's only source of settings. Values are read as they are, never through Spring's
+ * placeholder resolution, so a password that contains "${" is taken literally. Tests pass their own map.
  *
  * <p>The names are today's (webapp/credentials.py, terraform/app/compute.tf): APP_VERSION, BASIC_AUTH_USER,
  * BASIC_AUTH_PASSWORD, AUTH_SECRET_ARN, DB_HOST, DB_PORT, DB_NAME, DB_SSLMODE, DB_USER, DB_PASSWORD, DB_SECRET_ARN,
@@ -29,5 +30,11 @@ public record Env(Map<String, String> values) {
     /** True when the variable is set to a non-empty value (Python's "if os.environ.get(name)"). */
     public boolean isSet(String name) {
         return !get(name, "").isEmpty();
+    }
+
+    /** The names only: the values hold DB_PASSWORD and BASIC_AUTH_PASSWORD, which no log line or message may show. */
+    @Override
+    public String toString() {
+        return "Env[names=" + new TreeSet<>(values.keySet()) + "]";
     }
 }

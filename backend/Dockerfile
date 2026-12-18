@@ -37,15 +37,17 @@ RUN ./gradlew --no-daemon --offline bootJar
 FROM eclipse-temurin:25.0.5.1_2-jre-noble@sha256:22979b66470fe2b26bfe2716793388ddcc131cc6965772f1d0383c8154138fdd AS runtime
 # The JRE image has neither curl nor wget (checked 2026-12-18); the done check asserts it again.
 WORKDIR /app
-# Owned by root and only readable by the app's user, which can't change it.
+# Owned by root: the app's user can read the jar but not change it.
 COPY --from=build --chown=0:0 /work/build/libs/phishdet-api.jar /app/phishdet-api.jar
 ARG APP_VERSION=dev
 ENV APP_VERSION=${APP_VERSION}
 USER 10001
 EXPOSE 8000
-# The probe needs no tool: bash opens the socket itself, and only {"status":"ok"} counts as healthy.
+# The probe needs no tool: bash opens the socket itself, and only {"status":"ok"} counts as healthy. Every 10 s,
+# unhealthy after 3 failures in a row; the first 40 s are the JVM's start-up.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=40s --retries=3 \
     CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000 && printf 'GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"ok\"' <&3"]
 # JVM options on the command line, not in JAVA_TOOL_OPTIONS: that variable makes the JVM print a plain-text line on
 # start, and every line of this service must be JSON. Heap: 75 % of the container's memory limit (the default is 25 %).
+# Out of memory, the JVM exits instead of running on half-broken; temporary files go to the /tmp tmpfs.
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError", "-Djava.io.tmpdir=/tmp", "-jar", "/app/phishdet-api.jar"]

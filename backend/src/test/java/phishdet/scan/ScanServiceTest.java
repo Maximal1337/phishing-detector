@@ -29,8 +29,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The scan pipeline against the fake detector, one test per behaviour of tests/test_webapp.py, plus the redo and
- * failure rules of the scan pipeline.
+ * The scan pipeline against the fake detector, one test per behaviour of tests/test_webapp.py (each test names the
+ * Python test it ports), plus the redo and failure rules of the detector's internal API.
  */
 class ScanServiceTest {
 
@@ -118,6 +118,7 @@ class ScanServiceTest {
         var service = service(store, cache);
         var raw = Emails.plain("Please reply within 24 hours.\n");
         var during = scan(service, raw);
+        assertThat(detector.facts.getLast().path("status").asString()).isEqualTo("unavailable"); // what the pipeline sent
         assertThat(List.of(during.path("history_status").asString(), during.path("raised_from").asString(),
                 during.path("verdict").asString())).containsExactly("unavailable", "likely_legitimate", "suspicious");
         assertThat(cache.items).isEmpty(); // nothing from the outage is kept
@@ -226,6 +227,20 @@ class ScanServiceTest {
         assertThat(flagged(body)).isTrue();
         assertThat(body.path("history_status").asString()).isEqualTo("ok");
         assertThat(log.events("cache_failed")).isNotEmpty();
+    }
+
+    @Test
+    void aForeignMarkOfMoreThanFiveShasIsCountedWhole() { // as webapp/storage.py counts any list
+        var cache = new DictCache();
+        var shas = new ArrayList<String>();
+        for (char c = 'a'; c <= 'g'; c++) {
+            shas.add(String.valueOf(c).repeat(64));
+        }
+        cache.items.put("flag:aaaaaaaaaaaa:" + Emails.SHOP, JsonMapper.shared().writeValueAsString(shas));
+        var body = scan(service(new BrokenStore(true, true), cache), Emails.shop("legit"));
+        assertThat(flagged(body)).isTrue();
+        assertThat(detector.facts.getLast().toString()).isEqualTo("{\"status\":\"ok\",\"trusted_flags\":7}");
+        assertThat(log.events("cache_decode_failed")).isEmpty();
     }
 
     // test_an_email_never_flags_itself_through_its_mark

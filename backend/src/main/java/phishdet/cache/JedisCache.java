@@ -46,7 +46,7 @@ public final class JedisCache implements Cache {
         var config = builder.build();
         var pool = new GenericObjectPoolConfig<Connection>();
         pool.setMaxTotal(POOL_SIZE);
-        pool.setMaxIdle(POOL_SIZE);
+        pool.setMaxIdle(POOL_SIZE); // idle connections are kept, so a busy minute doesn't reconnect
         pool.setMaxWait(Duration.ofMillis(TIMEOUT_MILLIS)); // a full pool waits as long as a slow cache, then gives up
         this.client = RedisClient.builder()
                 .hostAndPort(JedisURIHelper.getHostAndPort(uri))

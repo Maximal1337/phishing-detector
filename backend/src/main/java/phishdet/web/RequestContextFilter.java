@@ -16,13 +16,16 @@ import jakarta.servlet.http.HttpServletResponse;
 import phishdet.log.EventLog;
 
 /**
- * The first filter after the UTF-8 one. It
+ * The outermost of the API's filters (config/WebConfig). Not Spring's own
+ * {@code org.springframework.web.filter.RequestContextFilter}, which Spring Boot also registers. It
  * <ul>
  * <li>sets today's four security headers (webapp/__init__.py:37-42) and X-Request-Id before anything else runs, so
  * 401, 403, 404, 405, 413 and 5xx carry them too;</li>
  * <li>keeps a caller's X-Request-Id only if it matches {@code ^[A-Za-z0-9._-]{1,64}$}, and otherwise makes a new
  * 32-hex id like uuid4().hex (difference 6);</li>
- * <li>times the request and writes its "request" log line; a 200 on /healthz isn't logged (:139-140);</li>
+ * <li>refuses a request with more than one Content-Type header with 400, before auth, as gunicorn does;</li>
+ * <li>times the request and writes its "request" log line; a 200 on /healthz isn't logged
+ * (webapp/__init__.py:139-140);</li>
  * <li>turns an exception nothing else handled into a JSON 500 and an {@code unhandled_error} line.</li>
  * </ul>
  */
@@ -45,7 +48,11 @@ public final class RequestContextFilter extends OncePerRequestFilter {
         var path = Requests.path(request);
         long started = System.nanoTime();
         try {
-            chain.doFilter(request, response);
+            if (repeated(request, "Content-Type")) { // 400 before auth, as gunicorn answers before Flask runs
+                Requests.writeError(response, HttpServletResponse.SC_BAD_REQUEST, "bad request");
+            } else {
+                chain.doFilter(request, response);
+            }
         } catch (IOException | ServletException | RuntimeException unhandled) {
             EventLog.error("unhandled_error", "error", EventLog.errorName(rootCause(unhandled)), "request_id", requestId);
             if (!response.isCommitted()) {
@@ -70,6 +77,21 @@ public final class RequestContextFilter extends OncePerRequestFilter {
                 EventLog.info("request", fields.toArray());
             }
         }
+    }
+
+    /**
+     * True when the header comes more than once, whatever the case of its name. gunicorn 26.2.0 refuses a repeated
+     * Content-Type with 400 before the app runs (gunicorn http/message.py:154-157, 237-240). Tomcat would use the first
+     * one, so the form parser could read a body under a Content-Type Flask's stack never accepts. (A repeated Host or
+     * Content-Length Tomcat refuses itself, as gunicorn does.)
+     */
+    static boolean repeated(HttpServletRequest request, String name) {
+        var values = request.getHeaders(name);
+        if (values == null || !values.hasMoreElements()) {
+            return false;
+        }
+        values.nextElement();
+        return values.hasMoreElements();
     }
 
     /** Also used by the /error page, in case the container reset the headers before an error dispatch. */

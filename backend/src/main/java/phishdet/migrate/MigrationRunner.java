@@ -21,7 +21,7 @@ import phishdet.migrate.migrations.V2__TrustedFlagIndex;
  *
  * <ul>
  * <li>baselineOnMigrate with baseline 0: a database made by today's Python migrate() has no Flyway history, so it is
- * baselined below V1 and V1-V3 then run as no-ops or fixes (each is idempotent).</li>
+ * baselined below V1. V1 and V2 then change nothing (each is idempotent); V3 adds the API's role and its rights.</li>
  * <li>flyway.postgresql.transactional.lock=false: Flyway takes a session-level advisory lock by polling
  * pg_try_advisory_lock, the same fix as webapp/storage.py:193-201, so a waiting job holds no snapshot that
  * CREATE INDEX CONCURRENTLY in the running job would wait for.</li>
@@ -54,6 +54,7 @@ public class MigrationRunner implements ApplicationRunner {
 
     /** The Flyway setup of the migrate job, also used by the integration tests with their own Env. */
     public static Flyway flyway(Env env, String applicationName) {
+        // Connect within 3 s; the job's name shows in pg_stat_activity; DB_SSLMODE as for the API.
         var url = JdbcUrls.postgres(env.get("DB_HOST", ""), env.get("DB_PORT", "5432"), env.get("DB_NAME", "phishdet"))
                 + "?connectTimeout=3&ApplicationName=" + applicationName
                 + "&sslmode=" + java.net.URLEncoder.encode(env.get("DB_SSLMODE", "prefer"), java.nio.charset.StandardCharsets.UTF_8);
@@ -62,13 +63,13 @@ public class MigrationRunner implements ApplicationRunner {
                 .dataSource(url, env.get("DB_MIGRATION_USER", ""), env.get("DB_MIGRATION_PASSWORD", ""))
                 .locations("classpath:db/migration") // V1__scans.sql, V3__app_role.sql
                 .javaMigrations(new V2__TrustedFlagIndex()) // registered here, not scanned
-                .baselineOnMigrate(true)
-                .baselineVersion("0")
+                .baselineOnMigrate(true) // a database made by Python's migrate() has no Flyway history yet
+                .baselineVersion("0") // below V1, so V1-V3 all run on such a database
                 .connectRetries(10) // the database may still be starting (as webapp/storage.py create_schema retries)
                 .lockRetryCount(120) // polls once a second: another migrate job may hold the lock for a while
-                .cleanDisabled(true)
-                .failOnMissingLocations(true)
-                .loggers("slf4j")
+                .cleanDisabled(true) // "flyway clean" drops everything: this job can never do it
+                .failOnMissingLocations(true) // a jar without the SQL migrations fails instead of migrating nothing
+                .loggers("slf4j") // Flyway's lines go through Logback, so SpringLogFormatter writes them as JSON
                 .load();
     }
 }

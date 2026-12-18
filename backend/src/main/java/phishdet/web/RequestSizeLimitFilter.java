@@ -1,7 +1,6 @@
 package phishdet.web;
 
 import java.io.IOException;
-import java.util.Locale;
 
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -11,26 +10,31 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * 413 from the Content-Length alone, before the body is read, with the limits today's app has
- * (observed on Flask on 2026-12-18, contract_tests/allowed_differences.md "Not differences"):
- * <ul>
- * <li>a multipart body of 1,048,576 bytes or more (Werkzeug's multipart parser stops at the limit itself);</li>
- * <li>any other body of more than 1,048,576 bytes (MAX_CONTENT_LENGTH).</li>
- * </ul>
- * It runs after the security chain, so a request without credentials gets 401 first, as today. Without it Tomcat
- * would drop an oversized urlencoded body (a 400) or reset the connection.
+ * 413 from the Content-Length alone, before the body is read: more than 1,048,576 bytes (Flask's MAX_CONTENT_LENGTH),
+ * for every Content-Type, none included, as Werkzeug's get_input_stream refuses it (werkzeug 3.1.9 wsgi.py:187-189).
+ * A multipart body of exactly 1,048,576 bytes is also 413 on Flask; that one comes from the multipart parser's
+ * LimitedStream (phishdet.web.multipart), which, as Werkzeug's, reads once more after the limit and refuses then.
+ *
+ * <p>Only POST /api/scan is checked (config/WebConfig maps the filter to that path), because it is the only request
+ * whose body today's app reads: a large body sent anywhere else gets the same 404 or 405 as on Flask.
+ *
+ * <p>It runs after the security chain, so a request without credentials gets 401 first, as today. A chunked body has
+ * no Content-Length: its multipart form is bounded by LimitedStream, its urlencoded form by ScanController's bounded
+ * read.
  */
 public final class RequestSizeLimitFilter extends OncePerRequestFilter {
 
-    public static final long MAX_BODY_BYTES = 1024 * 1024;
+    public static final int MAX_BODY_BYTES = 1024 * 1024;
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return !"POST".equals(request.getMethod()); // PUT /api/scan is 405 without reading the body
+    }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        long length = request.getContentLengthLong();
-        var type = request.getContentType();
-        boolean multipart = type != null && type.toLowerCase(Locale.ROOT).startsWith("multipart/");
-        if (length > MAX_BODY_BYTES || (multipart && length >= MAX_BODY_BYTES)) {
+        if (request.getContentLengthLong() > MAX_BODY_BYTES) {
             Requests.writeError(response, HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, Requests.UPLOAD_TOO_LARGE);
             return;
         }

@@ -109,15 +109,29 @@ class ReputationHistoryTest {
 
     @Test
     void anUnreadableMarkIsAMissAndADecodeFailure() {
-        for (var value : List.of("{\"not\": \"a list\"}", "[\"short\"]", "[1, 2]", "not json",
-                "[\"" + "a".repeat(64) + "\",\"" + "b".repeat(64) + "\",\"" + "c".repeat(64) + "\",\"" + "d".repeat(64) + "\",\""
-                        + "e".repeat(64) + "\",\"" + "f".repeat(64) + "\"]")) { // six SHAs: more than either app writes
+        for (var value : List.of("{\"not\": \"a list\"}", "[\"short\"]", "[1, 2]", "not json")) {
             var cache = new DictCache();
             cache.items.put(KEY, value);
             cacheErrors.clear();
             assertThat(history(memory(), cache).countTrustedFlags(DOMAIN, sha('z'))).as(value).isZero();
             assertThat(cacheErrors).as(value).singleElement().isInstanceOf(Cache.CacheDecodeException.class);
         }
+    }
+
+    @Test
+    void aMarkOfMoreThanFiveShasIsCountedWholeAndRewrittenWithFive() { // webapp/storage.py counts a list of any length
+        var cache = new DictCache();
+        var seven = new StringBuilder("[");
+        for (char c = 'a'; c <= 'g'; c++) {
+            seven.append(c == 'a' ? "" : ", ").append('"').append(sha(c)).append('"');
+        }
+        cache.items.put(KEY, seven.append(']').toString());
+        assertThat(history(new BrokenStore(true, true), cache).countTrustedFlags(DOMAIN, sha('z'))).isEqualTo(7);
+        assertThat(history(new BrokenStore(true, true), cache).countTrustedFlags(DOMAIN, sha('a'))).isEqualTo(6);
+        assertThat(cacheErrors).isEmpty();
+        history(memory(), cache).remember(row('h', "phishing", "auth.dmarc_pass"), true); // writes still keep five
+        assertThat(cache.items.get(KEY)).isEqualTo("[\"" + sha('h') + "\",\"" + sha('a') + "\",\"" + sha('b') + "\",\""
+                + sha('c') + "\",\"" + sha('d') + "\"]");
     }
 
     @Test

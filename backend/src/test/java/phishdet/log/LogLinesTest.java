@@ -34,7 +34,7 @@ class LogLinesTest {
         var json = JSON.readTree(line);
         assertThat(json.path("event").asString()).isEqualTo("spring");
         assertThat(json.path("level").asString()).isEqualTo("WARN");
-        assertThat(json.path("error").asString()).isEqualTo("java.lang.IllegalStateException");
+        assertThat(json.path("error").asString()).isEqualTo("IllegalStateException"); // as EventLog.errorName writes it
         assertThat(json.has("message")).isFalse();
     }
 

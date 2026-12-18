@@ -39,8 +39,7 @@ public class SecurityConfig {
     SecurityFilterChain securityFilterChain(HttpSecurity http, OperatorCredentials credentials) throws Exception {
         var entryPoint = new JsonAuthenticationEntryPoint();
         // Built here, not a bean: a Filter bean would also be registered as a servlet filter outside this chain.
-        var basic = new BasicAuthFilter(credentials, new ProviderManager(new SharedAccountAuthProvider(credentials)),
-                entryPoint);
+        var basic = new BasicAuthFilter(credentials, new ProviderManager(new SharedAccountAuthProvider()), entryPoint);
         return http
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .securityContext(c -> c.securityContextRepository(new RequestAttributeSecurityContextRepository()))

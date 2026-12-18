@@ -12,3 +12,12 @@ $$;
 GRANT USAGE ON SCHEMA public TO phishdet_app_rw;
 GRANT SELECT, INSERT ON scans TO phishdet_app_rw;
 GRANT USAGE ON SEQUENCE scans_id_seq TO phishdet_app_rw;
+
+-- PostgreSQL lets every role (PUBLIC) create temporary tables in a new database; the API's role must not. The owner
+-- keeps the right. This takes effect only when the migrate job connects as the database's owner (or a superuser), as
+-- it does in compose; any other role gets a warning and nothing changes.
+DO $$
+BEGIN
+  EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+END
+$$;

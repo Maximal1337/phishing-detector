@@ -29,7 +29,7 @@ import phishdet.log.EventLog;
  * auto-configurations that would otherwise create them are excluded.
  */
 @SpringBootApplication(exclude = {
-        DataSourceAutoConfiguration.class, // a pool exists only when DB_HOST is set (config/DataConfig)
+        DataSourceAutoConfiguration.class, // a pool exists only when DB_HOST is set (config/AppConfig.scanStore)
         DataSourceInitializationAutoConfiguration.class, // the schema is Flyway's, run by the migrate job only
         DataSourceTransactionManagerAutoConfiguration.class, // every statement autocommits; no @Transactional
         JdbcClientAutoConfiguration.class,

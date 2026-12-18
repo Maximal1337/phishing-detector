@@ -1,8 +1,9 @@
 import org.springframework.boot.gradle.plugin.SpringBootPlugin
 
 buildscript {
-    // The plugin classpath is locked as well (buildscript-gradle.lockfile).
+    // The plugin classpath is locked as well (buildscript-gradle.lockfile), strictly: a missing entry fails the build.
     configurations.classpath { resolutionStrategy.activateDependencyLocking() }
+    dependencyLocking { lockMode = LockMode.STRICT }
 }
 
 plugins {
@@ -47,6 +48,7 @@ dependencies {
 tasks.withType<JavaCompile>().configureEach {
     options.release = 25
     options.encoding = "UTF-8"
+    // Every compiler warning fails the build; -parameters keeps parameter names for Spring's binding.
     options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror", "-parameters"))
 }
 

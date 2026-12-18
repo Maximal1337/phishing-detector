@@ -40,12 +40,17 @@ public final class RulesVersionTracker {
         return known != null ? known : refresh(requestId).trustedSignals();
     }
 
-    /** The rules version seen if any, without asking the detector. */
-    public String known() {
+    /** The rules version seen if any, without asking the detector (the tests). */
+    String known() {
         return rulesVersion;
     }
 
     private synchronized Version refresh(String requestId) {
+        var knownVersion = rulesVersion;
+        var knownSignals = trustedSignals;
+        if (knownVersion != null && knownSignals != null) { // another scan fetched both while this one waited
+            return new Version(knownVersion, knownSignals);
+        }
         var version = fetch.apply(requestId);
         observe(version.rulesVersion());
         trustedSignals = version.trustedSignals();

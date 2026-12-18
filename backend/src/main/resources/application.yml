@@ -2,32 +2,38 @@
 # phishdet.config.Env, never from this file.
 spring:
   application:
+    # The image's and the compose service's name; Spring uses it wherever it reports the app's name.
     name: phishdet-api
   main:
+    # No ASCII banner at start: every line on stdout must be JSON.
     banner-mode: "off"
   lifecycle:
     # Below the load balancer's 30 s deregistration: requests in flight finish, then the API stops.
     timeout-per-shutdown-phase: 25s
+  mvc:
+    formcontent:
+      filter:
+        # Off: Spring's FormContentFilter would read a whole PUT, PATCH or DELETE urlencoded body into memory, with no
+        # size limit, before auth. No endpoint takes such a form.
+        enabled: false
   web:
     resources:
       # Only /assets/** is served from the classpath (config/WebConfig); no other path maps to a file.
       add-mappings: false
   servlet:
     multipart:
-      # 1 MiB like today's MAX_CONTENT_LENGTH; RequestSizeLimitFilter refuses larger bodies before Tomcat reads them.
-      max-file-size: 1MB
-      max-request-size: 1MB
-      # Uploads stay in memory (all of them are under 1 MiB): no temporary files.
-      file-size-threshold: 1MB
-      # Only multipart/form-data is a form, as in Werkzeug; multipart/mixed and others are not parsed.
-      strict-servlet-compliance: true
+      # Off: neither Spring nor Tomcat parses multipart bodies. ScanController reads POST /api/scan's form with a port
+      # of Werkzeug's parser (phishdet.web.multipart), so malformed bodies and the limits give what Flask gives.
+      enabled: false
 
 server:
+  # The port the load balancer and compose expect, as gunicorn's today.
   port: 8000
   # Requests in flight complete on SIGTERM (compose stop_grace_period is 30 s).
   shutdown: graceful
   error:
     whitelabel:
+      # No HTML error page: JsonErrorController answers every error with JSON.
       enabled: false
   tomcat:
     # Tomcat's work directory on the tmpfs (the root filesystem is read-only).
@@ -40,9 +46,9 @@ server:
       max: 16
     # Urlencoded bodies are read by the API itself (ScanInput); this bounds any other form Tomcat parses.
     max-http-form-post-size: 1MB
+    # Tomcat's default, written down: after an early answer (401, 405, 413) Tomcat reads and drops up to 2 MB of the
+    # unread body, then closes the connection, so a large body never costs more than that.
     max-swallow-size: 2MB
-    # A scan has at most two parts; more than 10 is 413 (difference 5; Werkzeug allows 1,000).
-    max-part-count: 10
 
 logging:
   structured:

@@ -161,8 +161,7 @@ public final class FakeDetector implements AutoCloseable {
             return;
         }
         if (!List.of("ok", "unavailable", "skipped").contains(status)
-                || ("ok".equals(status) && !(history.path("trusted_flags").isInt() && history.path("trusted_flags").asInt() >= 0
-                        && history.path("trusted_flags").asInt() <= 5))) {
+                || ("ok".equals(status) && !(history.path("trusted_flags").isInt() && history.path("trusted_flags").asInt() >= 0))) {
             send(exchange, 400, error("bad_request"));
             return;
         }

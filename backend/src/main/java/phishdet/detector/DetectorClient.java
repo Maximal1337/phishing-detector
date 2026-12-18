@@ -42,7 +42,7 @@ public final class DetectorClient {
     public record Analysis(String rulesVersion, ObjectNode staticPart) {
     }
 
-    /** The history fact the API computed: ok with 0..5 earlier trusted flags, unavailable, or skipped. */
+    /** The history fact the API computed: ok with the count of earlier trusted flags (0 or more), unavailable, or skipped. */
     public record HistoryFact(String status, int trustedFlags) {
         public static HistoryFact ok(int trustedFlags) {
             return new HistoryFact("ok", trustedFlags);
@@ -78,7 +78,7 @@ public final class DetectorClient {
         var http = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NEVER)
+                .followRedirects(HttpClient.Redirect.NEVER) // a redirect is an answer the API can't use
                 .build();
         this.analysisClient = RestClient.builder().baseUrl(baseUrl).requestFactory(factory(http, analysisTimeout)).build();
         this.quickClient = RestClient.builder().baseUrl(baseUrl).requestFactory(factory(http, quickTimeout)).build();

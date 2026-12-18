@@ -5,8 +5,10 @@ import java.math.BigInteger;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -18,14 +20,18 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.Part;
 import phishdet.config.Env;
 import phishdet.detector.DetectorClient;
 import phishdet.history.ScanStore;
 import phishdet.log.EventLog;
 import phishdet.scan.ScanService;
+import phishdet.web.multipart.ClientDisconnected;
+import phishdet.web.multipart.FormDataParser;
+import phishdet.web.multipart.LimitedStream;
+import phishdet.web.multipart.MultipartForm;
+import phishdet.web.multipart.OptionsHeader;
+import phishdet.web.multipart.TooLarge;
 
 /** The frozen public API: POST /api/scan, GET /api/history, GET /api/version (webapp/__init__.py:154-230). */
 @RestController
@@ -37,6 +43,12 @@ public class ScanController {
     static final int MAX_HISTORY = 100;
     private static final Pattern ASCII_INTEGER = Pattern.compile("[+-]?[0-9]+");
     private static final DateTimeFormatter SECONDS = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss");
+    /**
+     * Werkzeug's form parser as Flask's Request makes it: silent (the default), so a multipart body it can't read is an
+     * empty form (werkzeug 3.1.9 wrappers/request.py:254-266, werkzeug 3.1.9 formparser.py:184, 253-257).
+     */
+    private static final FormDataParser FORM_PARSER =
+            new FormDataParser(ScanInput.MAX_TEXT_FIELD_BYTES, ScanInput.MAX_FORM_PARTS, true);
 
     private final ScanService scans;
     private final ScanStore store;
@@ -51,21 +63,42 @@ public class ScanController {
     }
 
     @PostMapping("/api/scan")
-    public ResponseEntity<?> scan(HttpServletRequest request) throws IOException, ServletException {
+    public ResponseEntity<?> scan(HttpServletRequest request) throws IOException {
         byte[] raw;
-        var mimetype = ScanInput.mimetype(request.getContentType());
+        // Werkzeug's Request.mimetype (the value, lower-cased) and mimetype_params: the Content-Type read by
+        // parse_options_header (werkzeug 3.1.9 sansio/request.py:328-351).
+        var contentType = OptionsHeader.parse(request.getContentType());
+        var mimetype = contentType.value().toLowerCase(Locale.ROOT);
         if (mimetype.equals("multipart/form-data")) {
-            var parts = request.getParts();
-            for (Part part : parts) { // Werkzeug's max_form_memory_size applies to the fields without a file name
-                if (part.getSubmittedFileName() == null && part.getSize() > ScanInput.MAX_TEXT_FIELD_BYTES) {
-                    return error(HttpStatus.CONTENT_TOO_LARGE,
-                            "text".equals(part.getName()) ? Requests.TEXT_TOO_LARGE : Requests.UPLOAD_TOO_LARGE);
-                }
+            MultipartForm form;
+            try {
+                // Request.stream: the body through LimitedStream, at most MAX_BODY_BYTES (Flask's MAX_CONTENT_LENGTH)
+                // (werkzeug 3.1.9 wrappers/request.py:331-365).
+                var stream = LimitedStream.getInputStream(request.getInputStream(), request.getContentLengthLong(),
+                        RequestSizeLimitFilter.MAX_BODY_BYTES);
+                form = FORM_PARSER.parse(stream, mimetype, contentType.options());
+            } catch (TooLarge tooLarge) {
+                // A "text" field over 500,000 bytes gets its own message (difference 4); every other limit is Flask's.
+                boolean pastedText = tooLarge.reason() == TooLarge.Reason.FIELD && "text".equals(tooLarge.field());
+                return error(HttpStatus.CONTENT_TOO_LARGE, pastedText ? Requests.TEXT_TOO_LARGE : Requests.UPLOAD_TOO_LARGE);
             }
-            raw = multipartInput(parts);
+            raw = ScanInput.multipartInput(form);
         } else if (mimetype.equals("application/x-www-form-urlencoded")) {
-            raw = ScanInput.urlencodedField(request.getInputStream().readAllBytes(), "text")
-                    .orElse("").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            // At most one byte more than the limit is read: a chunked body has no Content-Length, so nothing has
+            // checked its size yet. Tomcat drops the unread rest (up to max-swallow-size, then it closes the connection).
+            byte[] body;
+            try {
+                body = request.getInputStream().readNBytes(RequestSizeLimitFilter.MAX_BODY_BYTES + 1);
+            } catch (IOException readError) {
+                // Werkzeug reads this body through LimitedStream too, where a read error is a 400
+                // (werkzeug 3.1.9 wsgi.py:573-575, 499-515).
+                throw new ClientDisconnected(readError);
+            }
+            if (body.length > RequestSizeLimitFilter.MAX_BODY_BYTES) {
+                // chunked body over 1 MiB: Flask parses the first 1 MiB only
+                body = Arrays.copyOf(body, RequestSizeLimitFilter.MAX_BODY_BYTES);
+            }
+            raw = ScanInput.urlencodedField(body, "text").orElse("").getBytes(java.nio.charset.StandardCharsets.UTF_8);
         } else {
             raw = new byte[0];
         }
@@ -79,28 +112,6 @@ public class ScanController {
         fields.put("cache_hit", outcome.cached());
         Requests.logFields(request, fields);
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(outcome.body());
-    }
-
-    /** A file in the "email" part wins if it has a file name (even when empty); otherwise the "text" field. */
-    private static byte[] multipartInput(java.util.Collection<Part> parts) throws IOException {
-        for (Part part : parts) {
-            if ("email".equals(part.getName()) && part.getSubmittedFileName() != null) {
-                if (!part.getSubmittedFileName().isEmpty()) {
-                    try (var in = part.getInputStream()) {
-                        return in.readAllBytes();
-                    }
-                }
-                break; // FileStorage without a file name is false in Python: fall back to the text field
-            }
-        }
-        for (Part part : parts) {
-            if ("text".equals(part.getName()) && part.getSubmittedFileName() == null) {
-                try (var in = part.getInputStream()) {
-                    return ScanInput.textField(in.readAllBytes(), part.getContentType());
-                }
-            }
-        }
-        return new byte[0];
     }
 
     @GetMapping("/api/history")

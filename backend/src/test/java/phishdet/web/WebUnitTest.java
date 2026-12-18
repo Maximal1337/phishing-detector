@@ -5,11 +5,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.mock.web.MockHttpServletRequest;
+
+import phishdet.web.multipart.MultipartForm;
+import phishdet.web.multipart.MultipartForm.FileStorage;
+import phishdet.web.multipart.MultipartForm.FormField;
 
 /** The byte rules of the input, the history limit, scanned_at, request ids and the origin check, as pure functions. */
 class WebUnitTest {
@@ -28,9 +33,17 @@ class WebUnitTest {
     }
 
     @Test
-    void theMimetypeIgnoresParametersAndCase() {
-        assertThat(ScanInput.mimetype("Multipart/Form-Data; boundary=x")).isEqualTo("multipart/form-data");
-        assertThat(ScanInput.mimetype(null)).isEmpty();
+    void aMultipartFormGivesTheFirstNamedEmailFileOrElseTheFirstTextField() {
+        var file = new FileStorage("email", "m.eml", utf8("From: a@example.com"), null);
+        var unnamed = new FileStorage("email", "", utf8("ignored"), null);
+        var text = new FormField("text", "Grüße");
+        assertThat(ScanInput.multipartInput(new MultipartForm(List.of(text), List.of(file)))).isEqualTo(utf8("From: a@example.com"));
+        // An empty file name is a FileStorage Python treats as false: the text is scanned, encoded as UTF-8.
+        assertThat(ScanInput.multipartInput(new MultipartForm(List.of(text), List.of(unnamed, file)))).isEqualTo(utf8("Grüße"));
+        assertThat(ScanInput.multipartInput(new MultipartForm(List.of(text, new FormField("text", "second")), List.of())))
+                .isEqualTo(utf8("Grüße"));
+        assertThat(ScanInput.multipartInput(new MultipartForm(List.of(new FormField("email", "a field")), List.of()))).isEmpty();
+        assertThat(ScanInput.multipartInput(MultipartForm.EMPTY)).isEmpty();
     }
 
     @Test
@@ -46,15 +59,6 @@ class WebUnitTest {
         assertThat(ScanInput.urlencodedField(utf8("text=é%41"), "text")).contains("éA"); // raw non-ASCII is kept
         assertThat(ScanInput.urlencodedField(new byte[] {'t', 'e', 'x', 't', '=', (byte) 0xff}, "text")).isEmpty(); // body not UTF-8
         assertThat(ScanInput.urlencodedField(utf8("other=1"), "text")).isEmpty();
-    }
-
-    @Test
-    void multipartTextFieldsAreDecodedWithReplacementAndAFewCharsets() {
-        assertThat(ScanInput.textField(utf8("Grüße"), null)).isEqualTo(utf8("Grüße"));
-        assertThat(ScanInput.textField(new byte[] {'a', (byte) 0xff, 'b'}, null)).isEqualTo(utf8("a�b"));
-        assertThat(ScanInput.textField(new byte[] {'a', (byte) 0xe2, (byte) 0x82}, null)).isEqualTo(utf8("a�")); // one per part
-        assertThat(ScanInput.textField(new byte[] {(byte) 0xe9}, "text/plain; charset=ISO-8859-1")).isEqualTo(utf8("é"));
-        assertThat(ScanInput.textField(new byte[] {(byte) 0xe9}, "text/plain; charset=windows-1252")).isEqualTo(utf8("�"));
     }
 
     @ParameterizedTest

@@ -1,5 +1,6 @@
 package phishdet.security;
 
+import java.io.Serial;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -14,22 +15,34 @@ import org.springframework.security.core.Authentication;
  * Checks Basic credentials against the one shared operator account. Both the user name and the password are compared,
  * always both, in constant time over SHA-256 digests of their UTF-8 bytes, so neither timing nor length tells which
  * part was wrong (webapp/__init__.py:243-246).
+ *
+ * <p>It never asks the credentials source itself. BasicAuthFilter reads the source once per request, inside its
+ * fail-closed guard, and passes the expected credentials in the {@link Attempt}. A second read here could fail on its
+ * own, and that failure would escape as a 500 instead of the 503 auth_secret_unavailable.
  */
 public final class SharedAccountAuthProvider implements AuthenticationProvider {
 
-    private final OperatorCredentials credentials;
+    /** One Basic login: what the header gave, and the expected credentials the filter read for this request. */
+    public static final class Attempt extends UsernamePasswordAuthenticationToken {
+        @Serial
+        private static final long serialVersionUID = 1L;
+        // Transient: the expected password is never written out with the token.
+        private final transient OperatorCredentials.BasicCredentials expected;
 
-    public SharedAccountAuthProvider(OperatorCredentials credentials) {
-        this.credentials = credentials;
+        public Attempt(OperatorCredentials.BasicCredentials given, OperatorCredentials.BasicCredentials expected) {
+            super(given.user(), given.password()); // not authenticated yet
+            this.expected = expected;
+        }
     }
 
     @Override
     public Authentication authenticate(Authentication authentication) {
-        var expected = credentials.current()
-                .orElseThrow(() -> new BadCredentialsException("Basic auth is off"));
-        var user = String.valueOf(authentication.getPrincipal());
-        var password = String.valueOf(authentication.getCredentials());
-        if (!matches(user, password, expected)) {
+        if (!(authentication instanceof Attempt attempt) || attempt.expected == null) {
+            throw new BadCredentialsException("not a shared-account login");
+        }
+        var user = String.valueOf(attempt.getPrincipal());
+        var password = String.valueOf(attempt.getCredentials());
+        if (!matches(user, password, attempt.expected)) {
             throw new BadCredentialsException("wrong credentials");
         }
         return UsernamePasswordAuthenticationToken.authenticated(user, null, List.of());
@@ -37,7 +50,7 @@ public final class SharedAccountAuthProvider implements AuthenticationProvider {
 
     @Override
     public boolean supports(Class<?> authentication) {
-        return UsernamePasswordAuthenticationToken.class.isAssignableFrom(authentication);
+        return Attempt.class.isAssignableFrom(authentication);
     }
 
     static boolean matches(String user, String password, OperatorCredentials.BasicCredentials expected) {

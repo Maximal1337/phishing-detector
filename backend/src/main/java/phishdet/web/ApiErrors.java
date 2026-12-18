@@ -10,8 +10,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.web.multipart.MaxUploadSizeExceededException;
-import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -19,6 +17,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import phishdet.detector.DetectorException;
 import phishdet.log.EventLog;
 import phishdet.scan.ScanService;
+import phishdet.web.multipart.ClientDisconnected;
 
 /**
  * Every error body is {"error": "..."}: 404, 405 and 500 too, which are Werkzeug HTML pages today (difference 1). No
@@ -45,23 +44,15 @@ public class ApiErrors {
                 .contentType(MediaType.APPLICATION_JSON).body(response.getBody());
     }
 
-    @ExceptionHandler(MaxUploadSizeExceededException.class)
-    ResponseEntity<Map<String, String>> tooLarge() {
-        return body(HttpStatus.CONTENT_TOO_LARGE, Requests.UPLOAD_TOO_LARGE);
-    }
-
     /**
-     * More than server.tomcat.max-part-count parts is 413 (difference 5). Any other unreadable multipart body is an
-     * empty form, as Werkzeug's parser treats it (it drops a form it can't parse), so 400 with the empty-input message.
+     * Reading the request body failed (a broken chunked framing, a body cut short): Werkzeug's ClientDisconnected, a
+     * BadRequest, so 400 as on Flask, and no error line (Flask writes none either). Tomcat has already marked the
+     * response as a 400 when the read failed, so it answers through the /error page (JsonErrorController), with this
+     * same body; without this handler the catch-all below would add a false unhandled_error line.
      */
-    @ExceptionHandler(MultipartException.class)
-    ResponseEntity<Map<String, String>> unreadableMultipart(MultipartException error) {
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause.getClass().getSimpleName().equals("FileCountLimitExceededException")) {
-                return body(HttpStatus.CONTENT_TOO_LARGE, Requests.UPLOAD_TOO_LARGE);
-            }
-        }
-        return body(HttpStatus.BAD_REQUEST, ScanController.EMPTY_INPUT);
+    @ExceptionHandler(ClientDisconnected.class)
+    ResponseEntity<Map<String, String>> clientDisconnected() {
+        return body(HttpStatus.BAD_REQUEST, "bad request");
     }
 
     @ExceptionHandler(DetectorException.Unavailable.class)

@@ -5,7 +5,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.Ordered;
-import org.springframework.web.filter.CharacterEncodingFilter;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
@@ -16,12 +15,17 @@ import phishdet.web.RequestSizeLimitFilter;
 /**
  * The servlet filters, in this order, and the UI's static files.
  * <ol>
- * <li>UTF-8 request decoding, before anything reads a parameter.</li>
- * <li>RequestContextFilter: security headers, request id, the request log line.</li>
+ * <li>RequestContextFilter: security headers, request id, a repeated Content-Type refused, the request log line.</li>
  * <li>OriginCheckFilter: cross-site writes get 403.</li>
  * <li>Spring Security's chain (order -100, Spring Boot's default): /healthz open, Basic auth for everything else.</li>
- * <li>RequestSizeLimitFilter: 413 from the Content-Length, after auth, so 401 comes first as today.</li>
+ * <li>RequestSizeLimitFilter, on POST /api/scan only: 413 from the Content-Length, after auth, so 401 comes first as
+ * today.</li>
  * </ol>
+ * No filter reads a body before auth: Spring's FormContentFilter and Spring's multipart parsing are off
+ * (application.yml). Only ScanController reads a body, as only Flask's scan view does, and it reads bytes; the one
+ * parameter the API reads (limit) is in the query, which Tomcat decodes as UTF-8. So no request character encoding
+ * matters: the form parsers decode as Werkzeug does, whatever charset the request names. (Spring Boot still registers
+ * its own UTF-8 CharacterEncodingFilter before these; nothing depends on it, and every test passes without it.)
  */
 @Configuration
 @Profile("!migrate")
@@ -30,14 +34,8 @@ public class WebConfig implements WebMvcConfigurer {
     static final int SECURITY_ORDER = -100; // spring.security.filter.order, left at its default
 
     @Bean
-    FilterRegistrationBean<CharacterEncodingFilter> utf8RequestFilter() {
-        // Werkzeug reads form text as UTF-8 whatever the request says; Tomcat's default would be ISO-8859-1.
-        var filter = new CharacterEncodingFilter("UTF-8", true, false);
-        return registration(filter, Ordered.HIGHEST_PRECEDENCE);
-    }
-
-    @Bean
     FilterRegistrationBean<RequestContextFilter> requestContextFilterRegistration() {
+        // Outermost of ours; only Spring Boot's CharacterEncodingFilter (HIGHEST_PRECEDENCE) runs before it.
         return registration(new RequestContextFilter(), Ordered.HIGHEST_PRECEDENCE + 1);
     }
 
@@ -48,7 +46,10 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Bean
     FilterRegistrationBean<RequestSizeLimitFilter> requestSizeLimitFilterRegistration() {
-        return registration(new RequestSizeLimitFilter(), SECURITY_ORDER + 10);
+        var registration = registration(new RequestSizeLimitFilter(), SECURITY_ORDER + 10);
+        // The only path whose body today's app reads; the filter itself skips every method but POST.
+        registration.addUrlPatterns("/api/scan");
+        return registration;
     }
 
     private static <F extends jakarta.servlet.Filter> FilterRegistrationBean<F> registration(F filter, int order) {

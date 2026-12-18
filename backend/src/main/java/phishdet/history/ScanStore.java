@@ -29,6 +29,14 @@ public interface ScanStore extends AutoCloseable {
     default void close() {
     }
 
+    /**
+     * webapp/storage.py is_trusted_flag, the poisoning rule both stores and ReputationHistory use: a phishing row with a
+     * sender domain and a trusted signal counts against that domain.
+     */
+    static boolean isTrustedFlag(String verdict, String senderDomain, boolean trusted) {
+        return "phishing".equals(verdict) && senderDomain != null && !senderDomain.isEmpty() && trusted;
+    }
+
     record Signal(String id, int weight) {
     }
 

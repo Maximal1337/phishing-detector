@@ -11,8 +11,9 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The React UI's three routes all answer with its index.html; its hashed files are served under
- * /assets/ (config/WebConfig). Nothing else is static: /static/* of the old UI is gone (difference 10).
+ * The React UI's three routes all answer with its index.html; its hashed files are served under /assets/
+ * (config/WebConfig). Nothing else is static: /static/* of the old UI is gone (difference 10). On Flask /history and
+ * /dashboard are 404 (difference 14).
  */
 @RestController
 public class SpaController {

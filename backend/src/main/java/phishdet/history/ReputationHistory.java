@@ -43,7 +43,8 @@ public final class ReputationHistory {
     }
 
     /**
-     * Earlier trusted flags of this domain by other emails (0..5).
+     * Earlier trusted flags of this domain by other emails: from the mark, every other SHA-256 in it (both apps write
+     * at most five, but a longer list is counted whole, as today); from the database, at most five rows.
      *
      * @throws RuntimeException when the mark has none and the database fails
      */
@@ -65,7 +66,7 @@ public final class ReputationHistory {
 
     /** Call after the row is committed to the database, with the row's {@code trusted} value. */
     public void remember(ScanStore.ScanRow row, boolean trusted) {
-        if (MemoryScanStore.isTrustedFlag(row.verdict(), row.senderDomain(), trusted)) {
+        if (ScanStore.isTrustedFlag(row.verdict(), row.senderDomain(), trusted)) {
             try {
                 add(row.senderDomain(), List.of(row.emailSha256()));
             } catch (RuntimeException cacheError) {
@@ -80,7 +81,8 @@ public final class ReputationHistory {
 
     /**
      * The SHA-256s in the mark; empty if there is none, the cache fails or the entry can't be read. A mark is a JSON
-     * list of at most five 64-character strings; both apps write it so (FLAG_SHAS), and anything else is unreadable.
+     * list of 64-character strings, of any length as webapp/storage.py reads it (both apps write at most FLAG_SHAS);
+     * anything else is unreadable.
      */
     private List<String> mark(String senderDomain) {
         try {
@@ -92,7 +94,7 @@ public final class ReputationHistory {
             if (isFalsy(mark)) { // Python: cache.get(...) or []
                 return List.of();
             }
-            if (!mark.isArray() || mark.size() > ScanStore.FLAG_SHAS) {
+            if (!mark.isArray()) {
                 throw new CacheDecodeException("unexpected mark format");
             }
             var shas = new ArrayList<String>();
