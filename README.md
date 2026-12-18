@@ -411,7 +411,8 @@ The tests were run on Linux (containers) and on Windows (Git Bash with Docker De
 - **backend**: the API image's `build` stage (`--target build`): the UI checks, the Java unit tests and the jar;
 - **integration**: `scripts/contract.sh all`;
 - **supply**: the repository rules (`scripts/check_repo.py`: every image pinned by digest, in Dockerfiles, compose files
-  and the workflow; Actions by SHA; script modes; line endings; no references to private working notes), the 7-day
+  and the workflow; Actions by SHA; script modes; line endings; no references to private working notes, in the files
+  and messages of every commit since main), the 7-day
   rule on every lock, the Gradle wrapper jar's checksum;
 - **gitleaks** over the whole history (the official image, by digest);
 - **terraform** and **checkov**, unchanged: `terraform fmt -check`, `init -backend=false` and `validate` in both roots,

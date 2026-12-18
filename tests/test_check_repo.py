@@ -60,7 +60,7 @@ CLEAN = {
         "            scan\n"
     ),
     "scripts/run.sh": "#!/usr/bin/env bash\necho ok\n",
-    "README.md": "A T-shirt, D-12345 and R-2 are not note ids.\n",
+    "README.md": "A T-shirt, D-12345, R-2, an E-mail, K-means and Q-1 are not note ids; a decision about notes is no reference.\n",
     "tools/start.bat": "@echo off\r\necho ok\r\n",
 }
 
@@ -117,7 +117,7 @@ def _fails_with(root: Path, capsys, expected: str) -> None:
 def test_a_clean_repository_passes(repo, capsys):
     code, lines = _check(repo, capsys)
     assert code == 0, lines
-    assert lines == ["check_repo: 6 tracked files, 1 scripts, 0 commit messages since main, 0 problems"]
+    assert lines == ["check_repo: 6 tracked files, 1 scripts, 0 commits since main (messages and files), 0 problems"]
 
 
 # --- digests and SHAs ------------------------------------------------------------------------------------------------
@@ -210,6 +210,14 @@ REFERENCES = [
     "amend" + "ment 14",
     "deci" + "sion 5",
     "notes" + "/explain.md",
+    "T" + "-08b",
+    "Q" + "-55",
+    "K" + "-03",
+    "E" + "-02",
+    "Amend" + "ment 3",
+    "Deci" + "sion 5",
+    "DESIGN " + "\u00a7" + "9",
+    "../" + "notes",
 ]
 
 
@@ -230,7 +238,7 @@ def test_a_note_reference_in_a_commit_message_since_main_fails(repo, capsys):
     code, lines = _check(repo, capsys)
     commit = _git(repo, "rev-parse", "--short", "HEAD~1").strip()
     assert code == 1 and f"commit {commit}: the message refers to the private working notes: " + "T" + "-08" in lines, lines
-    assert lines[-1] == "check_repo: 7 tracked files, 1 scripts, 2 commit messages since main, 1 problems"
+    assert lines[-1] == "check_repo: 7 tracked files, 1 scripts, 2 commits since main (messages and files), 1 problems"
 
 
 def test_main_s_own_messages_are_not_checked(repo, capsys):
@@ -246,12 +254,61 @@ def test_origin_main_is_the_base_when_there_is_no_main(repo, capsys):
     _write(repo, "src/app.py", "LIMIT = 5\n")
     _commit(repo, "See " + "notes" + "/plan.md")
     code, lines = _check(repo, capsys)
-    assert code == 1 and lines[-1] == "check_repo: 7 tracked files, 1 scripts, 1 commit messages since origin/main, 1 problems"
+    assert code == 1 and lines[-1] == "check_repo: 7 tracked files, 1 scripts, 1 commits since origin/main (messages and files), 1 problems"
 
 
-def test_without_main_or_origin_main_the_message_check_is_skipped_with_a_line(repo, capsys):
+def test_a_reference_that_a_later_commit_removes_still_fails(repo, capsys):
+    _git(repo, "switch", "-q", "-c", "feature")
+    _write(repo, "src/app.py", "LIMIT = 5  # see " + "D" + "-30\n")
+    _commit(repo, "Add the limit")
+    _write(repo, "src/app.py", "LIMIT = 5\n")
+    _commit(repo, "Tidy the comment")
+    code, lines = _check(repo, capsys)
+    commit = _git(repo, "rev-parse", "--short", "HEAD~1").strip()
+    assert code == 1 and lines[:-1] == [f"commit {commit}: src/app.py:1: refers to the private working notes: " + "D" + "-30"], lines
+    assert lines[-1] == "check_repo: 7 tracked files, 1 scripts, 2 commits since main (messages and files), 1 problems"
+
+
+def test_a_reference_in_the_last_commit_is_reported_once(repo, capsys):
+    _git(repo, "switch", "-q", "-c", "feature")
+    _write(repo, "src/app.py", "LIMIT = 5  # see " + "D" + "-30\n")
+    _commit(repo, "Add the limit")
+    code, lines = _check(repo, capsys)
+    assert code == 1 and lines[:-1] == ["src/app.py:1: refers to the private working notes: " + "D" + "-30"], lines
+
+
+def test_a_reference_committed_and_then_removed_only_in_the_working_tree_fails(repo, capsys):
+    _git(repo, "switch", "-q", "-c", "feature")
+    _write(repo, "src/app.py", "LIMIT = 5  # see " + "D" + "-30\n")
+    _commit(repo, "Add the limit")
+    _write(repo, "src/app.py", "LIMIT = 5\n")  # not committed: the commit still holds the reference
+    code, lines = _check(repo, capsys)
+    commit = _git(repo, "rev-parse", "--short", "HEAD").strip()
+    assert code == 1 and lines[:-1] == [f"commit {commit}: src/app.py:1: refers to the private working notes: " + "D" + "-30"], lines
+
+
+def test_main_s_own_history_is_not_checked(repo, capsys):
+    _write(repo, "src/app.py", "LIMIT = 5  # see " + "D" + "-30\n")
+    _commit(repo, "Add the limit")  # on main: published already, out of the rule's range
+    _write(repo, "src/app.py", "LIMIT = 5\n")
+    _commit(repo, "Tidy the comment")
+    code, lines = _check(repo, capsys)
+    assert code == 0, lines
+
+
+def test_a_binary_file_in_the_history_is_skipped(repo, capsys):
+    _git(repo, "switch", "-q", "-c", "feature")
+    _write(repo, "img/logo.bin", b"\0" + ("D" + "-30").encode())
+    _commit(repo, "Add a logo")
+    _write(repo, "img/logo.bin", b"\0\1")
+    _commit(repo, "Shrink the logo")
+    code, lines = _check(repo, capsys)
+    assert code == 0, lines
+
+
+def test_without_main_or_origin_main_the_history_check_is_skipped_with_a_line(repo, capsys):
     _git(repo, "branch", "-q", "-m", "main", "trunk")  # as in a shallow CI checkout of a pull request
     code, lines = _check(repo, capsys)
     assert code == 0, lines
-    assert lines[0].startswith("check_repo: commit messages not checked: neither main nor origin/main")
-    assert lines[-1] == "check_repo: 6 tracked files, 1 scripts, no commit messages, 0 problems"
+    assert lines[0].startswith("check_repo: history not checked: neither main nor origin/main")
+    assert lines[-1] == "check_repo: 6 tracked files, 1 scripts, no history, 0 problems"

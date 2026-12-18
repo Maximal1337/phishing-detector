@@ -7,8 +7,9 @@
   40-hex commit SHA;
 - backend/gradlew, scripts/*.sh and db/init/*.sh are executable in git (100755), whatever the checkout's OS;
 - no file in the index has CRLF or mixed line endings, except *.bat (.gitattributes);
-- no tracked file, and no commit message since main, refers to the private working notes, which are not part of this
-  repository (their ids and section numbers mean nothing here).
+- no tracked file, and no commit since main (its message or any file of its tree), refers to the private working
+  notes, which are not part of this repository (their ids and section numbers mean nothing here). Every commit is
+  read, not only the last one: a reference that one commit adds and a later one removes is still published by a push.
 
     python scripts/check_repo.py      exit 1 and one line per problem when a rule is broken
 
@@ -17,6 +18,7 @@ Standard library and git only.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 import sys
@@ -24,19 +26,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# References to the private working notes: their ids (a letter, a hyphen, 2 or 3 digits), section signs, numbered
-# amendments and decisions, and paths into them. Written so that this file doesn't match its own rule.
+# References to the private working notes: their ids (one of the letters D, T, R, Q, E or K, a hyphen, 2 or 3 digits,
+# maybe a letter: decisions, tasks, research, questions, experiments, risks), section signs, numbered amendments and
+# decisions in any case, and paths into them. Written so that this file doesn't match its own rule.
 NOTES_REFERENCE = re.compile(
     "|".join((
-        r"\b[DTR]-[0-9]{2,3}\b",
-        "design \u00a7",  # the section sign as an escape, so this line doesn't match itself
+        r"\b[DTRQEK]-[0-9]{2,3}[a-z]?\b",
+        "(?i:design \u00a7)",  # the section sign as an escape, so this line doesn't match itself
         "\u00a7 ?[0-9]",
-        "amendment [0-9]",
-        r"\bdecision [0-9]",
+        "(?i:amendment [0-9])",
+        r"(?i:\bdecision [0-9])",
         "notes" + "/",
+        r"\.\./" + "notes" + r"\b",
     ))
 )  # fmt: skip
-MESSAGE_BASES = ("main", "origin/main")  # the commit messages checked are those of <base>..HEAD
+HISTORY_BASES = ("main", "origin/main")  # the commits checked are those of <base>..HEAD
 EXECUTABLE = re.compile(r"backend/gradlew|(scripts|db/init)/[^/]+\.sh")
 
 
@@ -149,23 +153,54 @@ def notes_problems(name: str, text: str) -> list[str]:
             for number, line in enumerate(text.splitlines(), 1) for match in NOTES_REFERENCE.finditer(line)]  # fmt: skip
 
 
-def message_base(root: Path) -> str | None:
-    for ref in MESSAGE_BASES:
+def history_base(root: Path) -> str | None:
+    for ref in HISTORY_BASES:
         found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=root, capture_output=True)
         if found.returncode == 0:
             return ref
     return None
 
 
-def message_problems(root: Path, base: str) -> tuple[int, list[str]]:
-    """The number of commits in base..HEAD, and their messages' references to the private working notes."""
-    records = [r.strip("\n") for r in git(root, "log", "--format=%h%x00%B%x1e", f"{base}..HEAD").split("\x1e")]
-    records = [r for r in records if r]
-    problems = []
+def blob_id(data: bytes) -> str:
+    """The id git gives a file's content (SHA-1 object format)."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def blobs(root: Path, ids: list[str]) -> dict[str, bytes]:
+    """The contents of these blobs, read with one `git cat-file --batch`."""
+    out = subprocess.run(["git", "cat-file", "--batch"], cwd=root, check=True, capture_output=True,
+                         input="".join(f"{i}\n" for i in ids).encode()).stdout  # fmt: skip
+    found, at = {}, 0
+    while at < len(out):
+        header_end = out.index(b"\n", at)
+        blob, _, size = out[at:header_end].decode().split()
+        found[blob] = out[header_end + 1 : header_end + 1 + int(size)]
+        at = header_end + 1 + int(size) + 1  # the content, then a newline
+    return found
+
+
+def history_problems(root: Path, base: str, read: set[tuple[str, str]]) -> tuple[int, list[str]]:
+    """The number of commits in base..HEAD, and their references to the private working notes: in each commit's message
+    and in the files of each commit's tree. Each file content is read once, at the oldest commit that has it, and not
+    at all if main() has read it already in the working tree (`read` holds those paths with their blob ids)."""
+    log = git(root, "log", "--reverse", "--format=%H%x00%h%x00%B%x1e", f"{base}..HEAD")
+    records = [r.strip("\n") for r in log.split("\x1e") if r.strip("\n")]
+    problems, first = [], {}  # first: blob id -> (short commit, path) where it first appears
     for record in records:
-        commit, message = record.split("\0", 1)
-        problems += [f"commit {commit}: the message refers to the private working notes: {m.group(0)}"
+        commit, short, message = record.split("\0", 2)
+        problems += [f"commit {short}: the message refers to the private working notes: {m.group(0)}"
                      for m in NOTES_REFERENCE.finditer(message)]  # fmt: skip
+        for entry in git(root, "ls-tree", "-r", "-z", commit).split("\0"):  # "100644 blob <id>\t<path>"
+            if entry:
+                meta, name = entry.split("\t", 1)
+                _, kind, blob = meta.split()
+                if kind == "blob" and blob not in first and (name, blob) not in read:
+                    first[blob] = (short, name)
+    contents = blobs(root, list(first)) if first else {}
+    for blob, (short, name) in first.items():
+        data = contents[blob]
+        if b"\0" not in data:  # binary files are skipped, as in the working tree
+            problems += [f"commit {short}: {p}" for p in notes_problems(name, data.decode("utf-8", "replace"))]
     return len(records), problems
 
 
@@ -174,12 +209,14 @@ def main(root: Path = ROOT) -> int:
         sys.stdout.reconfigure(errors="backslashreplace")
     problems: list[str] = []
     files = tracked(root)
+    read: set[tuple[str, str]] = set()  # (path, blob id) of the working-tree files checked here
 
     for name in files:
         path = root / name
         if not path.is_file():  # deleted in the working tree, or a submodule
             continue
         data = path.read_bytes()
+        read.add((name, blob_id(data)))
         if b"\0" in data:  # binary
             continue
         text = data.decode("utf-8", "replace")
@@ -210,18 +247,18 @@ def main(root: Path = ROOT) -> int:
         if index_eol in ("i/crlf", "i/mixed") and not name.endswith(".bat"):
             problems.append(f"{name}: {'CRLF' if index_eol == 'i/crlf' else 'mixed'} line endings in the index")
 
-    base = message_base(root)
+    base = history_base(root)
     if base:
-        commits, message_found = message_problems(root, base)
-        problems += message_found
-        messages = f"{commits} commit messages since {base}"
+        commits, history_found = history_problems(root, base, read)
+        problems += history_found
+        history = f"{commits} commits since {base} (messages and files)"
     else:
-        print("check_repo: commit messages not checked: neither main nor origin/main is in this clone (a shallow CI checkout)")
-        messages = "no commit messages"
+        print("check_repo: history not checked: neither main nor origin/main is in this clone (a shallow CI checkout)")
+        history = "no history"
 
     for problem in problems:
         print(problem)
-    print(f"check_repo: {len(files)} tracked files, {len(executables)} scripts, {messages}, {len(problems)} problems")
+    print(f"check_repo: {len(files)} tracked files, {len(executables)} scripts, {history}, {len(problems)} problems")
     return 1 if problems else 0
 
 
