@@ -42,7 +42,7 @@ class MultipartWerkzeugCasesTest {
             file = JsonMapper.shared().readTree(in);
         }
         assertThat(file.path("werkzeug").asString()).isEqualTo("3.1.9");
-        assertThat(file.path("cases").size()).as("cases in the file").isGreaterThanOrEqualTo(754);
+        assertThat(file.path("cases").size()).as("cases in the file").isGreaterThanOrEqualTo(757);
         // The file must use the API's own limits, so the cases check the production settings.
         var limits = file.path("limits");
         assertThat(limits.path("max_content_length").asLong()).isEqualTo(RequestSizeLimitFilter.MAX_BODY_BYTES);

@@ -8,6 +8,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -67,6 +68,9 @@ class WebUnitTest {
     }
 
     @Test
+    // The pairs are walked once: searching each pair's '=' past its end would take minutes here. A separate thread, so
+    // the test fails at 10 s instead of waiting for a loop that never checks for interrupts.
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void manyShortPairsGiveTheSameFirstValue() { // a 1 MiB body of "a&", as parse_qsl then MultiDict.get read it
         var pairs = "a&".repeat(524_288 - 16);
         assertThat(ScanInput.urlencodedField(utf8(pairs + "text=last&text=later"), "text")).contains("last");

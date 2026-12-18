@@ -178,6 +178,14 @@ class ApiHttpTest {
         }
     }
 
+    @Test
+    void traceIs405BeforeAuth() { // difference 20: Tomcat refuses TRACE before any filter runs, so before auth
+        for (var headers : List.of(Map.<String, String>of(), Map.of("Authorization", Http.AUTH))) {
+            var answer = raw().send("TRACE", "/api/version", headers, Body.of(new byte[0]), Framing.CONTENT_LENGTH);
+            assertJsonError(answer, 405, "method not allowed");
+        }
+    }
+
     // test_version_is_behind_auth
     @Test
     void versionHasTheAppAndRulesVersions() {

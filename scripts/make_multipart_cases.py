@@ -443,6 +443,8 @@ def hand_written() -> list[Case]:
     add("spaces around the equals sign", raw(b'Content-Disposition: form-data; name = "text"'))
     add("no space after the semicolon", raw(b'Content-Disposition: form-data;name="text"'))
     add("spaces and a tab after the semicolon", raw(b'Content-Disposition: form-data;  \t name="text"'))
+    # Between two parameters the delimiter is ";" and any spaces and tabs after it (http.py _parameter_delimiter_re).
+    add("a tab after the semicolon between two parameters", raw(b'Content-Disposition: form-data; name="text";\tfilename="m"'))
     add("a name given twice: the later counts", raw(b'Content-Disposition: form-data; name="first"; name="second"'))
     add("a quoted name with %22", multipart(field(b"a%22b")))
     add("a quoted name with a backslash-escaped quote", multipart(field(b'a\\"b')))
@@ -782,7 +784,9 @@ def hand_written() -> list[Case]:
     body = at_edge(b"\r\n--edge--\r\n", 3, b"", edge=2 * BUFFER_SIZE)
     add("read edge: the closing boundary at the second edge", body, edge_ct)
     add("read edge: the closing boundary at the second edge, chunked", body, edge_ct, False)
-    for spaces, before in ((2, 1), (20, 15)):
+    # The search goes back len(boundary) + 8 bytes from the buffer's end (SEARCH_EXTRA_LENGTH): "--", the boundary and
+    # up to 6 spaces before the edge are found after the next read; with 7, Werkzeug misses the first boundary.
+    for spaces, before in ((2, 1), (6, 6), (7, 7), (20, 15)):
         line = b"\r\n--edge" + b" " * spaces + CRLF
         body = b"p" * (BUFFER_SIZE - len(b"\r\n--edge") - before) + line + second
         add(f"read edge: the first boundary with {spaces} trailing spaces, {before} before the edge", body, edge_ct)
