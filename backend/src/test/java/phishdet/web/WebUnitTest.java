@@ -59,6 +59,20 @@ class WebUnitTest {
         assertThat(ScanInput.urlencodedField(utf8("text=é%41"), "text")).contains("éA"); // raw non-ASCII is kept
         assertThat(ScanInput.urlencodedField(new byte[] {'t', 'e', 'x', 't', '=', (byte) 0xff}, "text")).isEmpty(); // body not UTF-8
         assertThat(ScanInput.urlencodedField(utf8("other=1"), "text")).isEmpty();
+        assertThat(ScanInput.urlencodedField(utf8("a=1=2&text=x=y"), "text")).contains("x=y"); // the first '=' splits
+        assertThat(ScanInput.urlencodedField(utf8("text&text=b"), "text")).contains("");
+        assertThat(ScanInput.urlencodedField(utf8("=x&text=y"), "")).contains("x"); // an empty name is a name
+        assertThat(ScanInput.urlencodedField(utf8("tex+t=a&tex%74=b"), "text")).contains("b"); // '+' is a space
+        assertThat(ScanInput.urlencodedField(utf8("text=a"), "tex")).isEmpty();
+    }
+
+    @Test
+    void manyShortPairsGiveTheSameFirstValue() { // a 1 MiB body of "a&", as parse_qsl then MultiDict.get read it
+        var pairs = "a&".repeat(524_288 - 16);
+        assertThat(ScanInput.urlencodedField(utf8(pairs + "text=last&text=later"), "text")).contains("last");
+        assertThat(ScanInput.urlencodedField(utf8(pairs + "te%78t=escaped"), "text")).contains("escaped");
+        assertThat(ScanInput.urlencodedField(utf8("a&".repeat(524_288)), "text")).isEmpty();
+        assertThat(ScanInput.urlencodedField(utf8("a".repeat(1_048_576)), "text")).isEmpty(); // one pair, no '='
     }
 
     @ParameterizedTest

@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.stream.Stream;
 
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
 
@@ -38,13 +37,12 @@ class MultipartWerkzeugCasesTest {
     Stream<DynamicTest> everyCaseGivesWhatWerkzeugGives() throws IOException {
         JsonNode file;
         try (var in = MultipartWerkzeugCasesTest.class.getResourceAsStream(CASES)) {
-            if (in == null) { // one skipped test with the reason, so every run's summary shows it
-                return Stream.of(DynamicTest.dynamicTest("the case file", () -> Assumptions.abort(
-                        "skipped: the case file " + CASES + " is absent (scripts/make_multipart_cases.py writes it)")));
-            }
+            // A missing file fails: a skip would silently drop every case from the build's tests.
+            assertThat(in).as("the case file %s (scripts/make_multipart_cases.py writes it)", CASES).isNotNull();
             file = JsonMapper.shared().readTree(in);
         }
         assertThat(file.path("werkzeug").asString()).isEqualTo("3.1.9");
+        assertThat(file.path("cases").size()).as("cases in the file").isGreaterThanOrEqualTo(754);
         // The file must use the API's own limits, so the cases check the production settings.
         var limits = file.path("limits");
         assertThat(limits.path("max_content_length").asLong()).isEqualTo(RequestSizeLimitFilter.MAX_BODY_BYTES);

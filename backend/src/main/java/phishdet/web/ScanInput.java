@@ -51,9 +51,14 @@ public final class ScanInput {
     }
 
     /**
-     * The first {@code name} value of an urlencoded body, as Werkzeug parses it: the whole body must be UTF-8 (otherwise
-     * the form is empty); then urllib's parse_qsl(keep_blank_values=True) with Werkzeug's error handler, which writes
-     * percent-decoded bytes that aren't UTF-8 back as %XX (werkzeug 3.1.9 formparser.py:280-298).
+     * The first {@code name} value of an urlencoded body or query string, as Werkzeug parses it: the whole text must be
+     * UTF-8 (otherwise the form is empty); then urllib's parse_qsl(keep_blank_values=True) with Werkzeug's error
+     * handler, which writes percent-decoded bytes that aren't UTF-8 back as %XX (werkzeug 3.1.9 formparser.py:280-298
+     * for a body, sansio/request.py:157-177 for the query string).
+     *
+     * <p>The pairs are walked one at a time and only the current key is built, so a body of many short pairs (a 1 MiB
+     * body of {@code a&} has 524,288) costs no more memory than its decoded text: splitting it first would build every
+     * pair at once, about 30 times the body.
      */
     public static Optional<String> urlencodedField(byte[] body, String name) {
         String text;
@@ -62,18 +67,36 @@ public final class ScanInput {
         } catch (CharacterCodingException notUtf8) {
             return Optional.empty();
         }
-        for (var pair : text.split("&", -1)) {
-            if (pair.isEmpty()) {
-                continue;
+        int start = 0;
+        while (start <= text.length()) {
+            int end = text.indexOf('&', start);
+            if (end < 0) {
+                end = text.length();
             }
-            int equals = pair.indexOf('=');
-            var key = equals < 0 ? pair : pair.substring(0, equals);
-            var value = equals < 0 ? "" : pair.substring(equals + 1);
-            if (unquote(key.replace('+', ' ')).equals(name)) {
-                return Optional.of(unquote(value.replace('+', ' ')));
+            if (end > start) { // parse_qsl skips an empty pair
+                int equals = text.indexOf('=', start, end); // the first '=' of this pair only
+                if (keyIs(text, start, equals < 0 ? end : equals, name)) {
+                    var value = equals < 0 ? "" : text.substring(equals + 1, end); // keep_blank_values=True
+                    return Optional.of(unquote(value.replace('+', ' ')));
+                }
             }
+            start = end + 1;
         }
         return Optional.empty();
+    }
+
+    /**
+     * unquote(key.replace("+", " ")) == name for the key text[start, end). A key with no '%' and no '+' is its own
+     * unquoted form (urllib's unquote returns a string without '%' unchanged), so it is compared in place.
+     */
+    private static boolean keyIs(String text, int start, int end, String name) {
+        for (int i = start; i < end; i++) {
+            char c = text.charAt(i);
+            if (c == '%' || c == '+') {
+                return unquote(text.substring(start, end).replace('+', ' ')).equals(name);
+            }
+        }
+        return end - start == name.length() && text.regionMatches(start, name, 0, name.length());
     }
 
     /** urllib.parse.unquote(s, errors="werkzeug.url_quote"): percent-decoding of each run of ASCII characters. */

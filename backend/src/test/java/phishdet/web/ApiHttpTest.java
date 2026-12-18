@@ -489,6 +489,22 @@ class ApiHttpTest {
         assertThat(http().get("/api/history?limit=-3").json().path("scans").size()).isEqualTo(1);
         assertThat(http().get("/api/history?limit=7").json().path("scans").size()).isEqualTo(7);
         assertThat(http().get("/api/history?limit=%207").json().path("scans").size()).isEqualTo(20); // difference 13
+        // Read from the raw query as Werkzeug reads it: a bad escape stays text, int() fails, 20 (Tomcat's
+        // getParameter would throw on it, anywhere in the query: a 500). Sent raw: java.net.URI refuses these.
+        assertThat(historySize("?limit=%G")).isEqualTo(20);
+        assertThat(historySize("?x=%G&limit=7")).isEqualTo(7);
+        assertThat(historySize("?limit=%FF")).isEqualTo(20);
+        assertThat(historySize("?limit=%37")).isEqualTo(7);
+        assertThat(historySize("?limit=7&limit=8")).isEqualTo(7);
+        assertThat(historySize("?limit=+7")).isEqualTo(20); // '+' is a space: difference 13
+        assertThat(historySize("?limit")).isEqualTo(20);
+    }
+
+    private int historySize(String query) {
+        var answer = raw().send("GET", "/api/history" + query, Map.of("Authorization", Http.AUTH), Body.of(new byte[0]),
+                Framing.CONTENT_LENGTH);
+        assertThat(answer.status()).isEqualTo(200);
+        return answer.json().path("scans").size();
     }
 
     // --- the HTTP layer around the form parser ------------------------------------------------------------------------

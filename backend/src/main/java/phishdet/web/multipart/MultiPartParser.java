@@ -58,7 +58,9 @@ import phishdet.web.multipart.TooLarge.Reason;
  * doubling (up to twice its data), plus one copy of its bytes when the part completes (toByteArray) and, for a field,
  * the text being decoded; the decoder's buffer (at most 500,000 bytes, in an array of at most 524,288); one 64 KiB
  * read. The body limit bounds all part data at 1 MiB, so this is about 2.3 MiB for a 1 MiB file and about 4 MiB at
- * most (two 500,000-byte fields that aren't UTF-8).
+ * most (two 500,000-byte fields that aren't UTF-8). A part's headers keep two values only; parsing a header block
+ * allocates about twice its size while it runs (917,728 bytes measured for the largest block the buffer lets through,
+ * 458,752 bytes of short lines: MultipartDecoderTest).
  */
 public final class MultiPartParser {
 

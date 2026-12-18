@@ -2,6 +2,7 @@ package phishdet.web;
 
 import java.io.IOException;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -98,7 +99,7 @@ public class ScanController {
                 // chunked body over 1 MiB: Flask parses the first 1 MiB only
                 body = Arrays.copyOf(body, RequestSizeLimitFilter.MAX_BODY_BYTES);
             }
-            raw = ScanInput.urlencodedField(body, "text").orElse("").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            raw = ScanInput.urlencodedField(body, "text").orElse("").getBytes(StandardCharsets.UTF_8);
         } else {
             raw = new byte[0];
         }
@@ -116,7 +117,12 @@ public class ScanController {
 
     @GetMapping("/api/history")
     public ResponseEntity<?> history(HttpServletRequest request) {
-        int limit = limit(request.getParameter("limit"));
+        // request.args as Werkzeug builds it from the raw query (werkzeug 3.1.9 wrappers/request.py:137,
+        // sansio/request.py:157-177), never Tomcat's getParameter: Tomcat throws on a bad escape such as %G or %FF
+        // anywhere in the query, where Werkzeug keeps it as text and the limit falls back to 20.
+        var query = request.getQueryString();
+        int limit = limit(query == null ? null
+                : ScanInput.urlencodedField(query.getBytes(StandardCharsets.ISO_8859_1), "limit").orElse(null));
         List<ScanStore.StoredScan> rows;
         try {
             rows = store.latest(limit);

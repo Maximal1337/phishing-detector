@@ -33,8 +33,7 @@
 package phishdet.web.multipart;
 
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -253,25 +252,75 @@ public final class MultipartDecoder {
         return event;
     }
 
-    /** werkzeug 3.1.9 sansio/multipart.py:225-236: one header per line, after joining continued lines. */
+    /**
+     * werkzeug 3.1.9 sansio/multipart.py:225-236: one header per line, after joining continued lines.
+     *
+     * <p>The lines are walked one at a time over the joined bytes, and nothing is built for a line but a check that it
+     * is UTF-8: a block of 458,752 bytes of short lines would otherwise keep a String and an array for each of its
+     * 229,376 lines (about 18 MB). Only the first Content-Disposition and the first Content-Type are kept, the only
+     * headers the decoder and the parser read, so every result and every error is the one Werkzeug gives.
+     */
     static Headers parseHeaders(byte[] data) {
         var headers = new Headers();
         // werkzeug 3.1.9 sansio/multipart.py:228: a line break followed by a space or a tab becomes one space.
         var joined = HEADER_CONTINUATION_RE.matcher(new String(data, StandardCharsets.ISO_8859_1)).replaceAll(" ")
                 .getBytes(StandardCharsets.ISO_8859_1);
-        for (var line : splitLines(joined)) { // werkzeug 3.1.9 sansio/multipart.py:230
-            line = stripSpaceAndTab(line); // werkzeug 3.1.9 sansio/multipart.py:231
-            if (line.length > 0) {
-                // werkzeug 3.1.9 sansio/multipart.py:234-235: strict UTF-8 (a ValueError ends the whole form), then
-                // name ":" value.
-                var text = PythonCodecs.decodeUtf8Strict(line);
-                int colon = text.indexOf(':');
-                var name = colon < 0 ? text : text.substring(0, colon);
-                var value = colon < 0 ? "" : text.substring(colon + 1);
-                headers.add(stripSpaceAndTab(name), stripSpaceAndTab(value));
+        int start = 0;
+        while (start < joined.length) { // werkzeug 3.1.9 sansio/multipart.py:230: bytes.splitlines(), CRLF, LF or CR
+            int end = start;
+            while (end < joined.length && joined[end] != '\r' && joined[end] != '\n') {
+                end++;
             }
+            headerLine(headers, joined, start, end);
+            start = end + (end + 1 < joined.length && joined[end] == '\r' && joined[end + 1] == '\n' ? 2 : 1);
         }
         return headers;
+    }
+
+    /** One line of a part's header block, bytes [from, to): werkzeug 3.1.9 sansio/multipart.py:231-235. */
+    private static void headerLine(Headers headers, byte[] bytes, int from, int to) {
+        int start = skipSpaceAndTab(bytes, from, to); // line.strip(b" \t")
+        int end = trimSpaceAndTab(bytes, start, to);
+        if (start == end) {
+            return;
+        }
+        // line.decode(): strict UTF-8; a ValueError ends the whole form. Checked in place; the line is copied only to
+        // build the error's text, positions counted from the line's start as Python counts them.
+        for (int i = start; i < end; ) {
+            int valid = PythonCodecs.utf8SequenceLength(bytes, i);
+            if (valid == 0 || i + valid > end) {
+                PythonCodecs.decodeUtf8Strict(Arrays.copyOfRange(bytes, start, end)); // throws InvalidForm
+                throw new IllegalStateException("a header line that isn't UTF-8 was decoded");
+            }
+            i += valid;
+        }
+        // .partition(":"), then name.strip(" \t") and value.strip(" \t"). The first ':' character is the first 0x3A
+        // byte: in UTF-8 an ASCII byte is never part of a longer sequence.
+        int colon = start;
+        while (colon < end && bytes[colon] != ':') {
+            colon++;
+        }
+        int nameStart = start;
+        int nameEnd = trimSpaceAndTab(bytes, nameStart, colon);
+        int valueStart = colon < end ? skipSpaceAndTab(bytes, colon + 1, end) : end;
+        int valueEnd = colon < end ? trimSpaceAndTab(bytes, valueStart, end) : end;
+        headers.keep(bytes, nameStart, nameEnd, valueStart, valueEnd);
+    }
+
+    /** The first index in [from, to) that isn't a space or a tab, or {@code to}. */
+    private static int skipSpaceAndTab(byte[] bytes, int from, int to) {
+        while (from < to && (bytes[from] == ' ' || bytes[from] == '\t')) {
+            from++;
+        }
+        return from;
+    }
+
+    /** The end of [from, to) without its trailing spaces and tabs. */
+    private static int trimSpaceAndTab(byte[] bytes, int from, int to) {
+        while (to > from && (bytes[to - 1] == ' ' || bytes[to - 1] == '\t')) {
+            to--;
+        }
+        return to;
     }
 
     private record ParsedData(byte[] data, int delIndex, boolean moreData) {
@@ -340,76 +389,54 @@ public final class MultipartDecoder {
         return Math.min(lastNl, lastCr);
     }
 
-    /** bytes.splitlines(): lines end at CRLF, LF or CR (for bytes, no other character ends a line). */
-    private static List<byte[]> splitLines(byte[] data) {
-        var lines = new ArrayList<byte[]>();
-        int start = 0;
-        int i = 0;
-        while (i < data.length) {
-            if (data[i] == '\r' || data[i] == '\n') {
-                lines.add(java.util.Arrays.copyOfRange(data, start, i));
-                i += data[i] == '\r' && i + 1 < data.length && data[i + 1] == '\n' ? 2 : 1;
-                start = i;
-            } else {
-                i++;
-            }
-        }
-        if (start < data.length) {
-            lines.add(java.util.Arrays.copyOfRange(data, start, data.length));
-        }
-        return lines;
-    }
-
-    /** bytes.strip(b" \t"). */
-    private static byte[] stripSpaceAndTab(byte[] line) {
-        int start = 0;
-        int end = line.length;
-        while (start < end && (line[start] == ' ' || line[start] == '\t')) {
-            start++;
-        }
-        while (end > start && (line[end - 1] == ' ' || line[end - 1] == '\t')) {
-            end--;
-        }
-        return java.util.Arrays.copyOfRange(line, start, end);
-    }
-
-    /** str.strip(" \t"). */
-    private static String stripSpaceAndTab(String s) {
-        int start = 0;
-        int end = s.length();
-        while (start < end && (s.charAt(start) == ' ' || s.charAt(start) == '\t')) {
-            start++;
-        }
-        while (end > start && (s.charAt(end - 1) == ' ' || s.charAt(end - 1) == '\t')) {
-            end--;
-        }
-        return s.substring(start, end);
-    }
-
     /**
-     * A part's headers in order, looked up as Werkzeug's Headers does (werkzeug 3.1.9 datastructures/headers.py:94-101,
-     * 124-165, 333-340): the first header whose name, lower-cased, equals the key lower-cased. Java's
-     * toLowerCase(Locale.ROOT) gives what Python's str.lower() gives for every name that can equal an ASCII key.
+     * A part's headers, looked up as Werkzeug's Headers does (werkzeug 3.1.9 datastructures/headers.py:94-101,
+     * 124-165, 333-340): the first header whose name, lower-cased, equals the key lower-cased. Only the two keys the
+     * decoder and the parser ever read are kept, each with its first value.
+     *
+     * <p>A name is compared byte by byte, ASCII letters ignoring case. That is what str.lower() gives for these two
+     * keys: the only characters outside ASCII that Python (or Java) lower-cases to ASCII are U+212A KELVIN SIGN, to
+     * "k", which neither key holds, and U+0130, to "i" followed by U+0307, two characters.
      */
     public static final class Headers {
-        private final List<String[]> list = new ArrayList<>();
+        static final String CONTENT_DISPOSITION = "content-disposition";
+        static final String CONTENT_TYPE = "content-type";
 
-        void add(String name, String value) {
-            list.add(new String[] {name, value});
+        private String contentDisposition;
+        private String contentType;
+
+        /** A header line's name in bytes [nameStart, nameEnd) and its value, well-formed UTF-8, in [valueStart, valueEnd). */
+        void keep(byte[] bytes, int nameStart, int nameEnd, int valueStart, int valueEnd) {
+            if (contentDisposition == null && isKey(bytes, nameStart, nameEnd, CONTENT_DISPOSITION)) {
+                contentDisposition = new String(bytes, valueStart, valueEnd - valueStart, StandardCharsets.UTF_8);
+            } else if (contentType == null && isKey(bytes, nameStart, nameEnd, CONTENT_TYPE)) {
+                contentType = new String(bytes, valueStart, valueEnd - valueStart, StandardCharsets.UTF_8);
+            }
         }
 
-        /** headers.get(key): the first value, or null. */
-        public String get(String key) {
-            var wanted = key.toLowerCase(Locale.ROOT);
-            for (var header : list) {
-                if (header[0].toLowerCase(Locale.ROOT).equals(wanted)) {
-                    return header[1];
+        private static boolean isKey(byte[] bytes, int start, int end, String key) {
+            if (end - start != key.length()) {
+                return false;
+            }
+            for (int i = 0; i < key.length(); i++) {
+                int b = bytes[start + i];
+                if (b < 0 || Character.toLowerCase((char) b) != key.charAt(i)) {
+                    return false;
                 }
             }
-            return null;
+            return true;
         }
 
-        /** key in headers. */
+        /** headers.get(key) for Content-Disposition or Content-Type: the first value, or null. */
+        public String get(String key) {
+            return switch (key.toLowerCase(Locale.ROOT)) {
+                case CONTENT_DISPOSITION -> contentDisposition;
+                case CONTENT_TYPE -> contentType;
+                default -> throw new IllegalArgumentException("only Content-Disposition and Content-Type are kept: " + key);
+            };
+        }
+
+        /** key in headers, for Content-Disposition or Content-Type. */
         public boolean contains(String key) {
             return get(key) != null;
         }

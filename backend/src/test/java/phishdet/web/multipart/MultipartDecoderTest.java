@@ -1,6 +1,7 @@
 package phishdet.web.multipart;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -149,8 +150,37 @@ class MultipartDecoderTest {
     void headersAreLookedUpCaseInsensitivelyFirstMatchFirst() { // werkzeug 3.1.9 datastructures/headers.py:94-101
         var headers = MultipartDecoder.parseHeaders(bytes("content-TYPE: a\r\nContent-Type: b\r\nX \t:  y \t\r\nnocolon"));
         assertThat(headers.get("Content-Type")).isEqualTo("a");
-        assertThat(headers.get("x")).isEqualTo("y");
-        assertThat(headers.get("nocolon")).isEmpty(); // a line without ":" is a header with an empty value
         assertThat(headers.contains("content-disposition")).isFalse();
+        // a line without ":" is a header with an empty value; spaces and tabs around the name and the value go
+        assertThat(MultipartDecoder.parseHeaders(bytes("Content-Disposition")).get("content-disposition")).isEmpty();
+        assertThat(MultipartDecoder.parseHeaders(bytes(" \tContent-Type \t: \t a: b \t\n")).get("content-type")).isEqualTo("a: b");
+        // only these two names are kept; a name that differs by more than ASCII case is another header
+        assertThat(MultipartDecoder.parseHeaders(bytes("Content-Ty\u00c3\u00a9: x\nContent-Type: y")).get("content-type")).isEqualTo("y");
+        assertThatThrownBy(() -> headers.get("x")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void aHeaderLineThatIsNotUtf8EndsTheFormWithPythonsText() { // werkzeug 3.1.9 sansio/multipart.py:234
+        assertThatThrownBy(() -> MultipartDecoder.parseHeaders(bytes("Content-Type: a\nX-A: \u00ff\n")))
+                .isInstanceOf(InvalidForm.class)
+                .hasMessage("'utf-8' codec can't decode byte 0xff in position 5: invalid start byte");
+        assertThatThrownBy(() -> MultipartDecoder.parseHeaders(bytes("X: \u00e2\u0082")))
+                .isInstanceOf(InvalidForm.class)
+                .hasMessage("'utf-8' codec can't decode bytes in position 3-4: unexpected end of data");
+    }
+
+    @Test
+    void aHeaderBlockOfShortLinesAllocatesAboutItsOwnSize() {
+        // The largest block the buffer lets through (7 reads of 64 KiB) as 229,376 lines "a\n": the lines are walked in
+        // place, so what is allocated (and so at most kept) stays a few copies of the block, not ~40 bytes a line.
+        var block = "a\n".repeat(229_376).getBytes(StandardCharsets.ISO_8859_1);
+        var threads = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        MultipartDecoder.parseHeaders(block); // warm up
+        long before = threads.getCurrentThreadAllocatedBytes();
+        var headers = MultipartDecoder.parseHeaders(block);
+        long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+        assertThat(headers.contains("content-type")).isFalse();
+        System.out.printf("a 458,752-byte header block of short lines allocated %,d bytes%n", allocated);
+        assertThat(allocated).isLessThan(10L * block.length); // the line-by-line lists took about 25 MB
     }
 }
