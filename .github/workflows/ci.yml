@@ -1,5 +1,6 @@
 # Checks on every push to main and every pull request. No AWS credentials: nothing here
-# reaches AWS, pushes an image or changes infrastructure.
+# reaches AWS, pushes an image or changes infrastructure. scripts/ci_local.sh runs the same jobs
+# locally (it proves the commands, not this file's syntax or the runner's tools).
 # Actions are pinned to full commit SHAs (the tag is in the comment), so a
 # moved or compromised tag can't change what runs here.
 name: CI
@@ -44,39 +45,116 @@ jobs:
         with:
           python-version: "3.13"
 
-      # The same commands as the README.
+      # Every package from the hash-locked files, the test tools too (requirements-dev.lock).
       - name: Install
         run: |
           python -m venv .venv
-          .venv/bin/pip install -r requirements-dev.txt
+          .venv/bin/pip install --require-hashes -r requirements.lock -r requirements-dev.lock
 
+      # tests/ only (pytest.ini): the web app, the detector and the detector service.
       - name: Tests
         run: .venv/bin/python -m pytest -q -rs
 
-  image:
+  images:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: api
+            dockerfile: backend/Dockerfile
+            port: "8000"
+          - name: detector
+            dockerfile: detector_service/Dockerfile
+            port: "8080"
+          - name: legacy
+            dockerfile: Dockerfile
+            port: "8000"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # The same build as scripts/build_push.sh, without the push.
-      - name: Build
-        run: docker build --platform linux/amd64 --provenance=false --sbom=false --build-arg APP_VERSION=ci -t phishdet:ci .
+      # Built as scripts/build_push.sh builds (no push), then started with the EC2 flags and no
+      # database, cache or detector: /healthz must be exactly {"status":"ok"} and the container healthy.
+      - name: Build, start and check
+        env:
+          NAME: ${{ matrix.name }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          PORT: ${{ matrix.port }}
+        run: bash scripts/ci_image_check.sh "$NAME" "$DOCKERFILE" "$PORT"
 
-      # Started with the same flags as on EC2 (terraform/app/user_data.sh.tftpl). No database or
-      # cache is configured, so the app keeps its history in memory; /healthz must answer.
-      - name: Start the container and check /healthz
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The UI's checks (npm ci without scripts, tsc, ESLint, Vitest, the build and its CSP check) and the
+      # Java unit tests, all inside the image's build stages.
+      - name: Build the test stage
+        run: docker build --platform linux/amd64 --provenance=false --sbom=false -f backend/Dockerfile --target test .
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # compose.test.yml (project phishdet-test): the Python suites, the Java integration tests, the contract
+      # suite against Flask and Java, the differential, shared-state and fault runs, smoke and the log checks.
+      # On a failure the script prints the services' last log lines (JSON, ids and class names only).
+      - name: scripts/contract.sh all
+        env:
+          CONTRACT_LOGS_ON_FAILURE: "1"
+        run: bash scripts/contract.sh all
+
+  supply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # Every FROM and image: pinned by digest, every uses: by a 40-hex SHA, script modes and line endings.
+      - name: Pins, modes and line endings
+        run: python scripts/check_repo.py
+
+      # Every pinned release is at least 7 days old, by the registries' own dates.
+      - name: The 7-day rule
+        run: >-
+          python scripts/check_release_age.py requirements.lock requirements-dev.lock
+          detector_service/requirements.lock frontend/package-lock.json
+          backend/gradle.lockfile backend/buildscript-gradle.lockfile
+
+      - name: The Gradle wrapper jar
+        run: echo "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8  backend/gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the whole history
+          persist-credentials: false
+
+      # The official image by digest (v8.30.1, the version used locally), on a read-only copy of the checkout.
+      - name: gitleaks over the whole history
         run: |
-          docker run -d --name app -p 127.0.0.1:8000:8000 --read-only --tmpfs /tmp --cap-drop ALL \
-            --security-opt no-new-privileges phishdet:ci
-          for _ in $(seq 1 30); do
-            curl -fsS http://127.0.0.1:8000/healthz -o healthz.json && break
-            sleep 1
-          done
-          docker logs app
-          python3 -c 'import json; assert json.load(open("healthz.json")) == {"status": "ok"}'
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo --redact --no-banner
 
   terraform:
     runs-on: ubuntu-latest

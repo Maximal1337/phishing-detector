@@ -27,6 +27,16 @@ say() { printf '\n== %s\n' "$*"; }
 
 down() { "${COMPOSE[@]}" --profile tools down -v --timeout 10 >/dev/null 2>&1 || true; }
 
+# The EXIT trap: on a failure, and with CONTRACT_LOGS_ON_FAILURE=1 (CI), the services' last log lines first (JSON lines
+# with ids, statuses and class names only), then the stacks are removed either way.
+finish() {
+    local code=$?
+    if (( code != 0 )) && [[ ${CONTRACT_LOGS_ON_FAILURE:-} == 1 ]]; then
+        "${COMPOSE[@]}" --profile tools logs --no-color --tail 100 || true
+    fi
+    down
+}
+
 # One pytest phase in the runner. Extra -e options first, then pytest arguments.
 runner() {
     local env=()
@@ -234,12 +244,12 @@ cmd_fixtures() {
 }
 
 case "${1:-}" in
-    pytest) trap down EXIT; cmd_pytest ;;
-    legacy) trap down EXIT; cmd_legacy ;;
-    java) trap down EXIT; cmd_java ;;
-    load) trap down EXIT; cmd_load ;;
-    fixtures) trap down EXIT; cmd_fixtures ;;
-    all) trap down EXIT; cmd_pytest; cmd_legacy; cmd_java ;;
+    pytest) trap finish EXIT; cmd_pytest ;;
+    legacy) trap finish EXIT; cmd_legacy ;;
+    java) trap finish EXIT; cmd_java ;;
+    load) trap finish EXIT; cmd_load ;;
+    fixtures) trap finish EXIT; cmd_fixtures ;;
+    all) trap finish EXIT; cmd_pytest; cmd_legacy; cmd_java ;;
     down) down ;;
     *) echo "usage: $0 pytest|legacy|java|load|fixtures|all|down" >&2; exit 2 ;;
 esac

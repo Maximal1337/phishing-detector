@@ -1,7 +1,7 @@
 # Simple run: from a fresh clone to cleanup
 
-One straight path through the README: install, tests, the local stack, both AWS stacks, the smoke test, the UI,
-tear-down and cleanup. The README stays the reference for why things are the way they are. Each step says where to
+One straight path through the README: install, tests, the local stack (phase 1 of the triage service), both AWS stacks
+(the Flask app), the smoke test, the UI, tear-down and cleanup. The README stays the reference for why things are the way they are. Each step says where to
 run it:
 
 - **[Terminal]**: bash. On macOS, open Terminal and type `bash` first: the default zsh doesn't treat a trailing `#` as a
@@ -104,10 +104,10 @@ source .venv/bin/activate
 Windows: `source .venv/Scripts/activate`.
 
 ```bash
-pip install -r requirements-dev.txt
+pip install --require-hashes -r requirements.lock -r requirements-dev.lock
 ```
 
-Took 56 s on Windows.
+Every package comes with its hash from the lock files. Took 56 s on Windows (with the earlier unlocked file).
 
 ```bash
 which python aws terraform docker
@@ -119,10 +119,14 @@ which python aws terraform docker
 python -m pytest -q
 ```
 
-Expected: `216 passed, 10 skipped`, in about 6 s. The 10 skipped are the PostgreSQL tests, which need
-`TEST_DATABASE_URL`.
+Expected: `318 passed, 10 skipped`, in about 6 s (measured 2026-12-18 in the Python 3.13 image). The 10 skipped are
+the PostgreSQL tests, which need `TEST_DATABASE_URL`; `bash scripts/contract.sh pytest` runs all of them in Docker,
+PostgreSQL included (`328 passed`).
 
 ## 3. Local stack with docker compose (optional)
+
+The phase 1 stack: the API with its UI, the detector service, a migration job, PostgreSQL and Valkey. It runs only
+locally; the AWS steps below deploy the Flask app.
 
 **[Terminal]**
 
@@ -134,35 +138,49 @@ cp .env.example .env
 nano .env
 ```
 
-Use nano, not TextEdit: TextEdit turns `"` into curly quotes. Type a password of your own after `DB_PASSWORD=`, then
-save (Ctrl+O, Enter) and exit (Ctrl+X). Leave the Basic-auth lines empty for a local run. The whole file:
+Use nano, not TextEdit: TextEdit turns `"` into curly quotes. Type two passwords of your own, after `POSTGRES_PASSWORD=`
+(the database owner, used only by the migration job) and after `APP_DB_PASSWORD=` (the API's own login), then save
+(Ctrl+O, Enter) and exit (Ctrl+X). Leave the Basic-auth lines empty for a local run, or set both to turn auth on. The
+whole file:
 
 ```
-# Copy to .env (git-ignored) and replace the placeholders with your own values.
-DB_PASSWORD=your-own-local-password
+# Copy to .env (git-ignored) and replace the placeholders with your own values (docker-compose.yml, phishdet-triage).
+# The database owner: PostgreSQL's superuser in the db service and the login of the one-shot migrate job.
+POSTGRES_USER=phishdet
+POSTGRES_PASSWORD=your-own-owner-password
+# The API's own login (phishdet_app: SELECT and INSERT on scans only), created when the volume is new.
+APP_DB_PASSWORD=your-own-api-password
 # Leave both empty to run without Basic auth (local use only); set both to turn it on.
 BASIC_AUTH_USER=
 BASIC_AUTH_PASSWORD=
+# main's docker-compose.yml read DB_PASSWORD; it may stay in .env for a clone of main, this stack doesn't read it.
 ```
+
+Always give the project name and the file: the stack is `phishdet-triage`, never `main`'s `phishing-detector`, so it
+doesn't touch the database volume of a clone of `main`.
 
 ```bash
-docker compose up -d --build
+docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" up -d --build --wait
 ```
+
+The first build downloads the JDK, Node, Gradle and the locked dependencies (about 0.7 GB) and runs the UI checks and
+the Java unit tests inside the build, so it takes several minutes; later builds reuse the layers. `--wait` returns
+when the stack is up.
 
 ```bash
-docker inspect --format '{{.State.Health.Status}}' phishing-detector-app-1
+docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" ps -a
 ```
 
-Expected: `healthy`. For the first 15-30 s it says `starting`; run it again. It took 15 s on Windows with the image
-already built, and about 30 s on macOS.
+Expected: `migrate` exited with 0; `api`, `detector`, `db` and `cache` healthy; only `api` shows a port,
+`127.0.0.1:8000->8000/tcp`.
 
-**[browser]** Open http://127.0.0.1:8000, upload `samples/phishing_lookalike_sender.eml`, then upload it again: the
-second result says "from cache".
+**[browser]** Open http://127.0.0.1:8000. On Scan, choose Upload and upload `samples/phishing_lookalike_sender.eml`,
+then upload it again: the second result has the chip "from cache". History lists both scans; Dashboard counts them.
 
 **[Terminal]** Stop the stack and delete its local database:
 
 ```bash
-docker compose down -v
+docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" down -v
 ```
 
 ## 4. If you continue in a new terminal window
@@ -497,11 +515,13 @@ design: the `AWSServiceRoleForAutoScaling` service-linked role and the empty loc
 
 ## If something goes wrong
 
-- **Compose: `starting`.** For the first 15-30 s this is normal; run `docker inspect` again.
-- **Compose: `unhealthy` that doesn't go away**, after you ran compose before with another `DB_PASSWORD` (in this
-  clone or another one). The compose project name is fixed, so every clone uses the same `phishing-detector_db-data`
-  volume, and PostgreSQL takes the password only when the volume is first created. `docker compose down -v` deletes
-  the volume, and with it the local history; then run `docker compose up -d --build` again. Seen in the Windows run.
+- **Compose: `--wait` takes long or fails on the first run.** The first build runs the UI checks and the Java unit
+  tests; a failing test stops the build with its name. `docker compose -p phishdet-triage -f ... logs migrate api`
+  shows the JSON log lines (ids and class names only).
+- **Compose: `migrate` exits with 1, or the API reports the history unavailable**, after you ran the stack before with
+  other passwords. Both logins are set when the volume `phishdet-triage_pgdata` is first created.
+  `docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" down -v` deletes the volume, and with it the local
+  history; then run `up` again.
 - **"Access denied when attempting to assume role" on the first apply of the app stack**, on an account that never
   had an Auto Scaling group. AWS creates the `AWSServiceRoleForAutoScaling` role during that apply, and the first
   launches can fail until it has propagated. Terraform then marks the group as tainted. In `terraform/app`:

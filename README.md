@@ -6,6 +6,12 @@ two EC2 instances behind an Application Load Balancer, with scan history in Amaz
 To run it step by step, from a fresh clone to cleanup, follow [docs/simple_run.md](docs/simple_run.md). This README
 is the reference behind those steps.
 
+**Phase 1 of the triage service** (this branch, `triage-phase1`): the same app as a Spring Boot API with a React UI, and
+the detector as an internal Python service, run locally with docker compose. It behaves like today's Flask app, which
+stays as the yardstick until parity is accepted; the differences are listed and intended (see "Phase 1: the triage
+service" under Architecture, and Assumptions). AWS still runs the Flask app: the Terraform here is unchanged, and
+moving the new stack to AWS is a separate track.
+
 ## What it does
 
 The detector (`phishing_detector/`, Python standard library only) reads one email and reports whether it is likely phishing and why.
@@ -178,6 +184,50 @@ flowchart LR
   insert --> resp(["JSON result"])
 ```
 
+### Phase 1: the triage service (local)
+
+```mermaid
+flowchart LR
+  user(["Browser, smoke_test.py, load_test.py"])
+  subgraph stack["docker compose, project phishdet-triage"]
+    api["api: Spring Boot 4.2, Java 25<br/>Basic auth, /api/*, /healthz, the React UI"]
+    subgraph backend["network backend: internal, no route out"]
+      det["detector: phishing_detector<br/>gunicorn, 4 sync workers, 10 s timeout"]
+      db[("db: PostgreSQL 18<br/>volume phishdet-triage_pgdata")]
+      cache[("cache: Valkey 8")]
+      mig["migrate: Flyway, once, as the owner"]
+    end
+  end
+  user -- "127.0.0.1:8000, the only published port" --> api
+  api -- "/internal/v1, HTTP/1.1" --> det
+  api -- "phishdet_app: SELECT, INSERT" --> db
+  api --> cache
+  mig --> db
+```
+
+- **One source per concern.** Python keeps the parsing, the checks, the weights, the thresholds, the cautious verdict,
+  the trusted signals and `rules_version`; Java keeps HTTP, auth, the database, the cache and the logs, and passes the
+  detector's JSON through untouched. The detector service has two calls, because the API needs the sender domain
+  before it can read the history: `POST /internal/v1/analysis` (the raw bytes → the email's own analysis, cacheable by
+  its SHA-256) and `POST /internal/v1/verdict` (that analysis plus the history fact → the result). A rules version
+  that changed between the two calls (a rollout) gives 409 and the scan is redone once.
+- **A scan** follows today's steps one by one (`webapp/__init__.py:166-208`): the cached analysis or a new one, the
+  history check through the reputation marks in Valkey and then PostgreSQL, the verdict, the analysis cached unless the
+  history was unavailable, the row recorded in one autocommitted statement, and the mark written after the commit.
+  No retries on a timeout or a 5xx: a hostile input would cost twice. The detector being down or stuck gives 503
+  within about 11 s; its sync workers are killed after 10 s, so a slow input stalls one process, not the service.
+- **Bounded waits.** PostgreSQL: a connection within 3 s, statements 3 s, the socket 5 s; Valkey: 1 s, and after one
+  failure a scan skips the cache for the rest of its steps. A database outage gives the cautious verdict in about
+  6 s; the Flask app waited more than 30 s with the database paused (measured; there it has no statement timeout).
+- **The schema belongs to the migrate job** (Flyway, V1-V3), which runs as the owner before the API starts; the API
+  never runs DDL and logs in as `phishdet_app`. The `trusted` column is computed by PostgreSQL, so the poisoning rule
+  has no copy in Java.
+- **HTTP hardening as today, plus:** request ids are kept only when they look like ids; a cross-site browser write
+  (`Sec-Fetch-Site` cross-site or same-site, or a foreign `Origin`) gets 403; every error is JSON. Auth checks both the
+  user name and the password, always both, in constant time.
+- **Logs** are JSON lines with today's event names and fields, plus `ts` and `level`; framework lines are
+  `event: spring` and keep only the error's class name on warnings and errors.
+
 ## Repository layout
 
 | Path | What |
@@ -190,7 +240,15 @@ flowchart LR
 | `terraform/foundation/` | Network, security groups, RDS, Valkey, ECR, the Basic-auth secret, flow logs. |
 | `terraform/app/` | NAT gateway, ALB, CloudFront, launch template and Auto Scaling group, scaling policy, logs, alarms, dashboard. |
 | `docs/` | `simple_run.md` (the step-by-step run), `evaluation.md` and the screenshots. |
-| `Dockerfile`, `docker-compose.yml`, `requirements*.txt`, `requirements.lock` | The image and the local stack. |
+| `Dockerfile`, `requirements*.txt`, `requirements.lock` | The Flask app's image (deployed to AWS; `legacy` in the tests). |
+| `backend/` | Phase 1: the Spring Boot API (Java 25, Gradle with locked and verified dependencies), its Flyway migrations, unit and integration tests, and `Dockerfile` (UI, dependencies, tests, jar, JRE runtime). |
+| `frontend/` | Phase 1: the React UI (Vite, TypeScript, Tailwind), built into the API's image; `src/api/fixtures` are API responses the contract suite recorded. |
+| `detector_service/` | Phase 1: `phishing_detector` as an internal HTTP service for the API (Flask on gunicorn), its image and hash lock. |
+| `contract_tests/` | Phase 1: the black-box HTTP suite run against the Flask app and the API, the differential, shared-state and fault runs, the log check, `allowed_differences.md`. |
+| `db/init/` | Phase 1: creates the API's database login when the compose volume is new. |
+| `docker-compose.yml` | Phase 1: the local stack (project `phishdet-triage`): api, migrate, detector, db, cache. |
+| `compose.test.yml`, `tests.Dockerfile` | Phase 1: the test stacks (project `phishdet-test`) and the Python test runner image, driven by `scripts/contract.sh`. |
+| `scripts/contract.sh`, `ci_local.sh`, `ci_image_check.sh`, `check_repo.py`, `check_release_age.py` | Phase 1: the parity runs, the CI jobs as local commands, the image check, the repository rules, the 7-day rule. |
 | `.github/workflows/ci.yml` | CI. |
 
 ## Run locally
@@ -204,7 +262,7 @@ arguments of the command.
 ```bash
 python3.13 -m venv .venv                  # Windows: py -3.13 -m venv .venv
 source .venv/bin/activate                 # Windows: source .venv/Scripts/activate
-pip install -r requirements-dev.txt
+pip install --require-hashes -r requirements.lock -r requirements-dev.lock
 ```
 
 `python` in the commands below is this environment's (the `python3` that comes with macOS may be an older version).
@@ -216,68 +274,108 @@ python -m phishing_detector scan samples/phishing_lookalike_sender.eml
 python -m phishing_detector scan samples/plain_phishing.txt --json
 ```
 
-### Web app with docker compose (the main local path)
+### The triage service with docker compose (the main local path)
 
-The app with PostgreSQL 18 and Valkey 8, as in AWS. The images are pinned by digest.
-
-```bash
-cp .env.example .env        # then set your own DB_PASSWORD (and BASIC_AUTH_* to turn on Basic auth)
-docker compose up -d --build
-docker inspect --format '{{.State.Health.Status}}' phishing-detector-app-1     # healthy
-```
-
-Open http://127.0.0.1:8000, upload a file from `samples/` or paste an email's source. A second scan of the same
-email says "from cache"; every scan appears under "History of scans". Stop with `docker compose down`
-(`down -v` also deletes the local database). Without `DB_HOST` the app keeps its history in memory instead.
-
-The compose project name is fixed (`phishing-detector`), so every clone uses the same database volume, and PostgreSQL
-takes `DB_PASSWORD` only when it first creates that volume. With another password than the first time, in this clone
-or another one, the app stays `unhealthy` and the database log says "password authentication failed". Then
-`docker compose down -v` deletes the volume, and with it the local history.
-
-API: `POST /api/scan` (multipart field `email`, or form field `text`) returns the result as JSON plus `cached`;
-`GET /api/history?limit=20`; `GET /api/version` (image tag and rules version); `GET /healthz` (no auth, only `{"status": "ok"}`).
+The API with its UI, the detector service, a one-shot migration job, PostgreSQL 18 and Valkey 8. Every image is pinned
+by digest, and every build and test runs in Docker: nothing is installed on the host but Docker.
 
 ```bash
-curl -s -F "email=@samples/phishing_spoofed_bank.eml" http://127.0.0.1:8000/api/scan
+cp .env.example .env        # then set your own POSTGRES_PASSWORD and APP_DB_PASSWORD (and BASIC_AUTH_* to turn on auth)
+docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" up -d --build --wait
+docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" ps -a   # migrate "exited (0)"; api, detector, db, cache healthy
 ```
 
-**Updating the dependency lock** (after changing `requirements.txt`; network on; the image below is the one the current lock was made with):
+The first build downloads the JDK, Node and Gradle with the locked dependencies (about 0.7 GB) and runs the UI checks
+and the Java unit tests; later builds reuse the layers. Open http://127.0.0.1:8000: Scan (paste or upload), History
+(the latest 100 scans, with filters) and Dashboard. Only `127.0.0.1:8000` is published; the database and the cache
+are reachable only inside the stack (`docker compose -p phishdet-triage -f ... exec db psql -U phishdet phishdet`).
+Stop with `docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" down`; `down -v` also deletes the local
+database.
+
+- **Always name the project and the file** (`-p phishdet-triage -f ...`). The project name is not `main`'s
+  `phishing-detector`, so this stack never shares containers or a volume with a clone of `main`: its database is the
+  volume `phishdet-triage_pgdata`, and `main`'s `phishing-detector_db-data` is neither mounted nor migrated.
+- **Two database logins.** `POSTGRES_USER` / `POSTGRES_PASSWORD` own the schema; only the `migrate` job uses them.
+  The API logs in as `phishdet_app` with `APP_DB_PASSWORD` and may only read and add scan rows. The login is created
+  when the volume is new (`db/init/10-app-login.sh`), so changing either password later needs `down -v` (and loses the
+  local history), as with `main`'s stack.
+- **Without `DB_HOST`** the API keeps its history in memory; **without `CACHE_URL`** it caches nothing (same verdicts,
+  slower); without `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` (both) auth is off, for local use only.
+
+API, unchanged from the Flask app: `POST /api/scan` (multipart field `email`, or form field `text`) returns the result
+as JSON plus `cached`; `GET /api/history?limit=20` (1 to 100); `GET /api/version` (app and rules version);
+`GET /healthz` (no auth, exactly `{"status":"ok"}`).
 
 ```bash
-IMAGE=python:3.13.17-slim@sha256:d98cc29d3266e535dd9da1099688d9cb3ca4753813571e071763d17725460962
-docker run --rm -v "$(pwd):/src:ro" -v "$(pwd)/build:/out" $IMAGE \
-  pip install --dry-run --ignore-installed --uploaded-prior-to P7D --report /out/report.json -r /src/requirements.txt
-python scripts/lock_requirements.py build/report.json > requirements.lock
+curl -s -u "$BASIC_AUTH_USER:$BASIC_AUTH_PASSWORD" -F "email=@samples/phishing_spoofed_bank.eml" http://127.0.0.1:8000/api/scan
 ```
+
+**Migrations (runbook).** The `migrate` service runs Flyway once as the owner before the API starts
+(`docker compose ... up` does it). Each migration is idempotent; on a database made by the Flask app's own `migrate()`
+Flyway baselines at version 0 and the three run as no-ops (they only add the API's grants). If a run is interrupted while
+building the index (V2), Flyway records it as failed: remove the failed entry with `flyway repair` (or
+`DELETE FROM flyway_schema_history WHERE NOT success`), then run `migrate` again, which drops the invalid index and builds
+it anew. Two jobs at once are safe: Flyway polls a session-level advisory lock, so the waiting one holds no snapshot
+that the index build would wait for.
+
+**Updating the dependency locks** (network on; each lock lists only releases at least 7 days old):
+
+- Python: as before for `requirements.lock`; `requirements-dev.lock` and `detector_service/requirements.lock` the same
+  way (`scripts/lock_requirements.py`); the detector's lock must equal `main`'s lines for its eight packages (a test).
+- npm: `npm install --package-lock-only` inside the Node image (`.npmrc` keeps `min-release-age=7` and no scripts).
+- Gradle: `./gradlew dependencies --write-locks` and `--write-verification-metadata sha256` inside the JDK image, then
+  compare the new hashes with the checksum files on Maven Central before committing.
+- `python scripts/check_release_age.py <locks>` checks the 7-day rule against the registries for every lock.
+
+### The Flask app (the yardstick)
+
+The Flask app (`webapp/`, root `Dockerfile`) is what AWS runs today. On this branch it runs only in the test stacks, as
+`legacy`, with its own database and cache: the contract suite and the differential run compare it with the API. To run
+it on its own, use a clone of `main` and its `docker-compose.yml`.
 
 ### Tests
 
 ```bash
-python -m pytest -q          # in the environment above
+python -m pytest -q          # in the environment above: tests/ only (pytest.ini)
 ```
 
-The tests were run on Linux (a `python:3.13.17-slim` container) and on Windows; CI runs them on `ubuntu-latest` for
-every push.
+- **Python** (`tests/`): the detector, the Flask app and the detector service. `TEST_DATABASE_URL` turns on the
+  PostgreSQL tests. In Docker, with hash-locked packages and the PostgreSQL tests on: `bash scripts/contract.sh pytest`.
+- **Java unit tests and the UI's checks** (TypeScript, ESLint, Vitest, the build): inside the API image's build,
+  `docker build -f backend/Dockerfile --target test .`
+- **Parity and integration** (`scripts/contract.sh`, the only caller of docker in these runs; nothing mounts the Docker
+  socket): `legacy` and `java` run the contract suite, the differential run (each app from an empty database and cache,
+  with Valkey and without), the shared-state run (both apps on one database and cache), the fault runs (database
+  paused or stopped, cache paused or stopped, detector stopped, a slow input, the API stopped under load), smoke and the
+  log checks; `java` also runs the Java integration tests against PostgreSQL and Valkey; `all` runs all of it;
+  `load` runs `load_test.py` at 10 and 50 threads (local numbers, never comparable with AWS).
+- **The CI jobs locally**: `bash scripts/ci_local.sh`.
 
-`tests/test_postgres.py` runs only when `TEST_DATABASE_URL` points at a PostgreSQL database, for example the compose one:
-`TEST_DATABASE_URL=postgresql://phishdet:<your DB_PASSWORD>@127.0.0.1:15432/phishdet` (it works in its own schema and drops it).
+The tests were run on Linux (containers) and on Windows (Git Bash with Docker Desktop).
 
 ### CI
 
-`.github/workflows/ci.yml` runs four jobs on every push to `main` and every pull request, with no AWS credentials:
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request, with no AWS credentials:
 
-- **tests**: the commands above, with a throwaway PostgreSQL service container (the compose image, by digest), so
-  the PostgreSQL tests run too;
-- **image**: the same `docker build` as `scripts/build_push.sh` (no push), then the container started with the EC2
-  flags (read-only root, no capabilities) and `/healthz` checked;
-- **terraform**: `terraform fmt -check`, `init -backend=false` and `validate` in both roots, tflint with the pinned AWS
-  ruleset;
-- **checkov** on Python 3.12, the version its package supports (locally it runs on 3.13).
+- **tests**: Python from the hash-locked files, with a throwaway PostgreSQL service container, so the PostgreSQL tests run too;
+- **images**: the API, the detector and the Flask app, each built as `scripts/build_push.sh` builds and started with the
+  EC2 flags (read-only root, no capabilities, user 10001) and no database, cache or detector; `/healthz` must be exactly
+  `{"status":"ok"}` and the container healthy (`scripts/ci_image_check.sh`);
+- **backend**: the API image's test stage (UI checks and Java unit tests);
+- **integration**: `scripts/contract.sh all`;
+- **supply**: images pinned by digest and Actions by SHA (`scripts/check_repo.py`), the 7-day rule on every lock, the
+  Gradle wrapper jar's checksum;
+- **gitleaks** over the whole history (the official image, by digest);
+- **terraform** and **checkov**, unchanged: `terraform fmt -check`, `init -backend=false` and `validate` in both roots,
+  tflint with the pinned AWS ruleset; checkov on Python 3.12, the version its package supports.
 
-Actions are pinned to commit SHAs, and the tool versions match the ones used locally.
+Actions are pinned to commit SHAs. CI runs only after a push; `scripts/ci_local.sh` runs the same commands locally,
+which proves the commands but not the workflow file or the runner's tools.
 
 ## Deploy to AWS
+
+This deploys the Flask app. The phase 1 stack (the API, the UI and the detector service) runs locally only; taking it
+to AWS is a separate track, and nothing in `terraform/` changes on this branch.
 
 The same steps one by one, with each command on its own, the expected output and the measured times:
 [docs/simple_run.md](docs/simple_run.md).
@@ -687,6 +785,38 @@ locally; the code is left unchanged in this version.
   monitoring); the budget is the account's $100 of credits.
 - **Bonuses:** ElastiCache (Valkey) and performance work are done; the Gmail add-on is not.
 
+### Phase 1: intended differences from the Flask app
+
+The triage service behaves like the Flask app, except for these 13 differences, approved as a set. The same
+list, with where each one is checked, is in `contract_tests/allowed_differences.md`; any other difference the
+differential run finds is a bug.
+
+1. 404, 405, 500 and malformed-request errors are JSON `{"error": ...}` instead of Werkzeug's HTML page.
+2. The JSON byte format differs (Jackson doesn't sort keys or escape non-ASCII); the parsed JSON is identical.
+3. A new failure: the detector being down or stuck gives 503 `{"error": "the analysis service is unavailable"}` within
+   about 11 s; a crash in the rules gives a JSON 500 `{"error": "the analysis failed"}`.
+4. Pasted text over 500 KB gets "pasted text is larger than 500 KB" instead of the misleading "upload is larger than 1024 KB".
+5. More than 10 multipart parts gives 413 (Flask allows 1,000).
+6. `X-Request-Id` is kept only if it matches `^[A-Za-z0-9._-]{1,64}$`; otherwise a new 32-hex id replaces it.
+7. Cross-site browser writes are refused with 403 `{"error": "cross-site request refused"}`.
+8. The API starts while the database is down; migrations run in a separate job, and the API's login may only read and
+   add scan rows.
+9. The database is not published to the host, and the new stack uses a new volume.
+10. The old static UI is gone: `/static/*` gives 404 after auth; the new UI's files are under `/assets/`, and `/`,
+    `/history` and `/dashboard` serve it.
+11. `AUTH_SECRET_ARN` or `DB_SECRET_ARN` makes the API refuse to start, until the AWS track adds the Secrets Manager provider.
+12. Log lines gain `ts` and `level`; there are new events; framework lines are `event: spring` instead of `gunicorn`.
+13. A history `limit` with spaces, underscores or non-ASCII digits falls back to 20 (Python's `int()` accepts them).
+
+**Not differences** (the Flask app's behaviour, which the API copies; checked by the contract suite): a whole multipart
+body of 1,048,576 bytes or more is 413, an urlencoded body only above 1,048,576; the 500,000-byte limit applies to a
+multipart text field only; the Basic scheme is case-insensitive, its base64 strict, its credentials UTF-8, the user name
+ends at the first colon; an empty file part with a file name wins over the text field (400).
+
+**Kept for parity, fixed in the detector-hardening task after phase 1:** the bracketed-URL crash (a 500 on both apps);
+the slow patterns of "Known limitations before production" (in the new stack bounded to one detector process and 10 s);
+forged `Authentication-Results` headers being trusted; a verdict raised during a history outage stored as a trusted flag.
+
 ## Limitations
 
 - The detector is rule-based: a well-written phishing email with no technical tells (clean domain, no links or attachments,
@@ -717,8 +847,8 @@ locally; the code is left unchanged in this version.
 - Links are judged from their text only (never fetched or resolved), so a clean-looking URL that redirects somewhere bad is not caught.
 - `Authentication-Results` is trusted as written by the receiving server; the detector can't tell which server that was
   (see "Known limitations before production" under Security).
-- The UI has no button to clear a chosen file. With a file chosen, the server scans the file and ignores the pasted
-  text; the page says so under the file field, and reloading the page clears the choice.
+- The Flask app's UI has no button to clear a chosen file (the phase 1 UI has one). With a file chosen, the server
+  scans the file and ignores the pasted text; both UIs say so under the file field.
 
 - One NAT gateway, in the first Availability Zone (eu-north-1a), serves both app subnets, to save the cost of a second one.
   If that zone fails, the instance in the other zone keeps answering requests but loses outbound access
