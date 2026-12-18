@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { HistoryItem, Indicator } from "../api/types";
-import { defangDomain, formatUtc, utf8Bytes } from "./format";
+import { defangDomain, formatUtc, sentTextBytes, utf8Bytes } from "./format";
 import {
   NO_FILTER,
-  bodyOnlyShare,
   byCategory,
   filterHistory,
   highlighted,
+  noSenderDomainShare,
   scansPerDay,
   scoreHistogram,
   signalIds,
@@ -39,6 +39,7 @@ describe("the history filters", () => {
     expect(filterHistory(ROWS, NO_FILTER)).toHaveLength(4);
     expect(filterHistory(ROWS, { ...NO_FILTER, verdict: "phishing" })).toHaveLength(2);
     expect(filterHistory(ROWS, { ...NO_FILTER, domain: " BANK " })).toHaveLength(1);
+    expect(filterHistory(ROWS, { ...NO_FILTER, domain: "bank[.]example" })).toHaveLength(1); // as the table shows it
     expect(filterHistory(ROWS, { ...NO_FILTER, domain: "example" })).toHaveLength(3); // body-only rows have no domain
     expect(filterHistory(ROWS, { verdict: "phishing", domain: "shop", signal: "auth.dmarc_pass" })).toHaveLength(1);
     expect(signalIds(ROWS)).toEqual(["auth.dmarc_pass", "content.urgency", "links.ip_host"]);
@@ -67,8 +68,8 @@ describe("the dashboard's numbers", () => {
       { label: "links.ip_host", count: 2 }, // a signal counts once per scan
       { label: "content.urgency", count: 1 },
     ]);
-    expect(bodyOnlyShare(ROWS)).toBe(0.25);
-    expect(bodyOnlyShare([])).toBe(0);
+    expect(noSenderDomainShare(ROWS)).toBe(0.25);
+    expect(noSenderDomainShare([])).toBe(0);
   });
 });
 
@@ -82,6 +83,8 @@ describe("the result's signals", () => {
 
   it("highlight the three heaviest and group by the id's prefix", () => {
     expect(highlighted(indicators).map((i) => i.id)).toEqual(["links.ip_host", "links.shortener", "content.urgency"]);
+    // Weight-0 ones fill the list when fewer than three have weight.
+    expect(highlighted(indicators.slice(0, 2)).map((i) => i.id)).toEqual(["links.ip_host", "auth.dmarc_pass"]);
     expect(byCategory(indicators).map(([category, items]) => [category, items.length])).toEqual([
       ["auth", 1],
       ["links", 2],
@@ -95,5 +98,10 @@ describe("formatting", () => {
     expect(defangDomain("examp1ebank.test")).toBe("examp1ebank[.]test");
     expect(formatUtc("2026-12-18T10:01:02.345678+00:00")).toBe("2026-12-18 10:01:02 UTC");
     expect(utf8Bytes("é".repeat(10))).toBe(20);
+  });
+
+  it("counts pasted text as the browser sends it: every line break as CRLF", () => {
+    expect(sentTextBytes("a\nb\r\nc\rd")).toBe(10);
+    expect(sentTextBytes("y".repeat(499_997) + "\n\n")).toBe(500_001); // over the 500,000-byte limit
   });
 });

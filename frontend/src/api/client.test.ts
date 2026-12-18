@@ -44,7 +44,7 @@ describe("the recorded API responses", () => {
 });
 
 describe("the scan form", () => {
-  it("always sends the text and sends a file only when it has bytes", () => {
+  it("always sends the text field and sends a file only when it has bytes", () => {
     const empty = scanForm("hello", new File([], "empty.eml"));
     expect(empty.get("email")).toBeNull();
     expect(empty.get("text")).toBe("hello");
@@ -69,11 +69,23 @@ describe("the client", () => {
     expect((init?.headers as Record<string, string>)["X-Request-Id"]).toMatch(/^[0-9a-f]{32}$/);
   });
 
-  it("shows the server's error message, else Error <status>, else a plain failure", async () => {
+  it("still posts where crypto.randomUUID is missing (plain HTTP from another host)", async () => {
+    const real = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: real.getRandomValues.bind(real) });
+    const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(json(fixture("scan_phishing_spoofed_bank"))));
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await scan("hello", null)).verdict).toBe("phishing");
+    expect((fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>)["X-Request-Id"]).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it("shows the server's error message, else Error <status>, else a plain failure, as the old UI did", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json({ error: "upload is larger than 1024 KB" }, 413))));
     await expect(scan("x", null)).rejects.toEqual(new ApiError(413, "upload is larger than 1024 KB"));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json({ status: "down" }, 500))));
+    await expect(history()).rejects.toMatchObject({ status: 500, message: "Error 500" });
+    // A body that isn't JSON, such as a proxy's HTML error page.
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("<html>bad gateway</html>", { status: 502 }))));
-    await expect(history()).rejects.toMatchObject({ status: 502, message: "Error 502" });
+    await expect(history()).rejects.toMatchObject({ status: 502, message: "The request failed." });
     vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("network"))));
     await expect(version()).rejects.toMatchObject({ status: 0, message: "The request failed." });
   });

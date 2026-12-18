@@ -8,8 +8,14 @@ import type { HistoryItem, ScanResult } from "../api/types";
 
 const fixtures = import.meta.glob<unknown>("../api/fixtures/*.json", { import: "default", eager: true });
 const SPOOFED = fixtures["../api/fixtures/scan_phishing_spoofed_bank.json"] as ScanResult;
+const BODY_ONLY = fixtures["../api/fixtures/scan_plain_legit.json"] as ScanResult;
 const HISTORY = fixtures["../api/fixtures/history.json"] as { scans: HistoryItem[] };
 const VERSION = fixtures["../api/fixtures/version.json"];
+
+// The only links the UI has: its own navigation.
+const NAV_PATHS = ["/", "/history", "/dashboard"];
+// The note the detector adds when the history store fails (phishing_detector/scoring.py HISTORY_UNAVAILABLE_NOTE).
+const OUTAGE_NOTE = "The scan history is unavailable: earlier flags on this sender could not be checked.";
 
 /** The path a fetch call was made with (the client always passes a string). */
 function urlOf(input: string | URL | Request): string {
@@ -36,6 +42,11 @@ function api({ scanAnswer = json(SPOOFED), historyAnswer = json(HISTORY) }: { sc
   return fetchMock;
 }
 
+/** The form the scan page posted. */
+function sentForm(fetchMock: ReturnType<typeof api>): FormData {
+  return fetchMock.mock.calls.find(([input]) => urlOf(input) === "/api/scan")?.[1]?.body as FormData;
+}
+
 function show(path: string) {
   return render(
     <QueryClientProvider client={newQueryClient()}>
@@ -46,10 +57,24 @@ function show(path: string) {
   );
 }
 
+function mail(): File {
+  return new File(["From: a@example.com\r\n\r\nhi"], "mail.eml", { type: "message/rfc822" });
+}
+
+function chooseFile(file: File) {
+  fireEvent.change(screen.getByLabelText("Choose an email file"), { target: { files: [file] } });
+}
+
 async function scanPasted(text: string) {
   fireEvent.change(screen.getByLabelText(/Raw email/), { target: { value: text } });
   fireEvent.click(screen.getByRole("button", { name: "Scan" }));
   await screen.findByText("Result");
+}
+
+/** No markup from data: no element a hostile string could create, and no link except the navigation. */
+function expectNoMarkup(container: HTMLElement) {
+  expect(container.querySelector("img, script, b, i, iframe, object, embed")).toBeNull();
+  expect([...container.querySelectorAll("a")].map((a) => a.getAttribute("href")).filter((href) => !NAV_PATHS.includes(href ?? ""))).toEqual([]);
 }
 
 afterEach(() => {
@@ -81,11 +106,22 @@ describe("the scan page", () => {
     expect(banner.textContent).toContain("raised from likely legitimate as a precaution (history unavailable)");
   });
 
-  it("shows no banner when the history was read", async () => {
-    api();
+  it("shows no banner when the history was read, even if a note mentions an outage", async () => {
+    api({ scanAnswer: json({ ...SPOOFED, history_status: "ok", notes: [OUTAGE_NOTE] }) });
     show("/");
     await scanPasted("hello");
+    expect(screen.getByText(OUTAGE_NOTE)).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["an email whose From has no domain", { ...SPOOFED, sender_domain: null }, "(none)"],
+    ["a body-only scan", BODY_ONLY, "(none: body only)"],
+  ])("says why %s has no sender domain", async (_, answer, shown) => {
+    api({ scanAnswer: json(answer) });
+    show("/");
+    await scanPasted("hello");
+    expect(screen.getByText("Sender domain").nextElementSibling?.textContent).toBe(shown);
   });
 
   it("shows the server's error message", async () => {
@@ -96,20 +132,50 @@ describe("the scan page", () => {
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("pasted text is larger than 500 KB"));
   });
 
-  it("sends a chosen file, says it wins over text, and clears it", async () => {
+  it("sends a chosen file from Upload, says only the open tab is scanned, and clears it", async () => {
     const fetchMock = api();
     show("/");
-    fireEvent.click(screen.getByRole("tab", { name: "Upload" }));
-    const file = new File(["From: a@example.com\r\n\r\nhi"], "mail.eml", { type: "message/rfc822" });
-    fireEvent.change(screen.getByLabelText("Choose an email file"), { target: { files: [file] } });
+    const upload = screen.getByRole("button", { name: "Upload" });
+    expect(upload.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(upload);
+    expect(upload.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Paste" }).getAttribute("aria-pressed")).toBe("false");
+    chooseFile(mail());
     expect(screen.getByText("mail.eml")).toBeTruthy();
-    expect(screen.getByText(/the file is scanned and the pasted text is ignored/)).toBeTruthy();
+    expect(screen.queryByText(/request limit/)).toBeNull();
+    expect(screen.getByText(/Only the open tab is scanned/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Scan" }));
     await screen.findByText("Result");
-    const body = fetchMock.mock.calls.find(([input]) => urlOf(input) === "/api/scan")?.[1]?.body as FormData;
-    expect((body.get("email") as File).name).toBe("mail.eml");
+    expect((sentForm(fetchMock).get("email") as File).name).toBe("mail.eml");
     fireEvent.click(screen.getByRole("button", { name: "Clear file" }));
     expect(screen.queryByText("mail.eml")).toBeNull();
+  });
+
+  it("scans only the open tab: a file chosen in Upload isn't sent from Paste", async () => {
+    const fetchMock = api();
+    show("/");
+    fireEvent.click(screen.getByRole("button", { name: "Upload" }));
+    chooseFile(mail());
+    fireEvent.click(screen.getByRole("button", { name: "Paste" }));
+    await scanPasted("hello");
+    const form = sentForm(fetchMock);
+    expect(form.get("email")).toBeNull();
+    expect(form.get("text")).toBe("hello");
+  });
+
+  it("scans only the open tab: text typed in Paste isn't sent from Upload", async () => {
+    const fetchMock = api();
+    show("/");
+    fireEvent.change(screen.getByLabelText(/Raw email/), { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Upload" }));
+    chooseFile(mail());
+    fireEvent.click(screen.getByRole("button", { name: "Scan" }));
+    await screen.findByText("Result");
+    const form = sentForm(fetchMock);
+    expect(form.get("text")).toBe("");
+    expect((form.get("email") as File).name).toBe("mail.eml");
+    fireEvent.click(screen.getByRole("button", { name: "Paste" }));
+    expect(screen.getByLabelText<HTMLTextAreaElement>(/Raw email/).value).toBe("hello"); // kept for later
   });
 
   it("warns before sending text the server would refuse", () => {
@@ -119,25 +185,88 @@ describe("the scan page", () => {
     expect(screen.getByText(/too long, the server will refuse it/)).toBeTruthy();
   });
 
-  it("never turns evidence into markup or links", async () => {
-    const hostile = {
+  it("counts line breaks as the browser sends them (CRLF)", () => {
+    api();
+    show("/");
+    fireEvent.change(screen.getByLabelText(/Raw email/), { target: { value: "y".repeat(499_997) + "\n\n" } });
+    expect(screen.getByText(/^500,001 of 500,000 bytes: too long/)).toBeTruthy();
+  });
+
+  it("warns about a file near the 1 MiB request limit", () => {
+    api();
+    show("/");
+    fireEvent.click(screen.getByRole("button", { name: "Upload" }));
+    chooseFile(new File(["x".repeat(1024 * 1024 - 1024)], "big.eml"));
+    expect(screen.getByText(/near the 1 MiB request limit: the server may refuse it/)).toBeTruthy();
+  });
+
+  it("says a file of 1 MiB or more will be refused", () => {
+    api();
+    show("/");
+    fireEvent.click(screen.getByRole("button", { name: "Upload" }));
+    chooseFile(new File(["x".repeat(1024 * 1024)], "huge.eml"));
+    expect(screen.getByText(/larger than 1024 KB: the server will refuse it/)).toBeTruthy();
+    expect(screen.queryByText(/may refuse it/)).toBeNull();
+  });
+
+  it("offers Copy only where the Clipboard API exists", async () => {
+    api();
+    show("/");
+    await scanPasted("hello");
+    expect(screen.queryByRole("button", { name: "Copy" })).toBeNull(); // jsdom has none, like plain HTTP
+  });
+
+  it("copies the SHA-256", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    try {
+      api();
+      show("/");
+      await scanPasted("hello");
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+      expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
+      expect(writeText).toHaveBeenCalledWith(SPOOFED.email_sha256);
+    } finally {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
+  it("never turns server data into markup or links", async () => {
+    const hostile: ScanResult = {
       ...SPOOFED,
-      sender_domain: "evil.example",
-      indicators: [{ id: "links.ip_host", category: "links", weight: 30, reason: "<b>bold</b>",
-        evidence: ['<img src=x onerror="alert(1)">', "hxxp://evil[.]example/login", "<a href=\"http://x\">x</a>"] }],
+      verdict: "phishing",
+      sender_domain: '<img src=x onerror="alert(1)">.evil.example',
+      history_status: "unavailable",
+      raised_from: "suspicious",
+      raise_reason: '<a href="javascript:alert(1)">history</a>',
+      indicators: [{ id: "<i>links</i>.ip_host", category: "links", weight: 30, reason: "<b>bold</b>",
+        evidence: ['<img src=x onerror="alert(1)">', "http://evil.example/login", "javascript:alert(1)",
+          '<a href="//evil.example">x</a>', "hxxp://evil[.]example/login"] }],
       notes: ["<script>alert(1)</script>"],
     };
     api({ scanAnswer: json(hostile) });
     const { container } = show("/");
     await scanPasted("hello");
-    expect(container.querySelector("img")).toBeNull();
-    expect(container.querySelector("script")).toBeNull();
-    expect(container.querySelector("b")).toBeNull();
-    expect([...container.querySelectorAll("a")].filter((a) => !a.getAttribute("href")?.startsWith("/"))).toHaveLength(0);
-    expect(screen.getByText('<img src=x onerror="alert(1)">')).toBeTruthy();
-    expect(screen.getByText("evil[.]example")).toBeTruthy();
+    expectNoMarkup(container);
+    expect(screen.getByText('<img src=x onerror="alert(1)">[.]evil[.]example')).toBeTruthy();
+    expect(screen.getAllByText("<i>links</i>.ip_host").length).toBeGreaterThan(0);
+    expect(screen.getByText("<b>bold</b>", { selector: "p" })).toBeTruthy();
+    for (const item of ["http://evil.example/login", "javascript:alert(1)", '<a href="//evil.example">x</a>']) {
+      expect(screen.getByText(item).closest("a")).toBeNull();
+    }
+    expect(screen.getByRole("alert").textContent).toContain('(<a href="javascript:alert(1)">history</a>)');
+    expect(screen.getByText("<script>alert(1)</script>")).toBeTruthy();
   });
 });
+
+const HOSTILE_ROW: HistoryItem = {
+  scanned_at: "2026-12-18T10:00:00+00:00",
+  email_sha256: "a".repeat(64),
+  sender_domain: '<a href="//evil.example">x</a>.example',
+  verdict: "phishing",
+  score: 90,
+  signals: ['<img src=x onerror="alert(1)">', "javascript:alert(1)"],
+};
 
 describe("the history page", () => {
   it("lists the latest scans and filters them in the browser", async () => {
@@ -157,6 +286,16 @@ describe("the history page", () => {
     show("/history");
     expect((await screen.findByRole("alert")).textContent).toContain("The scan history is unavailable right now");
   });
+
+  it("never turns a sender domain or a signal into markup or links", async () => {
+    api({ historyAnswer: json({ scans: [HOSTILE_ROW] }) });
+    const { container } = show("/history");
+    await screen.findByText("1 of 1 scans shown");
+    expectNoMarkup(container);
+    expect(screen.getByText('<a href="//evil[.]example">x</a>[.]example')).toBeTruthy();
+    expect(screen.getByText('<img src=x onerror="alert(1)">', { selector: "span" })).toBeTruthy();
+    expect(screen.getByText("javascript:alert(1)", { selector: "span" }).closest("a")).toBeNull();
+  });
 });
 
 describe("the dashboard", () => {
@@ -166,7 +305,18 @@ describe("the dashboard", () => {
     expect(await screen.findByText(/Computed in your browser from the latest 100 scans/)).toBeTruthy();
     const verdicts = await screen.findByRole("table", { name: "Verdicts" });
     const phishing = HISTORY.scans.filter((row) => row.verdict === "phishing").length;
-    expect(within(verdicts).getByText(String(phishing))).toBeTruthy();
+    const row = within(verdicts).getByRole("rowheader", { name: "Phishing" }).closest("tr") as HTMLElement;
+    expect(row.lastElementChild?.textContent).toBe(String(phishing));
+    const noDomain = HISTORY.scans.filter((scan) => scan.sender_domain === null).length;
+    expect(screen.getByText("No sender domain").closest("section")?.textContent).toContain(`${Math.round((noDomain / HISTORY.scans.length) * 100)} %`);
     expect(screen.getByRole("table", { name: "Top signals" })).toBeTruthy();
+  });
+
+  it("never turns a signal into markup or links", async () => {
+    api({ historyAnswer: json({ scans: [HOSTILE_ROW] }) });
+    const { container } = show("/dashboard");
+    const signals = await screen.findByRole("table", { name: "Top signals" });
+    expectNoMarkup(container);
+    expect(within(signals).getByRole("rowheader", { name: '<img src=x onerror="alert(1)">' })).toBeTruthy();
   });
 });

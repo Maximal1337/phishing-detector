@@ -4,8 +4,11 @@
 
 import { isHistory, isScanResult, isVersionInfo, type HistoryItem, type ScanResult, type VersionInfo } from "./types";
 
-export const MAX_FILE_BYTES = 1024 * 1024; // the API refuses larger uploads (413)
-export const MAX_TEXT_BYTES = 500_000; // and larger pasted text
+// The API refuses a whole request body of 1,048,576 bytes or more (413), so a file near this size is refused too: the
+// form's framing adds a few hundred bytes.
+export const MAX_FILE_BYTES = 1024 * 1024;
+// The API refuses a pasted text part of more than 500,000 bytes (413), as the browser sends it (CRLF line breaks).
+export const MAX_TEXT_BYTES = 500_000;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -16,22 +19,30 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * 32 random hex characters, the API's request id pattern. getRandomValues works in every context; randomUUID exists
+ * only in secure ones (HTTPS or localhost), so a page opened over plain HTTP from another host would fail every call.
+ */
 export function newRequestId(): string {
-  return crypto.randomUUID().replaceAll("-", "");
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** The error text, as the old UI showed it (webapp/static/app.js): the server's message, else "Error <status>". */
+/**
+ * The error text, as the old UI showed it (webapp/static/app.js): the server's message; "Error <status>" for JSON
+ * without one; "The request failed." for a body that isn't JSON, such as a proxy's HTML error page.
+ */
 async function failure(response: Response): Promise<ApiError> {
-  let message = `Error ${response.status}`;
+  let body: unknown;
   try {
-    const body: unknown = await response.json();
-    if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" && body.error) {
-      message = body.error;
-    }
+    body = await response.json();
   } catch {
-    // not JSON: keep "Error <status>"
+    return new ApiError(response.status, "The request failed.");
   }
-  return new ApiError(response.status, message);
+  if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" && body.error) {
+    return new ApiError(response.status, body.error);
+  }
+  return new ApiError(response.status, `Error ${response.status}`);
 }
 
 async function call(path: string, init: RequestInit = {}): Promise<unknown> {
@@ -62,6 +73,7 @@ function unexpected(): ApiError {
 /**
  * The scan form as the API reads it: always multipart (never JSON), so a browser sends pasted line breaks as CRLF and a
  * paste keeps today's SHA-256, cache key and history identity. An empty or missing file isn't sent (app.js:72-74).
+ * The scan page passes only the open tab's input: the text with no file, or the file with empty text.
  */
 export function scanForm(text: string, file: File | null): FormData {
   const form = new FormData();

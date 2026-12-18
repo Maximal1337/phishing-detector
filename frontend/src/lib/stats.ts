@@ -1,5 +1,5 @@
-// Filters and the dashboard's numbers, computed in the browser over the latest 100 scans. The
-// pages say so: these are not totals of the whole history.
+// Filters and the dashboard's numbers, computed in the browser over the latest 100 scans: the API has no query or
+// aggregate endpoints. The pages say so: these are not totals of the whole history.
 
 import type { HistoryItem, Indicator, Verdict } from "../api/types";
 import { categoryOf, utcDay } from "./format";
@@ -13,7 +13,8 @@ export interface HistoryFilter {
 export const NO_FILTER: HistoryFilter = { verdict: "", domain: "", signal: "" };
 
 export function filterHistory(rows: HistoryItem[], filter: HistoryFilter): HistoryItem[] {
-  const domain = filter.domain.trim().toLowerCase();
+  // The table shows domains defanged ("bank[.]example"), so a domain typed as shown matches too.
+  const domain = filter.domain.trim().toLowerCase().replaceAll("[.]", ".");
   return rows.filter(
     (row) =>
       (!filter.verdict || row.verdict === filter.verdict) &&
@@ -73,12 +74,15 @@ export function topSignals(rows: HistoryItem[], limit = 10): Count[] {
     .slice(0, limit);
 }
 
-/** The share of scans without headers (pasted text with no sender domain), 0..1. */
-export function bodyOnlyShare(rows: HistoryItem[]): number {
+/**
+ * The share of scans without a sender domain, 0..1: body-only scans, and emails whose From has no domain. The history
+ * has no input type, so the two can't be told apart.
+ */
+export function noSenderDomainShare(rows: HistoryItem[]): number {
   return rows.length ? rows.filter((row) => row.sender_domain === null).length / rows.length : 0;
 }
 
-/** The three indicators with the highest weight (weight-0 ones only if nothing else fired). */
+/** The three indicators with the highest weight. Weight-0 ones fill the list when fewer than three have weight. */
 export function highlighted(indicators: Indicator[]): Indicator[] {
   return [...indicators].sort((a, b) => b.weight - a.weight).slice(0, 3);
 }

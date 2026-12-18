@@ -24,9 +24,17 @@ export function utcDay(iso: string): string {
   return Number.isNaN(time.getTime()) ? "unknown" : time.toISOString().slice(0, 10);
 }
 
-/** The UTF-8 size of pasted text, as the API counts it. */
+/** The UTF-8 size of a string. */
 export function utf8Bytes(text: string): number {
   return new TextEncoder().encode(text).length;
+}
+
+/**
+ * The size of pasted text as the API counts it: the browser sends a multipart text field with CRLF line breaks, while
+ * a textarea's value holds LF only, so each line break counts two bytes.
+ */
+export function sentTextBytes(text: string): number {
+  return utf8Bytes(text.replace(/\r\n|\r|\n/g, "\r\n"));
 }
 
 /** The part of an indicator id before the first dot: "links.ip_host" is in "links". */

@@ -1,4 +1,4 @@
-// About ten hand-written components on Tailwind classes: no component or chart library. Bars are
+// About ten hand-written components on Tailwind classes: no component or chart library to keep up to date. Bars are
 // SVG with width attributes, never style attributes, so CSP "default-src 'self'" holds (no inline styles at all).
 // Every server value is rendered as a text node.
 
@@ -73,24 +73,27 @@ export function Banner({ children, tone = "amber" }: { children: ReactNode; tone
   );
 }
 
-export function Tabs<T extends string>({ tabs, value, onChange, label }: {
-  tabs: { value: T; label: string }[];
+/**
+ * A group of buttons where exactly one is pressed (aria-pressed): it switches what the page shows. Plain buttons, not
+ * ARIA tabs, so screen readers promise nothing the keyboard doesn't do (Tab and Enter or Space).
+ */
+export function Toggle<T extends string>({ options, value, onChange, label }: {
+  options: { value: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
   label: string;
 }) {
   return (
-    <div role="tablist" aria-label={label} className="mb-3 inline-flex rounded-md border border-slate-300 bg-slate-50 p-0.5">
-      {tabs.map((tab) => (
+    <div role="group" aria-label={label} className="mb-3 inline-flex rounded-md border border-slate-300 bg-slate-50 p-0.5">
+      {options.map((option) => (
         <button
-          key={tab.value}
+          key={option.value}
           type="button"
-          role="tab"
-          aria-selected={tab.value === value}
-          onClick={() => onChange(tab.value)}
-          className={`rounded px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 ${tab.value === value ? "bg-white font-medium text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+          aria-pressed={option.value === value}
+          onClick={() => onChange(option.value)}
+          className={`rounded px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 ${option.value === value ? "bg-white font-medium text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
         >
-          {tab.label}
+          {option.label}
         </button>
       ))}
     </div>
@@ -147,7 +150,10 @@ export function BarList({ rows, label }: { rows: { label: string; count: number 
   );
 }
 
-/** A file picker that also takes a dropped file. */
+/**
+ * A file picker that also takes a dropped file. The real input is visually hidden, so the drop zone shows the focus
+ * ring when the input has keyboard focus (has-[:focus-visible]; a mouse click shows none).
+ */
 export function FileDrop({ file, onFile, accept }: { file: File | null; onFile: (file: File | null) => void; accept: string }) {
   const id = useId();
   const [over, setOver] = useState(false);
@@ -164,7 +170,7 @@ export function FileDrop({ file, onFile, accept }: { file: File | null; onFile: 
       }}
       onDragLeave={() => setOver(false)}
       onDrop={drop}
-      className={`rounded-md border-2 border-dashed p-6 text-center text-sm ${over ? "border-sky-600 bg-sky-50" : "border-slate-300 bg-slate-50"}`}
+      className={`rounded-md border-2 border-dashed p-6 text-center text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-sky-600 ${over ? "border-sky-600 bg-sky-50" : "border-slate-300 bg-slate-50"}`}
     >
       <label htmlFor={id} className="cursor-pointer font-medium text-sky-800 underline">
         Choose an email file

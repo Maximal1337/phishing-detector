@@ -1,7 +1,7 @@
 import { HISTORY_LIMIT } from "../api/client";
 import { BarList, Card } from "../components/ui";
 import { verdictLabel } from "../lib/format";
-import { bodyOnlyShare, scansPerDay, scoreHistogram, topSignals, verdictCounts } from "../lib/stats";
+import { noSenderDomainShare, scansPerDay, scoreHistogram, topSignals, verdictCounts } from "../lib/stats";
 import type { Verdict } from "../api/types";
 import { HistoryProblem, useHistory } from "./HistoryPage";
 
@@ -20,9 +20,9 @@ export function DashboardPage() {
           <Card title="Verdicts">
             <BarList label="Verdicts" rows={verdictCounts(rows).map((row) => ({ ...row, label: verdictLabel(row.label as Verdict) }))} />
           </Card>
-          <Card title="Body-only scans">
-            <p className="text-2xl font-semibold tabular-nums text-slate-900">{Math.round(bodyOnlyShare(rows) * 100)} %</p>
-            <p className="text-sm text-slate-600">pasted text without headers, so without a sender domain</p>
+          <Card title="No sender domain">
+            <p className="text-2xl font-semibold tabular-nums text-slate-900">{Math.round(noSenderDomainShare(rows) * 100)} %</p>
+            <p className="text-sm text-slate-600">body-only scans, or emails whose From has no domain</p>
           </Card>
           <Card title="Scans per day (UTC)">
             <BarList label="Scans per day" rows={scansPerDay(rows)} />

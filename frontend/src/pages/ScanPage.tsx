@@ -3,11 +3,14 @@ import { useState, type FormEvent } from "react";
 
 import { ApiError, MAX_FILE_BYTES, MAX_TEXT_BYTES, scan } from "../api/client";
 import type { ScanResult } from "../api/types";
-import { Banner, Button, Card, Chip, FileDrop, ScoreBar, Tabs, VerdictBadge, WeightBar } from "../components/ui";
-import { defangDomain, utf8Bytes, verdictLabel } from "../lib/format";
+import { Banner, Button, Card, Chip, FileDrop, ScoreBar, Toggle, VerdictBadge, WeightBar } from "../components/ui";
+import { defangDomain, sentTextBytes, verdictLabel } from "../lib/format";
 import { byCategory, highlighted } from "../lib/stats";
 
 type Mode = "paste" | "upload";
+
+// A file this close to the 1 MiB request limit may be refused: the form's framing adds a few hundred bytes.
+const FILE_WARNING_BYTES = MAX_FILE_BYTES - 1024;
 
 export function ScanPage() {
   const queryClient = useQueryClient();
@@ -20,10 +23,11 @@ export function ScanPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["history"] }),
   });
 
-  const textBytes = utf8Bytes(text);
+  const textBytes = sentTextBytes(text);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    mutation.mutate({ text, file });
+    // Only the open tab's input: a hidden file or hidden text is never scanned in place of what the user sees.
+    mutation.mutate(mode === "paste" ? { text, file: null } : { text: "", file });
   };
   const status = mutation.isPending
     ? "Scanning…"
@@ -39,11 +43,11 @@ export function ScanPage() {
     <div className="space-y-6">
       <Card title="Scan an email">
         <form onSubmit={submit} className="space-y-3">
-          <Tabs
+          <Toggle
             label="Input"
             value={mode}
             onChange={setMode}
-            tabs={[
+            options={[
               { value: "paste", label: "Paste" },
               { value: "upload", label: "Upload" },
             ]}
@@ -69,8 +73,10 @@ export function ScanPage() {
           ) : (
             <div className="space-y-2">
               <FileDrop key={pickerKey} file={file} onFile={setFile} accept=".eml,.txt,message/rfc822" />
-              {file && file.size > MAX_FILE_BYTES ? (
+              {file && file.size >= MAX_FILE_BYTES ? (
                 <p className="text-xs text-red-700">The file is larger than 1024 KB: the server will refuse it.</p>
+              ) : file && file.size >= FILE_WARNING_BYTES ? (
+                <p className="text-xs text-red-700">The file is near the 1 MiB request limit: the server may refuse it.</p>
               ) : null}
               {file ? (
                 <Button
@@ -85,7 +91,7 @@ export function ScanPage() {
               ) : null}
             </div>
           )}
-          <p className="text-xs text-slate-600">If both are given, the file is scanned and the pasted text is ignored.</p>
+          <p className="text-xs text-slate-600">Only the open tab is scanned: Paste sends the text, Upload sends the file.</p>
           <div className="flex items-center gap-3">
             <Button type="submit" disabled={mutation.isPending}>
               Scan
@@ -118,11 +124,17 @@ export function ResultView({ result }: { result: ScanResult }) {
         <OutageBanner result={result} />
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-slate-600">Sender domain</dt>
-          <dd className="font-mono">{result.sender_domain ? defangDomain(result.sender_domain) : "(none: body only)"}</dd>
+          <dd className="font-mono">
+            {result.sender_domain
+              ? defangDomain(result.sender_domain)
+              : result.input_type === "body_only"
+                ? "(none: body only)"
+                : "(none)"}
+          </dd>
           <dt className="text-slate-600">SHA-256</dt>
           <dd className="flex items-center gap-2">
             <span className="break-all font-mono text-xs">{result.email_sha256}</span>
-            <CopyButton value={result.email_sha256} />
+            {canCopy() ? <CopyButton value={result.email_sha256} /> : null}
           </dd>
         </dl>
         {top.length ? (
@@ -207,6 +219,11 @@ export function OutageBanner({ result }: { result: ScanResult }) {
         : ""}
     </Banner>
   );
+}
+
+/** The Clipboard API exists only in secure contexts (HTTPS or localhost): elsewhere there is no Copy button. */
+function canCopy(): boolean {
+  return "clipboard" in navigator;
 }
 
 function CopyButton({ value }: { value: string }) {
