@@ -1,0 +1,3 @@
+# What the detector service imports besides the standard library; the pinned, hashed set is requirements.lock.
+Flask==3.1.3
+gunicorn==26.2.0
