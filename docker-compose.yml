@@ -55,6 +55,7 @@ services:
   migrate:
     <<: *app
     image: phishdet-triage-api  # the api image with the migrate profile: Flyway runs, the web server doesn't
+    pull_policy: never  # the api service builds this image; never look for it in a registry
     command: ["--spring.profiles.active=migrate"]
     restart: "no"
     environment:

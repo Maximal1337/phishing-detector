@@ -27,8 +27,8 @@ say() { printf '\n== %s\n' "$*"; }
 
 down() { "${COMPOSE[@]}" --profile tools down -v --timeout 10 >/dev/null 2>&1 || true; }
 
-# The EXIT trap: on a failure, and with CONTRACT_LOGS_ON_FAILURE=1 (CI), the services' last log lines first (JSON lines
-# with ids, statuses and class names only), then the stacks are removed either way.
+# The EXIT trap: on a failure, and with CONTRACT_LOGS_ON_FAILURE=1 (CI), the services' last log lines first (the apps'
+# JSON lines, and PostgreSQL's and Valkey's plain-text output), then the stacks are removed either way.
 finish() {
     local code=$?
     if (( code != 0 )) && [[ ${CONTRACT_LOGS_ON_FAILURE:-} == 1 ]]; then
@@ -51,8 +51,46 @@ reset_legacy() {
     "${COMPOSE[@]}" up -d --wait legacy >/dev/null
 }
 
-check_logs() {  # $1: service
-    "${COMPOSE[@]}" logs --no-log-prefix "$1" | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_logs.py "$1"
+# `compose logs` shows only a service's current container, and compose replaces an app's container whenever its
+# CACHE_URL changes (the runs without a cache). So each app container's whole log is saved in the runner's results
+# volume before it is replaced, and at the end; check_saved_logs then checks them all (check_logs.py: JSON lines, no
+# forbidden strings, and at least the lines the phase writes, so a log that missed a phase fails).
+LOGDIR=logs  # a folder of the results volume, one per command
+SAVED=0      # logs saved so far: their file names keep the order
+save_logs() {  # $1: service, $2: the phase its log covers (a --phase of check_logs.py)
+    SAVED=$((SAVED + 1))
+    "${COMPOSE[@]}" logs --no-color --no-log-prefix "$1" | "${COMPOSE[@]}" run --rm -T runner \
+        sh -c 'mkdir -p "$(dirname "$1")" && cat >"$1"' save "/results/$LOGDIR/$(printf %02d "$SAVED").$1.$2.log"
+}
+
+check_saved_logs() {
+    "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_logs.py --saved "/results/$LOGDIR"
+}
+
+# After a fault phase: the failure events (with their request ids) its requests left, as test_faults.py recorded them.
+check_events() {  # $1: the fault phase, then the services whose logs hold its events
+    local phase=$1 service
+    shift
+    # With SINCE (a Unix time), only the lines written from then on: a phase whose event has no request id of its own.
+    for service in "$@"; do "${COMPOSE[@]}" logs --no-color --no-log-prefix ${SINCE:+--since "$SINCE"} "$service"; done \
+        | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_logs.py "$* after $phase" \
+            --events "/results/events-$phase.json"
+}
+
+# A container's start time, state and restart count: the same before and after a phase means it never stopped.
+started_at() {  # $1: service
+    docker inspect --format '{{.State.StartedAt}} {{.State.Running}} {{.RestartCount}}' \
+        "$("${COMPOSE[@]}" ps --all --quiet "$1")"
+}
+
+same_container() {  # $1: service, $2: what started_at printed before the phase
+    local now
+    now=$(started_at "$1")
+    if [[ $now != "$2" ]]; then
+        echo "$1 stopped or restarted during the phase: $2 -> $now" >&2
+        return 1
+    fi
+    echo "$1: the same container ran the whole phase (started $(cut -d' ' -f1 <<<"$now"))"
 }
 
 build() {
@@ -70,42 +108,56 @@ cmd_pytest() {
 cmd_legacy() {
     build legacy runner
     LEGACY=(-e TARGET_URL=http://legacy:8000 -e TARGET_KIND=legacy)
+    LOGDIR=logs-legacy
     "${COMPOSE[@]}" up -d --wait legacy
 
     say "contract suite against legacy"
+    local started
+    started=$(started_at legacy)
     runner "${LEGACY[@]}" contract_tests/test_contract.py
+    same_container legacy "$started"
 
     say "differential: legacy twice with Valkey, and without CACHE_URL"
     for label in legacy-cache legacy-cache-again; do
         reset_legacy
         runner "${LEGACY[@]}" -e DIFF_PHASE=record -e DIFF_LABEL=$label contract_tests/test_differential.py -s
     done
-    LEGACY_CACHE_URL= reset_legacy_nocache
+    save_logs legacy contract  # the contract suite and both runs with a cache, before compose replaces the container
+    reset_legacy_nocache
     runner "${LEGACY[@]}" -e DIFF_PHASE=record -e DIFF_LABEL=legacy-nocache contract_tests/test_differential.py -s
     runner -e DIFF_PHASE=compare -e DIFF_A=legacy-cache -e DIFF_B=legacy-cache-again contract_tests/test_differential.py -s
     runner -e DIFF_PHASE=verdicts -e DIFF_A=legacy-cache -e DIFF_B=legacy-nocache contract_tests/test_differential.py -s
+    save_logs legacy differential
     reset_legacy  # back to the cache
 
     say "faults against legacy"
-    # The database stopped, not paused: with it paused, the legacy app's pooled connections wait with no socket or
-    # statement timeout (a scan didn't answer within 30 s); the Java API bounds that case (FAULT=db_paused).
+    # With the database paused, only a pooled connection hangs (no socket or statement timeout; difference 15): a
+    # worker that must open a connection gives up after its pool's 3 s wait. So each worker's pool is filled first.
+    runner "${LEGACY[@]}" -e FAULT=db_warm contract_tests/test_faults.py
+    "${COMPOSE[@]}" pause db-legacy >/dev/null
+    runner "${LEGACY[@]}" -e FAULT=db_paused contract_tests/test_faults.py -s
+    "${COMPOSE[@]}" unpause db-legacy >/dev/null
     "${COMPOSE[@]}" stop db-legacy >/dev/null
     runner "${LEGACY[@]}" -e FAULT=db_down contract_tests/test_faults.py -s
+    check_events db_down legacy
     "${COMPOSE[@]}" start db-legacy >/dev/null
     reset_legacy  # the legacy app migrates only at start
     "${COMPOSE[@]}" pause cache-legacy >/dev/null
     runner "${LEGACY[@]}" -e FAULT=cache_paused contract_tests/test_faults.py -s
+    check_events cache_paused legacy
     "${COMPOSE[@]}" unpause cache-legacy >/dev/null
     "${COMPOSE[@]}" stop cache-legacy >/dev/null
     runner "${LEGACY[@]}" -e FAULT=cache_stopped contract_tests/test_faults.py -s
+    check_events cache_stopped legacy
     "${COMPOSE[@]}" start cache-legacy >/dev/null
 
     say "smoke_test.py --auth-env against legacy"
     reset_legacy
     "${COMPOSE[@]}" run --rm -T runner python scripts/smoke_test.py http://legacy:8000 --auth-env
 
-    say "log lines of legacy"
-    check_logs legacy
+    say "log lines of legacy, from each of its containers"
+    save_logs legacy faults
+    check_saved_logs
 }
 
 reset_legacy_nocache() {  # the legacy app recreated with CACHE_URL empty (compose reads LEGACY_CACHE_URL)
@@ -135,9 +187,10 @@ reset_java_nocache() {  # the API recreated with CACHE_URL empty (compose reads 
 }
 
 cmd_java() {
-    build legacy api java-tests runner
+    build legacy api detector java-tests runner
     LEGACY=(-e TARGET_URL=http://legacy:8000 -e TARGET_KIND=legacy)
     JAVA=(-e TARGET_URL=http://api:8000 -e TARGET_KIND=java)
+    LOGDIR=logs-java
 
     say "java integration tests (PostgreSQL db-it, Valkey cache-it, the detector)"
     "${COMPOSE[@]}" up -d --wait db-it cache-it detector >/dev/null
@@ -145,7 +198,10 @@ cmd_java() {
 
     "${COMPOSE[@]}" up -d --wait legacy api >/dev/null
     say "contract suite against java"
+    local started
+    started=$(started_at api)
     runner "${JAVA[@]}" contract_tests/test_contract.py
+    same_container api "$started"  # the anonymous 64 MiB forms and the chunked scans never stopped the JVM
 
     say "differential: legacy against java, each from an empty database and cache; then both without CACHE_URL"
     reset_legacy
@@ -153,46 +209,66 @@ cmd_java() {
     reset_java
     runner "${JAVA[@]}" -e DIFF_PHASE=record -e DIFF_LABEL=java-cache contract_tests/test_differential.py -s
     runner -e DIFF_PHASE=compare -e DIFF_A=legacy-cache -e DIFF_B=java-cache contract_tests/test_differential.py -s
+    save_logs legacy differential  # before compose replaces the containers for the runs without a cache
+    save_logs api contract
     reset_legacy_nocache
     runner "${LEGACY[@]}" -e DIFF_PHASE=record -e DIFF_LABEL=legacy-nocache contract_tests/test_differential.py -s
     reset_java_nocache
     runner "${JAVA[@]}" -e DIFF_PHASE=record -e DIFF_LABEL=java-nocache contract_tests/test_differential.py -s
     runner -e DIFF_PHASE=compare -e DIFF_A=legacy-nocache -e DIFF_B=java-nocache contract_tests/test_differential.py -s
     runner -e DIFF_PHASE=verdicts -e DIFF_A=java-cache -e DIFF_B=java-nocache contract_tests/test_differential.py -s
+    save_logs legacy differential
+    save_logs api differential
     reset_legacy
     reset_java
 
     say "shared state: legacy and java on one database and one cache"
     "${COMPOSE[@]}" up -d --wait legacy-shared >/dev/null
+    # legacy-shared ran Python's migrate() as the owner when it started: on Flyway's schema it must change nothing.
+    "${COMPOSE[@]}" logs --no-color --no-log-prefix legacy-shared | "${COMPOSE[@]}" run --rm -T runner \
+        python contract_tests/check_logs.py "legacy-shared (start)" --absent schema_migrated
     runner -e SHARED=1 -e LEGACY_URL=http://legacy-shared:8000 -e JAVA_URL=http://api:8000 \
-        -e SHARED_DATABASE_URL=postgresql://phishdet:ci-only@db-java:5432/phishdet contract_tests/test_shared_state.py -s
+        -e SHARED_DATABASE_URL=postgresql://phishdet:ci-only@db-java:5432/phishdet \
+        -e SHARED_CACHE_URL=redis://cache-java:6379/0 contract_tests/test_shared_state.py -s
     "${COMPOSE[@]}" stop legacy-shared >/dev/null
     reset_java
 
     say "faults against java"
     "${COMPOSE[@]}" pause db-java >/dev/null
     runner "${JAVA[@]}" -e FAULT=db_paused contract_tests/test_faults.py -s
+    check_events db_paused api
     "${COMPOSE[@]}" unpause db-java >/dev/null
     "${COMPOSE[@]}" stop db-java >/dev/null
     runner "${JAVA[@]}" -e FAULT=db_down contract_tests/test_faults.py -s
+    check_events db_down api
     reset_java  # the database comes back empty: migrate again
     "${COMPOSE[@]}" pause cache-java >/dev/null
     runner "${JAVA[@]}" -e FAULT=cache_paused contract_tests/test_faults.py -s
+    check_events cache_paused api
     "${COMPOSE[@]}" unpause cache-java >/dev/null
     "${COMPOSE[@]}" stop cache-java >/dev/null
     runner "${JAVA[@]}" -e FAULT=cache_stopped contract_tests/test_faults.py -s
+    check_events cache_stopped api
     "${COMPOSE[@]}" start cache-java >/dev/null
     "${COMPOSE[@]}" stop detector >/dev/null
     runner "${JAVA[@]}" -e FAULT=detector_stopped contract_tests/test_faults.py -s
+    check_events detector_stopped api
     "${COMPOSE[@]}" up -d --wait detector >/dev/null
+    local since=$(( $(date -u +%s) - 2 ))  # 2 s for clock skew; the detector's earlier lines don't count
     runner "${JAVA[@]}" -e FAULT=slow_input contract_tests/test_faults.py -s
-    # The API stops (SIGTERM, graceful) while the phase keeps 8 clients scanning; it starts again afterwards.
+    # The detector's part: gunicorn's WORKER TIMEOUT line, the kill at 10 s, written during this phase.
+    SINCE=$since check_events slow_input api detector
+    # The API stops (SIGTERM, graceful) while the phase keeps 8 clients scanning; it starts again afterwards. The
+    # detector's log shows which of the requests that failed on the client had reached the API (check_graceful.py).
     runner "${JAVA[@]}" -e FAULT=graceful_stop -e LOAD_SECONDS=15 contract_tests/test_faults.py -s &
     local load=$!
     sleep 6
     "${COMPOSE[@]}" stop api >/dev/null
     wait "$load"
-    "${COMPOSE[@]}" logs --no-log-prefix api | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_graceful.py
+    {
+        "${COMPOSE[@]}" logs --no-color --no-log-prefix api
+        "${COMPOSE[@]}" logs --no-color --no-log-prefix detector
+    } | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_graceful.py
     "${COMPOSE[@]}" up -d --wait api >/dev/null
 
     say "an unroutable database host (10.0.0.5) is never written to a log line"
@@ -205,24 +281,26 @@ cmd_java() {
     runner "${JAVA[@]}" -e FAULT=db_unroutable contract_tests/test_faults.py -s
     sleep 10  # a few of the migrate job's connection retries
     docker stop --time 20 phishdet-test-api-unroutable phishdet-test-migrate-unroutable >/dev/null
-    for name in api migrate; do
-        docker logs "phishdet-test-$name-unroutable" 2>&1 \
-            | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_logs.py "$name (DB_HOST=10.0.0.5)"
-        docker rm "phishdet-test-$name-unroutable" >/dev/null
-    done
+    docker logs phishdet-test-api-unroutable 2>&1 \
+        | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_logs.py "api (DB_HOST=10.0.0.5)" \
+            --events /results/events-db_unroutable.json
+    docker logs phishdet-test-migrate-unroutable 2>&1 \
+        | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_logs.py "migrate (DB_HOST=10.0.0.5)"
+    docker rm phishdet-test-api-unroutable phishdet-test-migrate-unroutable >/dev/null
 
     say "smoke_test.py --auth-env against java"
     reset_java
     "${COMPOSE[@]}" run --rm -T runner python scripts/smoke_test.py http://api:8000 --auth-env
 
-    say "log lines of api, migrate and detector"
-    check_logs api
-    check_logs migrate
-    check_logs detector
+    say "log lines of legacy, api, migrate and detector, from each of their containers"
+    save_logs api faults-java
+    save_logs migrate migrate
+    save_logs detector detector
+    check_saved_logs
 }
 
 cmd_load() {
-    build legacy api runner
+    build legacy api detector runner
     say "load_test.py, 10 and 50 threads, 30 s each: local Docker numbers, not comparable with AWS"
     for target in legacy api; do
         if [[ $target == legacy ]]; then reset_legacy; else reset_java; fi
@@ -233,7 +311,7 @@ cmd_load() {
 }
 
 cmd_fixtures() {
-    build api runner
+    build api detector runner
     "${COMPOSE[@]}" up -d --wait api >/dev/null
     say "contract suite against java, recording its responses"
     runner -e TARGET_URL=http://api:8000 -e TARGET_KIND=java contract_tests/test_contract.py

@@ -7,7 +7,11 @@ phases (no test here touches docker).
     DIFF_PHASE=verdicts DIFF_A=<label> DIFF_B=<label> the same (verdict, score, flagged) per step (cache vs no cache)
 
 Allowed differences (allowed_differences.md) are applied only between a legacy and a java recording: today's HTML
-error pages against JSON errors (1), and scanned_at, which is the time of each run.
+error page against the Java API's JSON error (1; the sequence meets one, the crash in the rules: 500 and
+{"error": "the analysis failed"}), and scanned_at, which is the time of each run.
+
+The record phase also checks every answer's security headers, and the cache: a run whose label ends in "nocache"
+must never be served from the cache, and in a run with the cache the "repeat" steps must be.
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ from datetime import datetime
 
 import pytest
 
-from conftest import KIND, RESULTS, request
+from conftest import KIND, RESULTS, SECURITY_HEADERS, request
 from scenarios import sequence
 
 PHASE = os.environ.get("DIFF_PHASE")
@@ -34,8 +38,10 @@ def _record_step(step) -> dict:
         body, content_type = multipart([("text", step.data, None)])
     response = request("POST", "/api/scan", body, {"Content-Type": content_type})
     is_json = (response.header("Content-Type") or "").startswith("application/json")
+    headers = all(response.header(name) == value for name, value in SECURITY_HEADERS.items())
+    headers = headers and bool(response.header("X-Request-Id"))
     return {"step": step.name, "status": response.status, "json": response.json() if is_json else None,
-            "content_type": (response.header("Content-Type") or "").split(";")[0]}  # fmt: skip
+            "content_type": (response.header("Content-Type") or "").split(";")[0], "security_headers": headers}  # fmt: skip
 
 
 @pytest.mark.skipif(PHASE != "record", reason="record phase only")
@@ -47,8 +53,16 @@ def test_record():
     RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / f"{label}.json").write_text(json.dumps(recording, indent=1, sort_keys=True), encoding="utf-8")
     statuses = sorted({s["status"] for s in steps})
-    print(f"recorded {len(steps)} steps for {label} ({KIND}); statuses {statuses}")
-    assert history.status == 200 and len(history.json()["scans"]) == sum(s["status"] == 200 for s in steps)
+    answered = [s for s in steps if s["status"] == 200]
+    hits = [s["step"] for s in answered if s["json"]["cached"]]
+    print(f"recorded {len(steps)} steps for {label} ({KIND}); statuses {statuses}; {len(hits)} from the cache")
+    assert history.status == 200 and len(history.json()["scans"]) == len(answered)
+    assert not [s["step"] for s in steps if not s["security_headers"]], "answers without the security headers"
+    if label.endswith("nocache"):
+        assert not hits, "a run without CACHE_URL was served from a cache"
+    else:
+        repeats = [s["step"] for s in answered if s["step"].startswith("repeat")]
+        assert repeats and set(repeats) <= set(hits), "a repeat was not served from the cache"
 
 
 def _load(label: str) -> dict:
@@ -78,10 +92,11 @@ def test_compare():
             differences.append(f"{x['step']}: status {x['status']} != {y['status']}")
         elif x["json"] is None or y["json"] is None:
             both_pages = x["json"] is None and y["json"] is None and x["content_type"] == y["content_type"]
-            # Difference 1: Werkzeug's HTML error page on the legacy side, a JSON {"error": ...} on the Java side.
-            json_side = x["json"] if x["json"] is not None else y["json"]
-            difference_1 = ({a["kind"], b["kind"]} == {"legacy", "java"} and x["status"] >= 400
-                            and isinstance(json_side, dict) and set(json_side) == {"error"})  # fmt: skip
+            # Difference 1: Werkzeug's HTML error page on the legacy side, the Java API's own JSON error on the other.
+            legacy, java = (x, y) if a["kind"] == "legacy" else (y, x)
+            difference_1 = ({a["kind"], b["kind"]} == {"legacy", "java"} and x["status"] == 500
+                            and legacy["json"] is None and legacy["content_type"] == "text/html"
+                            and java["json"] == {"error": "the analysis failed"})  # fmt: skip
             if not (both_pages or difference_1):
                 differences.append(f"{x['step']}: non-JSON {x['content_type']} / {y['content_type']}")
         elif x["json"] != y["json"]:

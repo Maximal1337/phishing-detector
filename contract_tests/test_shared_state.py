@@ -1,13 +1,17 @@
-"""The shared-state run, the cut-over proof: today's Flask app and the Java API on one Flyway-migrated
-database and one Valkey (compose.test.yml services legacy-shared and api), as during a rolling switch from one to the
-other. scripts/contract.sh starts them; nothing here touches docker.
+"""The shared-state run, the cut-over proof: today's Flask app and the Java API on one Flyway-migrated database and one
+Valkey (compose.test.yml services legacy-shared and api), as during a rolling switch from one to the other.
+scripts/contract.sh starts them; nothing here touches docker.
 
     SHARED=1  LEGACY_URL=http://legacy-shared:8000  JAVA_URL=http://api:8000
     SHARED_DATABASE_URL  the shared database as its owner (for Python's own migrate())
+    SHARED_CACHE_URL     the shared Valkey (to delete a reputation mark between two scans)
 
-Checked: a trusted flag scanned through one app flags the domain's later mail in the other, both ways; a static entry
-written by one app is a cache hit in the other, both ways; each app lists the other's rows; and Python's migrate() finds
-nothing to change on the schema Flyway made.
+Checked: a trusted flag scanned through one app flags the domain's later mail in the other, both ways, once through
+the writer's reputation mark in Valkey and once through its rows in the database (the mark deleted in between); a
+static entry written by one app is a cache hit in the other, both ways; each app lists the other's rows; and Python's
+migrate() finds nothing to change on the schema Flyway made. legacy-shared runs migrate() as the owner when it starts,
+before this test; scripts/contract.sh checks that this start logged no schema_migrated line, which is what proves it
+(the second run here would find nothing to change in any case).
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from urllib.parse import urlsplit
 import pytest
 
 import conftest
-from conftest import multipart
+from conftest import RULES_VERSION, multipart
 from scenarios import shop_mail
 
 pytestmark = pytest.mark.skipif(not os.environ.get("SHARED"), reason="run by scripts/contract.sh with SHARED set")
@@ -49,11 +53,26 @@ def flagged(body: dict) -> bool:
     return "history.domain_flagged" in [i["id"] for i in body["indicators"]]
 
 
+def drop_the_mark(domain: str) -> None:
+    """Delete the domain's reputation mark (webapp/storage.py ValkeyCache), so the reader must find the flag in the
+    database the writer wrote it to."""
+    import redis
+
+    client = redis.Redis.from_url(os.environ["SHARED_CACHE_URL"], socket_timeout=5, socket_connect_timeout=5)
+    try:
+        assert client.delete(f"flag:{RULES_VERSION}:{domain}") == 1  # the writer had written it
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("through", ["the mark", "the database"])
 @pytest.mark.parametrize(("writer", "reader"), [(LEGACY, JAVA), (JAVA, LEGACY)], ids=["flask flags, java reads", "java flags, flask reads"])
-def test_a_trusted_flag_from_one_app_flags_the_domain_in_the_other(writer, reader):
-    domain = f"shop-{writer.hostname}-{RUN}.example"
+def test_a_trusted_flag_from_one_app_flags_the_domain_in_the_other(writer, reader, through):
+    domain = f"shop-{writer.hostname}-{through.split()[1]}-{RUN}.example"
     assert not flagged(scan(reader, shop_mail("legit", 1, domain)))
     assert scan(writer, shop_mail("flag", 0, domain))["verdict"] == "phishing"
+    if through == "the database":
+        drop_the_mark(domain)
     later = scan(reader, shop_mail("legit", 2, domain))
     assert flagged(later) and later["history_status"] == "ok"
 

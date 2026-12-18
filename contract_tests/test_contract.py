@@ -1,20 +1,21 @@
 """The public contract of today's web app, checked over HTTP: health, auth, headers, scans, input paths, size limits,
-history and version. Where the new API differs on purpose (allowed_differences.md), the check depends on the kind.
-Values pinned here are what today's Flask app does, observed on 2026-12-18."""
+history, version, chunked bodies and the byte rules that decide each email's SHA-256. Where the new API differs on
+purpose (allowed_differences.md), the check depends on the kind. Values pinned here are what today's Flask app does,
+observed on 2026-12-18; the same assertions then run against the Java API."""
 
 from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import re
+import socket
 import uuid
 from urllib.parse import quote, urlencode
 
 import pytest
 
-from conftest import (AUTH, EMPTY_INPUT_ERROR, KIND, RULES_VERSION, SAMPLES, SECURITY_HEADERS, basic, multipart, record_fixture,
-                      request, scan_file, scan_text)  # fmt: skip
+from conftest import (AUTH, EMPTY_INPUT_ERROR, KIND, RULES_VERSION, SAMPLES, TARGET, assert_security_headers, basic,
+                      multipart, raw_bytes, raw_request, record_fixture, request, scan_file, scan_text)  # fmt: skip
 from helpers import make_email
 
 EXPECTED = {
@@ -31,14 +32,13 @@ RESULT_KEYS = {"input_type", "verdict", "score", "indicators", "notes", "sender_
 UNAUTHORIZED = {"error": "authentication required"}
 WWW_AUTHENTICATE = 'Basic realm="phishing-detector", charset="UTF-8"'
 URLENCODED = {"Content-Type": "application/x-www-form-urlencoded"}
+MIB = 1024 * 1024
+# A crash in the rules today (a bracketed URL, kept for parity until the detector-hardening task).
+CRASHING_EMAIL = make_email(text="Please log in at http://[bad/login today.\n")
 
 
-def assert_security_headers(response, *, request_id: str | None = None):
-    for name, value in SECURITY_HEADERS.items():
-        assert response.header(name) == value, (name, response.status)
-    assert response.header("X-Request-Id"), response.status
-    if request_id:
-        assert response.header("X-Request-Id") == request_id
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def assert_error_body(response, status: int):
@@ -80,7 +80,16 @@ REFUSED = {
     "two spaces": "Basic  " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode(),
     "colon in the password": basic(USER, PASSWORD + ":x"),  # split at the first colon
     "not UTF-8": "Basic " + base64.b64encode(USER.encode() + b":" + PASSWORD.encode() + b"\xe9").decode(),
+    # The right credentials in latin-1: the password's non-ASCII letter is one byte, not UTF-8's two.
+    "latin-1": "Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode("latin-1", errors="replace")).decode(),
 }
+
+
+def test_a_password_with_a_colon_and_a_non_ascii_letter_is_accepted():
+    # The test placeholder has both, so the accepted case proves the split at the first colon and UTF-8 decoding.
+    assert ":" in PASSWORD and not PASSWORD.isascii() and PASSWORD.encode("latin-1", errors="replace") != PASSWORD.encode()
+    response = request("GET", "/api/version", auth=basic(USER, PASSWORD))
+    assert response.status == 200
 
 
 @pytest.mark.parametrize("header", REFUSED.values(), ids=REFUSED.keys())
@@ -98,9 +107,22 @@ def test_the_scheme_is_case_insensitive(scheme):
 
 
 def test_unknown_paths_need_auth_before_they_are_404():
-    assert request("GET", "/no/such/path", auth=None).status == 401
-    response = request("GET", "/no/such/path")
-    assert_error_body(response, 404)
+    for path in ("/no/such/path", "/error"):  # /error: Spring's error path, which a request can't call directly
+        assert request("GET", path, auth=None).status == 401, path
+        response = request("GET", path)
+        assert_error_body(response, 404)
+        assert_security_headers(response)
+
+
+@pytest.mark.parametrize("path", ["/history", "/dashboard"])
+def test_the_ui_pages(path):
+    assert request("GET", path, auth=None).status == 401
+    response = request("GET", path)
+    if KIND == "legacy":
+        assert_error_body(response, 404)
+    else:  # difference 14: the new UI's pages serve its index.html
+        assert response.status == 200 and response.header("Content-Type").startswith("text/html")
+        assert response.body == request("GET", "/").body
     assert_security_headers(response)
 
 
@@ -210,6 +232,14 @@ def test_a_json_body_or_no_body_is_400():
         assert (response.status, response.json()) == (400, {"error": EMPTY_INPUT_ERROR})
 
 
+def test_a_crash_in_the_rules_is_500_with_the_security_headers():
+    response = scan_file(CRASHING_EMAIL)
+    assert_error_body(response, 500)
+    if KIND == "java":
+        assert response.json() == {"error": "the analysis failed"}  # difference 3
+    assert_security_headers(response)
+
+
 def test_html_in_an_email_comes_back_as_json_text():
     raw = make_email(subject="<script>alert(1)</script>", html='<a href="http://192.0.2.1/x"><script>alert(1)</script>Log in</a>')
     response = scan_file(raw)
@@ -217,7 +247,7 @@ def test_html_in_an_email_comes_back_as_json_text():
     assert b"<script>" not in response.body
 
 
-# --- size limits (Java mirrors Flask in all six) ---------------------------------------------------------------------
+# --- size limits (the Java API mirrors Flask in each of them) -------------------------------------------------------
 
 
 def multipart_of_size(total: int) -> tuple[bytes, str]:
@@ -262,6 +292,157 @@ def test_urlencoded_bodies_have_only_the_1_mib_limit():
         response = request("POST", "/api/scan", b"text=" + b"z" * (size - 5), URLENCODED)
         assert response.status == 200, size
     assert_too_large(request("POST", "/api/scan", b"text=" + b"z" * (1_048_577 - 5), URLENCODED))
+
+
+# Only POST /api/scan reads a body, so only it refuses a large one. Elsewhere the answer (404, 405) comes after only
+# the headers, before any of the body is sent; the server may then close the connection.
+@pytest.mark.parametrize(("method", "path", "status"), [("PUT", "/api/scan", 405), ("POST", "/api/history", 405),
+                                                        ("POST", "/healthz", 405), ("POST", "/nope", 404)])  # fmt: skip
+def test_a_large_body_elsewhere_is_not_read(method, path, status):
+    response = raw_request(method, path, b"a" * (2 * MIB), URLENCODED, early=True)
+    assert_error_body(response, status)
+    assert_security_headers(response)
+
+
+# Nothing reads a body before the credentials are checked: an anonymous 64 MiB form gets its 401 after only the
+# headers, and the app is still up afterwards (scripts/contract.sh also checks that the container never restarted).
+@pytest.mark.parametrize(("method", "chunked"), [("PUT", False), ("PATCH", False), ("DELETE", False), ("PUT", True)],
+                         ids=["PUT", "PATCH", "DELETE", "PUT chunked"])  # fmt: skip
+def test_an_anonymous_64_mib_form_is_refused_before_it_is_read(method, chunked):
+    response = raw_request(method, "/api/scan", b"a" * (64 * MIB), URLENCODED, auth=None, chunked=chunked, early=True)
+    assert (response.status, response.json()) == (401, UNAUTHORIZED)
+    assert request("GET", "/healthz", auth=None).status == 200
+
+
+# --- chunked bodies (Transfer-Encoding: chunked, so no Content-Length to check first) --------------------------------
+
+# A chunked urlencoded body over 1 MiB is not refused by Flask: Werkzeug's LimitedStream hands the form parser only the
+# first 1,048,576 bytes. The Java API does the same for now. If it answers 413 instead, change "java" to "413" here
+# (the only place the suite expects it) and list the difference in allowed_differences.md.
+CHUNKED_URLENCODED_OVER_1_MIB = {"legacy": "first 1 MiB", "java": "first 1 MiB"}
+
+
+def urlencoded_of_size(total: int) -> bytes:
+    return b"text=" + b"z" * (total - 5)
+
+
+def test_chunked_urlencoded_bodies_up_to_1_mib():
+    for size in (1_048_575, 1_048_576):
+        response = raw_request("POST", "/api/scan", urlencoded_of_size(size), URLENCODED, chunked=True)
+        assert response.status == 200 and response.json()["email_sha256"] == sha(b"z" * (size - 5)), size
+
+
+def test_chunked_urlencoded_bodies_over_1_mib():
+    first_mib = sha(b"z" * (1_048_576 - 5))
+    for size in (1_048_577, 2 * MIB):
+        response = raw_request("POST", "/api/scan", urlencoded_of_size(size), URLENCODED, chunked=True)
+        if CHUNKED_URLENCODED_OVER_1_MIB[KIND] == "first 1 MiB":
+            assert response.status == 200 and response.json()["email_sha256"] == first_mib, size
+        else:
+            assert_too_large(response)
+
+
+def test_a_chunked_64_mib_scan_leaves_the_app_up():
+    response = raw_request("POST", "/api/scan", urlencoded_of_size(64 * MIB), URLENCODED, chunked=True)
+    # The server reads at most 1 MiB of it; it may close the connection while the rest is still being sent, and
+    # then the answer is lost.
+    print(f"chunked 64 MiB scan: {'connection closed, no answer' if response is None else response.status}")
+    assert response is None or response.status in (200, 413)
+    assert request("GET", "/healthz", auth=None).status == 200
+
+
+def test_chunked_multipart_bodies_have_the_same_limits():
+    for total, status in ((1_048_575, 200), (1_048_576, 413)):
+        body, content_type = multipart_of_size(total)
+        response = raw_request("POST", "/api/scan", body, {"Content-Type": content_type}, chunked=True)
+        if status == 200:
+            assert response.status == 200, total
+        else:
+            assert_too_large(response)
+    for size, status in ((500_000, 200), (500_001, 413)):
+        body, content_type = multipart([("text", b"y" * size, None)])
+        response = raw_request("POST", "/api/scan", body, {"Content-Type": content_type}, chunked=True)
+        if status == 200:
+            assert response.status == 200 and response.json()["email_sha256"] == sha(b"y" * size), size
+        else:
+            assert_too_large(response, pasted=True)
+
+
+def test_a_chunked_body_without_a_content_type_is_400():
+    response = raw_request("POST", "/api/scan", b"text=hello", chunked=True)
+    assert (response.status, response.json()) == (400, {"error": EMPTY_INPUT_ERROR})
+
+
+# --- the byte rules that turn a field into the email's bytes (Werkzeug's, which the Java API ports) ------------------
+# The email_sha256 is the email's identity: its cache key and its history row. These pin, on both apps, how a field's
+# bytes become the scanned text, and which malformed bodies count as an empty form.
+
+BOUNDARY = "ContractBoundary7"
+MULTIPART = f"multipart/form-data; boundary={BOUNDARY}"
+TEXT_FIELD = b'Content-Disposition: form-data; name="text"'
+END = f"--{BOUNDARY}--\r\n".encode()
+LATIN_1 = b"\r\nContent-Type: text/plain; charset=iso-8859-1"
+WINDOWS_1252 = b"\r\nContent-Type: text/plain; charset=windows-1252"
+NO_DISPOSITION = b"Content-Type: text/plain"
+
+
+def part(headers: bytes, value: bytes) -> bytes:
+    return f"--{BOUNDARY}\r\n".encode() + headers + b"\r\n\r\n" + value + b"\r\n"
+
+
+# (body, Content-Type, the scanned bytes, or None for a form read as empty: 400)
+BYTE_RULES = {
+    # A text part is decoded with its charset only if that is ascii, us-ascii, utf-8 or iso-8859-1, otherwise as
+    # UTF-8; an invalid byte becomes U+FFFD; the text is scanned encoded as UTF-8 again.
+    "text part, no charset": (part(TEXT_FIELD, b"caf\xe9 \xff") + END, MULTIPART, "caf\ufffd \ufffd".encode()),
+    "text part, iso-8859-1": (part(TEXT_FIELD + LATIN_1, b"caf\xe9 \xff") + END, MULTIPART, "caf\u00e9 \u00ff".encode()),
+    "text part, windows-1252": (part(TEXT_FIELD + WINDOWS_1252, b"caf\xe9 \xff") + END, MULTIPART, "caf\ufffd \ufffd".encode()),
+    # Urlencoded: "+" is a space; an escape that isn't valid UTF-8 stays as the escape; a broken escape stays as it
+    # is; the key is unescaped too; the first of two values wins.
+    "urlencoded, escapes that are not UTF-8": (b"text=%FF%E9+a%2Bb", URLENCODED["Content-Type"], b"%FF%E9 a+b"),
+    "urlencoded, broken escapes": (b"text=%zz%", URLENCODED["Content-Type"], b"%zz%"),
+    "urlencoded, escaped key": (b"te%78t=hi", URLENCODED["Content-Type"], b"hi"),
+    "urlencoded, the key twice": (b"text=a&text=b", URLENCODED["Content-Type"], b"a"),
+    # A body that isn't UTF-8, or malformed multipart, is read as an empty form.
+    "urlencoded, a raw 0xFF byte": (b"text=caf\xff", URLENCODED["Content-Type"], None),
+    "multipart, no closing boundary": (part(TEXT_FIELD, b"hello"), MULTIPART, None),
+    "multipart, no boundary parameter": (part(TEXT_FIELD, b"hello") + END, "multipart/form-data", None),
+    "multipart, a part without Content-Disposition": (part(NO_DISPOSITION, b"ignored") + part(TEXT_FIELD, b"hello") + END,
+                                                      MULTIPART, None),
+    # Werkzeug accepts LF or CR alone as a line break, joins continued header lines, and drops the whole form when a
+    # part's headers aren't UTF-8. The API ports its parser (phishdet.web.multipart), so both apps read these alike.
+    "multipart, LF line breaks": (part(TEXT_FIELD, b"hello").replace(b"\r\n", b"\n") + END.replace(b"\r\n", b"\n"),
+                                  MULTIPART, b"hello"),
+    "multipart, CR line breaks": (part(TEXT_FIELD, b"hello").replace(b"\r\n", b"\r") + END.replace(b"\r\n", b"\r"),
+                                  MULTIPART, b"hello"),
+    "multipart, a continued header line": (part(b'Content-Disposition: form-data;\r\n name="text"', b"hello") + END,
+                                           MULTIPART, b"hello"),
+    "multipart, a header that isn't UTF-8": (part(TEXT_FIELD + b'; x="\xff"', b"hello") + END, MULTIPART, None),
+    # request.files.get("email") is the FIRST email file; with an empty file name it is false, so the text field wins.
+    "multipart, two email files, the first without a file name": (
+        part(b'Content-Disposition: form-data; name="email"; filename=""', b"ignored")
+        + part(b'Content-Disposition: form-data; name="email"; filename="m.eml"', b"From: a@example.org\r\n\r\nhi")
+        + part(TEXT_FIELD, b"hello") + END, MULTIPART, b"hello"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", BYTE_RULES.keys())
+def test_the_byte_rules_of_a_field(case):
+    body, content_type, scanned = BYTE_RULES[case]
+    response = request("POST", "/api/scan", body, {"Content-Type": content_type})
+    if scanned is None:
+        assert (response.status, response.json()) == (400, {"error": EMPTY_INPUT_ERROR})
+    else:
+        assert response.status == 200 and response.json()["input_type"] == "body_only"
+        assert response.json()["email_sha256"] == sha(scanned)
+    assert_security_headers(response)
+
+
+def test_a_text_part_of_500000_invalid_bytes_triples_when_decoded():
+    # Each 0xFF becomes U+FFFD, three bytes in UTF-8: 1.5 MB to analyse, from a field within the 500,000-byte limit.
+    body, content_type = multipart([("text", b"\xff" * 500_000, None)])
+    response = request("POST", "/api/scan", body, {"Content-Type": content_type})
+    assert response.status == 200 and response.json()["email_sha256"] == sha("\ufffd".encode() * 500_000)
 
 
 # --- history ---------------------------------------------------------------------------------------------------------
@@ -323,6 +504,93 @@ def test_cross_site_posts_are_refused():
     assert same.status == 200
 
 
-def test_results_are_json_with_the_detector_fields(kind):
+def test_results_have_the_detector_fields_with_their_types(kind):
     body = scan_file((SAMPLES / "phishing_spoofed_bank.eml").read_bytes()).json()
-    assert json.loads(json.dumps(body)) == body and body["history_status"] in {"ok", "unavailable", "skipped"}
+    assert body["input_type"] == "email" and body["history_status"] in {"ok", "unavailable", "skipped"}
+    assert type(body["score"]) is int and type(body["cached"]) is bool
+    assert isinstance(body["indicators"], list) and all(isinstance(note, str) for note in body["notes"])
+
+
+# --- the HTTP layer around the form parser (gunicorn and Werkzeug on Flask, Tomcat and the API's own code on Java) ---
+
+TARGET_HOST = TARGET.netloc
+FORM_BODY = b'--b\r\nContent-Disposition: form-data; name="text"\r\n\r\nhello\r\n--b--\r\n'
+
+
+def _scan_head(*headers: str, auth: str | None = AUTH) -> list[str]:
+    return ["POST /api/scan HTTP/1.1", f"Host: {TARGET_HOST}", *([f"Authorization: {auth}"] if auth else []), *headers]
+
+
+def test_a_repeated_single_value_header_is_400_before_auth():
+    # gunicorn refuses a second Content-Type, Host or Content-Length before the app runs; on the API, its outermost
+    # filter refuses a second Content-Type, and Tomcat a second Host or Content-Length.
+    for auth in (AUTH, None):
+        response = raw_bytes(_scan_head("Content-Type: multipart/form-data; boundary=b", "Content-Type: text/plain",
+                                         f"Content-Length: {len(FORM_BODY)}", auth=auth), FORM_BODY)
+        assert response is not None and response.status == 400, auth
+    response = raw_bytes(["GET /healthz HTTP/1.1", f"Host: {TARGET_HOST}", "Host: other.example"])
+    assert response is not None and response.status == 400
+    response = raw_bytes(_scan_head("Content-Type: multipart/form-data; boundary=b", f"Content-Length: {len(FORM_BODY)}",
+                                    f"Content-Length: {len(FORM_BODY)}"), FORM_BODY)
+    assert response is not None and response.status == 400
+
+
+@pytest.mark.parametrize("framing", ["a chunk size that isn't hex", "a chunk without its CRLF"])
+def test_a_broken_chunked_body_is_400(framing):
+    # Werkzeug turns the server's read error into ClientDisconnected, a 400; the API does the same.
+    first, rest = FORM_BODY[:16], FORM_BODY[16:]
+    if framing == "a chunk size that isn't hex":
+        body = b"10\r\n" + first + b"\r\nzz\r\n" + rest + b"\r\n0\r\n\r\n"
+    else:
+        body = b"10\r\n" + first + b"XX" + rest
+    response = raw_bytes(_scan_head("Content-Type: multipart/form-data; boundary=b", "Transfer-Encoding: chunked"), body)
+    assert response is not None and response.status == 400
+
+
+# The HTTP servers differ here (gunicorn on Flask, Tomcat on Java), and the app can't change it: Tomcat answers a
+# failed body read with 400 itself, and it drops a Content-Length that comes with Transfer-Encoding: chunked before
+# any filter runs (differences 18 and 19). Observed on both on 2026-12-18.
+SERVER_LAYER = {
+    "cut short": {"legacy": 200, "java": 400},  # gunicorn ends the body quietly; Werkzeug parses what came
+    "chunked and Content-Length": {"legacy": 400, "java": 200},  # gunicorn refuses it; Tomcat reads the chunks
+}
+
+
+@pytest.mark.parametrize("content_type, body", [("multipart/form-data; boundary=b", FORM_BODY),
+                                                ("application/x-www-form-urlencoded", b"text=hello")])
+def test_a_body_shorter_than_its_content_length(content_type, body):
+    # The client announces 50 bytes more than it sends and stops sending (it shuts its side of the connection).
+    response = raw_bytes(_scan_head(f"Content-Type: {content_type}", f"Content-Length: {len(body) + 50}"), body,
+                         half_close=True)
+    assert response is not None and response.status == SERVER_LAYER["cut short"][KIND]
+    if response.status == 200:
+        assert response.json()["email_sha256"] == sha(b"hello")
+
+
+def test_after_chunked_with_a_content_length_the_connection_is_closed():
+    # Both framings at once is the classic request-smuggling shape. RFC 9112 6.1 allows reading it by
+    # Transfer-Encoding, but the server must close the connection after its answer: a second request sent behind it on
+    # the same connection must never be answered (gunicorn refuses the first and closes too).
+    chunked = f"{len(FORM_BODY):x}\r\n".encode() + FORM_BODY + b"\r\n0\r\n\r\n"
+    first = "\r\n".join(_scan_head("Content-Type: multipart/form-data; boundary=b", "Transfer-Encoding: chunked",
+                                    f"Content-Length: {len(chunked)}")) + "\r\n\r\n"
+    second = f"GET /healthz HTTP/1.1\r\nHost: {TARGET_HOST}\r\n\r\n"
+    sock = socket.create_connection((TARGET.hostname, TARGET.port or 80), timeout=10)
+    try:
+        sock.sendall(first.encode("latin-1") + chunked + second.encode("latin-1"))
+        received = b""
+        while chunk := sock.recv(65536):  # a timeout here means the server kept the connection open
+            received += chunk
+    finally:
+        sock.close()
+    answers = re.findall(rb"^HTTP/1\.[01] (\d{3})", received, re.MULTILINE)
+    assert answers == [str(SERVER_LAYER["chunked and Content-Length"][KIND]).encode()], received[:300]
+
+
+def test_transfer_encoding_chunked_with_a_content_length():
+    chunked = f"{len(FORM_BODY):x}\r\n".encode() + FORM_BODY + b"\r\n0\r\n\r\n"
+    response = raw_bytes(_scan_head("Content-Type: multipart/form-data; boundary=b", "Transfer-Encoding: chunked",
+                                    f"Content-Length: {len(chunked)}"), chunked)
+    assert response is not None and response.status == SERVER_LAYER["chunked and Content-Length"][KIND]
+    if response.status == 200:
+        assert response.json()["email_sha256"] == sha(b"hello")

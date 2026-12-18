@@ -6,7 +6,8 @@ Spring Boot API, from the runner container on the compose network (scripts/contr
     BASIC_AUTH_USER, BASIC_AUTH_PASSWORD   the stack's Basic-auth placeholders; read here, never printed
     RESULTS_DIR   where recordings go (the differential run, and response fixtures for the UI tests)
 
-Only the standard library talks HTTP (http.client), so nothing between the suite and the server rewrites requests.
+Only the standard library talks HTTP (http.client, and a raw socket for chunked bodies and early answers), so nothing
+between the suite and the server rewrites requests.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import base64
 import http.client
 import json
 import os
+import socket
 import sys
 import time
 import uuid
@@ -39,6 +41,9 @@ SECURITY_HEADERS = {
     "Cache-Control": "no-store",
 }
 EMPTY_INPUT_ERROR = "send an email file (field 'email') or pasted text (field 'text')"
+# The phases scripts/contract.sh selects with these variables skip every test of the other phases. A mistyped
+# phase name would skip them all and pass, so a session with one of them set must pass at least one test.
+PHASE_VARIABLES = ("FAULT", "DIFF_PHASE", "SHARED")
 
 
 def basic(user: str, password: str) -> str:
@@ -83,6 +88,94 @@ def request(method: str, path: str, body: bytes | None = None, headers: dict | N
         connection.close()
 
 
+CHUNK = 64 * 1024  # bytes per chunk of a chunked body
+EARLY_WAIT = 5.0  # seconds to wait for an answer sent before the body (only the headers have been sent)
+CONNECTION_LOST = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, http.client.RemoteDisconnected)
+
+
+def raw_request(method: str, path: str, body: bytes = b"", headers: dict | None = None, *, chunked: bool = False,
+                auth: str | None = AUTH, early: bool = False, timeout: float = 30) -> Response | None:  # fmt: skip
+    """One request written to a raw socket, for what http.client doesn't send: a chunked body (Transfer-Encoding:
+    chunked, no Content-Length), or an answer read after only the headers.
+
+    early=True: the server must answer before any of the body is sent (within EARLY_WAIT s); the body is then sent
+    anyway, so the server has to drop or swallow it, and the early answer is returned. Otherwise the whole body is
+    sent first. Returns None when the connection was lost with no answer (the server may close it while a large
+    body is still being sent)."""
+    sock = socket.create_connection((TARGET.hostname, TARGET.port or 80), timeout=timeout)
+    started = time.perf_counter()
+    try:
+        lines = [f"{method} {path} HTTP/1.1", f"Host: {TARGET.netloc}", "Connection: close"]
+        sent = {**({"Authorization": auth} if auth else {}), **(headers or {})}
+        lines += [f"{name}: {value}" for name, value in sent.items()]
+        lines.append("Transfer-Encoding: chunked" if chunked else f"Content-Length: {len(body)}")
+        sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+        if early:
+            sock.settimeout(EARLY_WAIT)
+            try:
+                answer = _read_answer(sock, method, started)
+            except TimeoutError:
+                raise AssertionError(f"{method} {path}: no answer within {EARLY_WAIT} s, before the body") from None
+            sock.settimeout(timeout)
+            try:
+                _send_body(sock, body, chunked)
+            except (OSError, *CONNECTION_LOST):
+                pass  # the server closed the connection after its answer: nothing more to send
+            return answer
+        try:
+            _send_body(sock, body, chunked)
+        except CONNECTION_LOST:
+            pass  # the server may answer and close before a large body is fully sent: read what it answered
+        try:
+            return _read_answer(sock, method, started)
+        except CONNECTION_LOST:
+            return None
+    finally:
+        sock.close()
+
+
+def raw_bytes(head: list[str], body: bytes = b"", *, half_close: bool = False, timeout: float = 30) -> Response | None:
+    """Exact bytes on a raw socket, for requests no client library sends: repeated headers, broken chunk framing, a
+    body shorter than its Content-Length. `head` is the request line and the header lines; the Host, Connection: close
+    and nothing else are added. half_close: the client shuts its sending side after the body, as a client that sent
+    less than it announced and stopped. Returns None when the connection closed with no answer."""
+    sock = socket.create_connection((TARGET.hostname, TARGET.port or 80), timeout=timeout)
+    started = time.perf_counter()
+    try:
+        sock.sendall(("\r\n".join([*head, "Connection: close"]) + "\r\n\r\n").encode("latin-1") + body)
+        if half_close:
+            sock.shutdown(socket.SHUT_WR)
+        try:
+            return _read_answer(sock, head[0].split()[0], started)
+        except CONNECTION_LOST:
+            return None
+    finally:
+        sock.close()
+
+
+def _send_body(sock: socket.socket, body: bytes, chunked: bool) -> None:
+    for start in range(0, len(body), CHUNK):
+        piece = body[start : start + CHUNK]
+        sock.sendall(f"{len(piece):x}\r\n".encode() + piece + b"\r\n" if chunked else piece)
+    if chunked:
+        sock.sendall(b"0\r\n\r\n")
+
+
+def _read_answer(sock: socket.socket, method: str, started: float) -> Response:
+    answer = http.client.HTTPResponse(sock, method=method)  # reads by Content-Length or chunks, not until close
+    answer.begin()
+    data = answer.read()
+    return Response(answer.status, {k.lower(): v for k, v in answer.getheaders()}, data, time.perf_counter() - started)
+
+
+def assert_security_headers(response: Response, *, request_id: str | None = None) -> None:
+    for name, value in SECURITY_HEADERS.items():
+        assert response.header(name) == value, (name, response.status)
+    assert response.header("X-Request-Id"), response.status
+    if request_id:
+        assert response.header("X-Request-Id") == request_id
+
+
 def multipart(fields: list[tuple[str, bytes, str | None]]) -> tuple[bytes, str]:
     """A multipart/form-data body: (name, value, filename or None for a plain field)."""
     boundary = uuid.uuid4().hex
@@ -93,14 +186,14 @@ def multipart(fields: list[tuple[str, bytes, str | None]]) -> tuple[bytes, str]:
     return body + f"--{boundary}--\r\n".encode(), f"multipart/form-data; boundary={boundary}"
 
 
-def scan_file(raw: bytes, filename: str = "mail.eml", **headers) -> Response:
+def scan_file(raw: bytes, filename: str = "mail.eml", headers: dict | None = None, timeout: float = 30) -> Response:
     body, content_type = multipart([("email", raw, filename)])
-    return request("POST", "/api/scan", body, {"Content-Type": content_type, **headers})
+    return request("POST", "/api/scan", body, {"Content-Type": content_type, **(headers or {})}, timeout=timeout)
 
 
-def scan_text(text: str, **headers) -> Response:
+def scan_text(text: str, headers: dict | None = None, timeout: float = 30) -> Response:
     body, content_type = multipart([("text", text.encode("utf-8"), None)])
-    return request("POST", "/api/scan", body, {"Content-Type": content_type, **headers})
+    return request("POST", "/api/scan", body, {"Content-Type": content_type, **(headers or {})}, timeout=timeout)
 
 
 def record_fixture(name: str, data) -> None:
@@ -113,3 +206,19 @@ def record_fixture(name: str, data) -> None:
 @pytest.fixture(scope="session")
 def kind() -> str:
     return KIND
+
+
+_passed = 0
+
+
+def pytest_runtest_logreport(report) -> None:
+    global _passed
+    if report.when == "call" and report.passed:
+        _passed += 1
+
+
+def pytest_sessionfinish(session, exitstatus) -> None:
+    phases = [f"{name}={os.environ[name]}" for name in PHASE_VARIABLES if os.environ.get(name)]
+    if phases and _passed == 0 and exitstatus == pytest.ExitCode.OK:
+        print(f"\nno test passed with {', '.join(phases)}: a mistyped phase name skips every test")
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED

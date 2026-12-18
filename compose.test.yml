@@ -7,7 +7,8 @@
 # Databases and caches keep their data on tmpfs at the images' VOLUME paths, so a stop empties them; the only volume
 # is the runner's `results` (phishdet-test_results), removed by `down -v`. Nothing is published to the host, the
 # network has no route out, and no container mounts the Docker socket. Credentials are fixed placeholders for
-# throwaway test data, as in .github/workflows/ci.yml.
+# throwaway test data, as in .github/workflows/ci.yml. The Basic password has a colon and a non-ASCII letter, so the
+# contract suite can check that the user name ends at the first colon and that the credentials are read as UTF-8.
 name: phishdet-test
 
 x-app: &app
@@ -67,7 +68,7 @@ services:
       # Empty for the differential run without a cache (scripts/contract.sh sets LEGACY_CACHE_URL=).
       CACHE_URL: ${LEGACY_CACHE_URL-redis://cache-legacy:6379/0}
       BASIC_AUTH_USER: reviewer
-      BASIC_AUTH_PASSWORD: ci-only-password
+      BASIC_AUTH_PASSWORD: "ci:only-pässwort"
     depends_on:
       db-legacy:
         condition: service_healthy
@@ -75,10 +76,12 @@ services:
         condition: service_healthy
 
   # The shared-state run (contract_tests/test_shared_state.py): today's app on the Java stack's database and cache, as
-  # during a switch from one app to the other. It connects as the owner and runs its own migrate() at start.
+  # during a switch from one app to the other. It connects as the owner and runs its own migrate() at start;
+  # scripts/contract.sh checks that this logged no schema_migrated line (Flyway's schema needed no change).
   legacy-shared:
     <<: *app
     image: phishdet-test-legacy
+    pull_policy: never  # the legacy service builds this image; never look for it in a registry
     profiles: ["tools"]
     mem_limit: 512m
     environment:
@@ -88,7 +91,7 @@ services:
       DB_PASSWORD: ci-only
       CACHE_URL: redis://cache-java:6379/0
       BASIC_AUTH_USER: reviewer
-      BASIC_AUTH_PASSWORD: ci-only-password
+      BASIC_AUTH_PASSWORD: "ci:only-pässwort"
     depends_on:
       db-java:
         condition: service_healthy
@@ -120,7 +123,7 @@ services:
       CACHE_URL: ${JAVA_CACHE_URL-redis://cache-java:6379/0}
       DETECTOR_URL: http://detector:8080
       BASIC_AUTH_USER: reviewer
-      BASIC_AUTH_PASSWORD: ci-only-password
+      BASIC_AUTH_PASSWORD: "ci:only-pässwort"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -214,7 +217,7 @@ services:
       - results:/results
     environment:
       BASIC_AUTH_USER: reviewer
-      BASIC_AUTH_PASSWORD: ci-only-password
+      BASIC_AUTH_PASSWORD: "ci:only-pässwort"
       PYTHONDONTWRITEBYTECODE: "1"
       # tests/test_postgres.py, test_pool.py and test_concurrency.py run against the legacy database (own schema).
       TEST_DATABASE_URL: postgresql://phishdet:ci-only@db-legacy:5432/phishdet
