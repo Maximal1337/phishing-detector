@@ -3,6 +3,7 @@ compose pause/stop), runs one phase here with FAULT set, and repairs it; no test
 
     db_paused        history unavailable: the cautious raise, nothing cached, /api/history 503      (Java)
     db_down          the same with the database stopped                                             (both apps)
+    db_unroutable    the same with DB_HOST=10.0.0.5, an address nothing answers on                  (Java)
     cache_paused     a scan still answers with the same verdicts; under 5 s on Java, timed on legacy (both apps)
     cache_stopped    the same                                                                       (both apps)
     detector_stopped 503 JSON for a scan, /healthz still 200                                        (Java)
@@ -14,13 +15,14 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import json
 import os
 import threading
 import time
 
 import pytest
 
-from conftest import KIND, SAMPLES, TARGET, AUTH, request, scan_file, scan_text
+from conftest import AUTH, KIND, RESULTS, SAMPLES, TARGET, request, scan_file, scan_text
 from helpers import make_email
 
 FAULT = os.environ.get("FAULT")
@@ -37,7 +39,7 @@ def _unique_urgent_mail() -> bytes:
     return make_email(subject=f"Reply {nonce}", text=f"Please reply within 24 hours ({nonce}).\n")  # urgency only: 10
 
 
-@pytest.mark.skipif(FAULT not in ("db_paused", "db_down"), reason="database phases only")
+@pytest.mark.skipif(FAULT not in ("db_paused", "db_down", "db_unroutable"), reason="database phases only")
 def test_database_down_gives_the_cautious_verdict_and_caches_nothing():
     raw = _unique_urgent_mail()
     response = scan_file(raw)
@@ -77,8 +79,9 @@ def test_detector_stopped_gives_503_json_and_health_stays_up():
 
 
 def _quadratic_input() -> bytes:
-    """README "Known issues": a long run of characters that the word-boundary patterns backtrack over."""
-    return make_email(text="a" * 60_000 + "!\n")
+    """README "Known issues" 1: a link followed by a long run of letters (time grows with the square of the run; 20,000
+    letters took 1.5 s in the runner image on 2026-12-18, so 80,000 would take about 24 s without the 10 s cut)."""
+    return make_email(text="See http://example.com/" + "a" * 80_000 + "\n")
 
 
 @JAVA_ONLY
@@ -106,41 +109,49 @@ def test_a_slow_input_is_cut_off_while_other_scans_keep_answering():
 @JAVA_ONLY
 @only("graceful_stop")
 def test_scans_in_flight_while_the_api_stops_all_complete():
-    """scripts/contract.sh stops the API a few seconds after this starts. A request whose connection was refused never
-    reached the API and doesn't count; one that was sent and then lost its connection is a failed in-flight request."""
+    """scripts/contract.sh stops the API (SIGTERM) a few seconds after this starts, then runs check_graceful.py on the
+    API's log. Every request carries its own X-Request-Id. A request the API logged was in flight: its client must have
+    its answer. A request that failed and that the API never logged didn't reach the app (a connection the kernel had
+    queued when the listener closed, or one refused outright), so it doesn't count."""
     deadline = time.time() + float(os.environ.get("LOAD_SECONDS", "15"))
     lock, completed, failed, refused = threading.Lock(), [], [], []
     raw = (SAMPLES / "legit_receipt.eml").read_bytes()
 
-    def worker():
+    def worker(n: int):
         from conftest import multipart
 
+        sent = 0
         while time.time() < deadline:
+            request_id = f"gs-{n}-{sent}"
+            sent += 1
             body, content_type = multipart([("email", raw, "mail.eml")])
             connection = http.client.HTTPConnection(TARGET.hostname, TARGET.port or 80, timeout=30)
             try:
                 connection.connect()
             except OSError:
                 with lock:
-                    refused.append(1)
+                    refused.append(request_id)
                 time.sleep(0.2)
                 continue
             try:
-                connection.request("POST", "/api/scan", body, {"Content-Type": content_type, "Authorization": AUTH})
+                connection.request("POST", "/api/scan", body,
+                                   {"Content-Type": content_type, "Authorization": AUTH, "X-Request-Id": request_id})  # fmt: skip
                 status = connection.getresponse().status
                 with lock:
-                    (completed if status == 200 else failed).append(status)
+                    (completed if status == 200 else failed).append((request_id, str(status)))
             except (OSError, http.client.HTTPException) as exc:
                 with lock:
-                    failed.append(type(exc).__name__)
+                    failed.append((request_id, type(exc).__name__))
             finally:
                 connection.close()
 
-    threads = [threading.Thread(target=worker) for _ in range(8)]
+    threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    print(f"graceful stop: {len(completed)} completed, {len(failed)} failed in flight {sorted(set(map(str, failed)))}, "
-          f"{len(refused)} refused after the stop")  # fmt: skip
-    assert completed and refused and not failed
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    (RESULTS / "graceful.json").write_text(json.dumps({"completed": [r for r, _ in completed], "failed": failed}), encoding="utf-8")
+    print(f"graceful stop: {len(completed)} completed, {len(failed)} failed {sorted({e for _, e in failed})}, "
+          f"{len(refused)} refused after the stop (check_graceful.py compares the failed ones with the API's log)")  # fmt: skip
+    assert completed and refused

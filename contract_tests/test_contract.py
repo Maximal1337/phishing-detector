@@ -8,6 +8,7 @@ import base64
 import hashlib
 import json
 import re
+import uuid
 from urllib.parse import quote, urlencode
 
 import pytest
@@ -158,7 +159,8 @@ def test_every_sample_as_pasted_text(name):
 
 
 def test_a_repeat_is_cached_and_recorded_twice():
-    raw = make_email(subject="Repeat check", text=f"Hello, this is the repeat check {hashlib.sha256(AUTH.encode()).hexdigest()[:8]}.\n")
+    nonce = uuid.uuid4().hex[:12]  # a new email on every run: the first scan is never in the cache
+    raw = make_email(subject="Repeat check", text=f"Hello, this is the repeat check {nonce}.\n")
     first, second = scan_file(raw).json(), scan_file(raw).json()
     assert (first["cached"], second["cached"]) == (False, True)
     assert {k: v for k, v in first.items() if k != "cached"} == {k: v for k, v in second.items() if k != "cached"}

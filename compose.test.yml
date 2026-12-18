@@ -3,6 +3,7 @@
 #   api, migrate  the Spring Boot API and its one-shot Flyway job (backend/Dockerfile), with their own PostgreSQL and Valkey
 #   detector      the Python detector as an internal service (detector_service/Dockerfile)
 #   runner        the Python test runner (tests.Dockerfile): pytest suites and the HTTP contract suite
+#   java-tests    the Java integration tests (backend/Dockerfile, stage test) against db-it and cache-it
 # Databases and caches keep their data on tmpfs at the images' VOLUME paths, so a stop empties them; the only volume
 # is the runner's `results` (phishdet-test_results), removed by `down -v`. Nothing is published to the host, the
 # network has no route out, and no container mounts the Docker socket. Credentials are fixed placeholders for
@@ -73,10 +74,119 @@ services:
       cache-legacy:
         condition: service_healthy
 
+  # The shared-state run (contract_tests/test_shared_state.py): today's app on the Java stack's database and cache, as
+  # during a switch from one app to the other. It connects as the owner and runs its own migrate() at start.
+  legacy-shared:
+    <<: *app
+    image: phishdet-test-legacy
+    profiles: ["tools"]
+    mem_limit: 512m
+    environment:
+      DB_HOST: db-java
+      DB_NAME: phishdet
+      DB_USER: phishdet
+      DB_PASSWORD: ci-only
+      CACHE_URL: redis://cache-java:6379/0
+      BASIC_AUTH_USER: reviewer
+      BASIC_AUTH_PASSWORD: ci-only-password
+    depends_on:
+      db-java:
+        condition: service_healthy
+      cache-java:
+        condition: service_healthy
+
   db-legacy:
     <<: *postgres
 
   cache-legacy:
+    <<: *valkey
+
+  api:
+    <<: *app
+    build: &api-build
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        APP_VERSION: test
+    image: phishdet-test-api
+    mem_limit: 768m
+    stop_grace_period: 30s
+    environment:
+      DB_HOST: db-java
+      DB_NAME: phishdet
+      DB_USER: phishdet_app  # SELECT and INSERT on scans only
+      DB_PASSWORD: ci-only-app
+      # Empty for the differential run without a cache (scripts/contract.sh sets JAVA_CACHE_URL=).
+      CACHE_URL: ${JAVA_CACHE_URL-redis://cache-java:6379/0}
+      DETECTOR_URL: http://detector:8080
+      BASIC_AUTH_USER: reviewer
+      BASIC_AUTH_PASSWORD: ci-only-password
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      detector:
+        condition: service_healthy
+      cache-java:
+        condition: service_healthy
+
+  migrate:
+    <<: *app
+    build: *api-build
+    image: phishdet-test-api
+    command: ["--spring.profiles.active=migrate"]
+    mem_limit: 512m
+    restart: "no"
+    healthcheck:
+      disable: true  # a one-shot job: compose waits for it to exit 0
+    environment:
+      DB_HOST: db-java
+      DB_NAME: phishdet
+      DB_MIGRATION_USER: phishdet
+      DB_MIGRATION_PASSWORD: ci-only
+    depends_on:
+      db-java:
+        condition: service_healthy
+
+  db-java:
+    <<: *postgres
+    environment:
+      POSTGRES_DB: phishdet
+      POSTGRES_USER: phishdet
+      POSTGRES_PASSWORD: ci-only
+      APP_DB_PASSWORD: ci-only-app  # db/init/10-app-login.sh creates the API's login with it
+    volumes:
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+
+  cache-java:
+    <<: *valkey
+
+  java-tests:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: test
+    image: phishdet-test-java-tests
+    profiles: ["tools"]
+    # Gradle writes its build output and caches in the image's own layer; the rest is as restricted as the apps.
+    user: "10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 2g
+    tmpfs:
+      - /tmp
+    environment:
+      TEST_DATABASE_URL: postgresql://phishdet:ci-only@db-it:5432/phishdet
+      TEST_CACHE_URL: redis://cache-it:6379/0
+    networks:
+      - backend
+
+  db-it:
+    <<: *postgres
+
+  cache-it:
     <<: *valkey
 
   detector:

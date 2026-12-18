@@ -1,0 +1,111 @@
+package phishdet.web;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.mock.web.MockHttpServletRequest;
+
+/** The byte rules of the input, the history limit, scanned_at, request ids and the origin check, as pure functions. */
+class WebUnitTest {
+
+    private static byte[] utf8(String s) {
+        return s.getBytes(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void blankIsWhatPythonsBytesStripRemoves() {
+        assertThat(ScanInput.isBlank(new byte[0])).isTrue();
+        assertThat(ScanInput.isBlank(new byte[] {' ', '\t', '\r', '\n', 0x0b, 0x0c})).isTrue();
+        assertThat(ScanInput.isBlank(utf8(" "))).isFalse(); // a no-break space is not ASCII whitespace
+        assertThat(ScanInput.isBlank(new byte[] {0x1c})).isFalse(); // str.isspace() would say yes; bytes.strip() doesn't
+        assertThat(ScanInput.isBlank(utf8(" x "))).isFalse();
+    }
+
+    @Test
+    void theMimetypeIgnoresParametersAndCase() {
+        assertThat(ScanInput.mimetype("Multipart/Form-Data; boundary=x")).isEqualTo("multipart/form-data");
+        assertThat(ScanInput.mimetype(null)).isEmpty();
+    }
+
+    @Test
+    void urlencodedFieldsAreReadAsWerkzeugReadsThem() {
+        assertThat(ScanInput.urlencodedField(utf8("text=a+b%20c"), "text")).contains("a b c");
+        assertThat(ScanInput.urlencodedField(utf8("x=1&text=first&text=second"), "text")).contains("first");
+        assertThat(ScanInput.urlencodedField(utf8("text"), "text")).contains(""); // a name without "=" is blank
+        assertThat(ScanInput.urlencodedField(utf8("&&text=x&"), "text")).contains("x");
+        assertThat(ScanInput.urlencodedField(utf8("te%78t=x"), "text")).contains("x"); // names are unquoted too
+        assertThat(ScanInput.urlencodedField(utf8("text=%zz%4"), "text")).contains("%zz%4"); // not escapes: kept
+        assertThat(ScanInput.urlencodedField(utf8("text=%C3%A9"), "text")).contains("é");
+        assertThat(ScanInput.urlencodedField(utf8("text=%FF%C3"), "text")).contains("%FF%C3"); // not UTF-8: quoted again
+        assertThat(ScanInput.urlencodedField(utf8("text=é%41"), "text")).contains("éA"); // raw non-ASCII is kept
+        assertThat(ScanInput.urlencodedField(new byte[] {'t', 'e', 'x', 't', '=', (byte) 0xff}, "text")).isEmpty(); // body not UTF-8
+        assertThat(ScanInput.urlencodedField(utf8("other=1"), "text")).isEmpty();
+    }
+
+    @Test
+    void multipartTextFieldsAreDecodedWithReplacementAndAFewCharsets() {
+        assertThat(ScanInput.textField(utf8("Grüße"), null)).isEqualTo(utf8("Grüße"));
+        assertThat(ScanInput.textField(new byte[] {'a', (byte) 0xff, 'b'}, null)).isEqualTo(utf8("a�b"));
+        assertThat(ScanInput.textField(new byte[] {'a', (byte) 0xe2, (byte) 0x82}, null)).isEqualTo(utf8("a�")); // one per part
+        assertThat(ScanInput.textField(new byte[] {(byte) 0xe9}, "text/plain; charset=ISO-8859-1")).isEqualTo(utf8("é"));
+        assertThat(ScanInput.textField(new byte[] {(byte) 0xe9}, "text/plain; charset=windows-1252")).isEqualTo(utf8("�"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "null", value = {"null,20", "0,20", "-3,1", "abc,20", "7,7", "500,100", "+7,7", "007,7",
+            "' 7',20", "7_0,20", "٣,20", "99999999999999999999,100", "-99999999999999999999,1", "'',20"})
+    void theHistoryLimit(String given, int expected) {
+        assertThat(ScanController.limit(given)).isEqualTo(expected);
+    }
+
+    @Test
+    void scannedAtIsFormattedAsPythonsIsoformat() {
+        assertThat(ScanController.isoformat(OffsetDateTime.of(2026, 12, 18, 10, 1, 2, 345_678_000, ZoneOffset.UTC)))
+                .isEqualTo("2026-12-18T10:01:02.345678+00:00");
+        assertThat(ScanController.isoformat(OffsetDateTime.of(2026, 12, 18, 10, 1, 2, 0, ZoneOffset.UTC)))
+                .isEqualTo("2026-12-18T10:01:02+00:00");
+        assertThat(ScanController.isoformat(OffsetDateTime.of(2026, 12, 18, 12, 1, 2, 5_000, ZoneOffset.ofHours(2))))
+                .isEqualTo("2026-12-18T10:01:02.000005+00:00");
+    }
+
+    @Test
+    void requestIdsAreKeptOnlyWhenValid() {
+        assertThat(RequestContextFilter.requestId("abc.DEF_1-2")).isEqualTo("abc.DEF_1-2");
+        assertThat(RequestContextFilter.requestId("a".repeat(64))).hasSize(64);
+        for (var invalid : new String[] {null, "", "bad id!", "a".repeat(65), "ünïcode"}) {
+            assertThat(RequestContextFilter.requestId(invalid)).matches("[0-9a-f]{32}");
+        }
+    }
+
+    @Test
+    void crossSiteWritesAreRecognised() {
+        assertThat(OriginCheckFilter.crossSite(request("POST", null, null, "api:8000"))).isFalse();
+        assertThat(OriginCheckFilter.crossSite(request("POST", "cross-site", null, "api:8000"))).isTrue();
+        assertThat(OriginCheckFilter.crossSite(request("POST", "same-site", null, "api:8000"))).isTrue();
+        assertThat(OriginCheckFilter.crossSite(request("POST", "same-origin", null, "api:8000"))).isFalse();
+        assertThat(OriginCheckFilter.crossSite(request("POST", "none", null, "api:8000"))).isFalse();
+        assertThat(OriginCheckFilter.crossSite(request("POST", null, "http://api:8000", "api:8000"))).isFalse();
+        assertThat(OriginCheckFilter.crossSite(request("POST", null, "http://evil.example.test", "api:8000"))).isTrue();
+        assertThat(OriginCheckFilter.crossSite(request("POST", null, "null", "api:8000"))).isTrue();
+        assertThat(OriginCheckFilter.crossSite(request("POST", null, "http://localhost", "localhost:80"))).isFalse();
+        assertThat(OriginCheckFilter.crossSite(request("POST", null, "https://app.example", "app.example"))).isFalse();
+    }
+
+    private static MockHttpServletRequest request(String method, String site, String origin, String host) {
+        var request = new MockHttpServletRequest(method, "/api/scan");
+        if (site != null) {
+            request.addHeader("Sec-Fetch-Site", site);
+        }
+        if (origin != null) {
+            request.addHeader("Origin", origin);
+        }
+        request.addHeader("Host", host);
+        return request;
+    }
+}

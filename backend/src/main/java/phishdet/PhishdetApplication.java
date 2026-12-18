@@ -1,0 +1,64 @@
+package phishdet;
+
+import java.util.Arrays;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceInitializationAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.JdbcClientAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration;
+import org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration;
+import org.springframework.boot.servlet.autoconfigure.HttpEncodingAutoConfiguration;
+import org.springframework.boot.transaction.autoconfigure.TransactionAutoConfiguration;
+import org.springframework.context.ConfigurableApplicationContext;
+
+import phishdet.config.Env;
+import phishdet.log.EventLog;
+
+/**
+ * The triage API, phase 1: the web app of {@code main} (webapp/) ported to Spring Boot, with the Python detector as an
+ * internal service.
+ *
+ * <p>Two ways to start the same image: without arguments it serves the API on port 8000; with
+ * {@code --spring.profiles.active=migrate} it runs the Flyway migrations as the schema owner and exits (the one-shot
+ * {@code migrate} service).
+ *
+ * <p>The database, the transaction manager, the users and the request encoding are wired by hand (config/), so the
+ * auto-configurations that would otherwise create them are excluded.
+ */
+@SpringBootApplication(exclude = {
+        DataSourceAutoConfiguration.class, // a pool exists only when DB_HOST is set (config/DataConfig)
+        DataSourceInitializationAutoConfiguration.class, // the schema is Flyway's, run by the migrate job only
+        DataSourceTransactionManagerAutoConfiguration.class, // every statement autocommits; no @Transactional
+        JdbcClientAutoConfiguration.class,
+        JdbcTemplateAutoConfiguration.class,
+        TransactionAutoConfiguration.class,
+        UserDetailsServiceAutoConfiguration.class, // no generated user: the shared account comes from the environment
+        HttpEncodingAutoConfiguration.class, // the UTF-8 request filter is registered explicitly (config/WebConfig)
+})
+public class PhishdetApplication {
+
+    public static void main(String[] args) {
+        var refusal = StartupGuard.refusal(Env.system());
+        if (refusal.isPresent()) {
+            EventLog.error("startup_refused", "reason", refusal.get());
+            System.exit(1);
+            return;
+        }
+        ConfigurableApplicationContext context;
+        try {
+            context = SpringApplication.run(PhishdetApplication.class, args);
+        } catch (RuntimeException failed) {
+            // Spring has logged the failure (class name only, SpringLogFormatter). Exit here, so the JVM never prints
+            // the exception's message or stack trace, which could name the database host.
+            EventLog.error("startup_failed", "error", EventLog.errorName(failed));
+            System.exit(1);
+            return;
+        }
+        if (Arrays.asList(args).contains("--spring.profiles.active=migrate")) {
+            System.exit(SpringApplication.exit(context)); // the one-shot job is done: schema_migrated is logged
+        }
+    }
+}

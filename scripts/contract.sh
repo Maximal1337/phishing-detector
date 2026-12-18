@@ -6,7 +6,9 @@
 #
 #   scripts/contract.sh pytest     the Python suites (tests/) in the runner image, PostgreSQL tests included
 #   scripts/contract.sh legacy     contract suite, differential (cache / no cache), faults, smoke and logs: Flask
-#   scripts/contract.sh java       the same against the Spring Boot API, then legacy against Java (M3)
+#   scripts/contract.sh java       Java integration tests, then contract suite, differential (legacy against Java, with
+#                                  and without a cache), shared state, faults, smoke and logs: the Spring Boot API
+#   scripts/contract.sh load       load_test.py at 10 and 50 threads against legacy and java (local numbers only)
 #   scripts/contract.sh all        pytest, legacy, java
 #   scripts/contract.sh down       remove the test stacks and their volume
 #
@@ -99,11 +101,132 @@ reset_legacy_nocache() {  # the legacy app recreated with CACHE_URL empty (compo
     LEGACY_CACHE_URL= "${COMPOSE[@]}" up -d --wait legacy >/dev/null
 }
 
+# Waits until a container started with "compose run -d" is healthy (its image's HEALTHCHECK), at most 60 s.
+wait_healthy() {
+    for _ in $(seq 60); do
+        [[ $(docker inspect --format '{{.State.Health.Status}}' "$1") == healthy ]] && return 0
+        sleep 1
+    done
+    echo "$1 did not become healthy" >&2
+    return 1
+}
+
+# The Java stack from an empty database and cache: migrate runs again before the API starts (depends_on).
+reset_java() {
+    "${COMPOSE[@]}" stop api legacy-shared db-java cache-java >/dev/null
+    "${COMPOSE[@]}" up -d --wait api >/dev/null
+}
+
+reset_java_nocache() {  # the API recreated with CACHE_URL empty (compose reads JAVA_CACHE_URL)
+    JAVA_CACHE_URL= "${COMPOSE[@]}" stop api legacy-shared db-java cache-java >/dev/null
+    JAVA_CACHE_URL= "${COMPOSE[@]}" up -d --wait api >/dev/null
+}
+
+cmd_java() {
+    build legacy api java-tests runner
+    LEGACY=(-e TARGET_URL=http://legacy:8000 -e TARGET_KIND=legacy)
+    JAVA=(-e TARGET_URL=http://api:8000 -e TARGET_KIND=java)
+
+    say "java integration tests (PostgreSQL db-it, Valkey cache-it, the detector)"
+    "${COMPOSE[@]}" up -d --wait db-it cache-it detector >/dev/null
+    "${COMPOSE[@]}" run --rm -T java-tests
+
+    "${COMPOSE[@]}" up -d --wait legacy api >/dev/null
+    say "contract suite against java"
+    runner "${JAVA[@]}" contract_tests/test_contract.py
+
+    say "differential: legacy against java, each from an empty database and cache; then both without CACHE_URL"
+    reset_legacy
+    runner "${LEGACY[@]}" -e DIFF_PHASE=record -e DIFF_LABEL=legacy-cache contract_tests/test_differential.py -s
+    reset_java
+    runner "${JAVA[@]}" -e DIFF_PHASE=record -e DIFF_LABEL=java-cache contract_tests/test_differential.py -s
+    runner -e DIFF_PHASE=compare -e DIFF_A=legacy-cache -e DIFF_B=java-cache contract_tests/test_differential.py -s
+    reset_legacy_nocache
+    runner "${LEGACY[@]}" -e DIFF_PHASE=record -e DIFF_LABEL=legacy-nocache contract_tests/test_differential.py -s
+    reset_java_nocache
+    runner "${JAVA[@]}" -e DIFF_PHASE=record -e DIFF_LABEL=java-nocache contract_tests/test_differential.py -s
+    runner -e DIFF_PHASE=compare -e DIFF_A=legacy-nocache -e DIFF_B=java-nocache contract_tests/test_differential.py -s
+    runner -e DIFF_PHASE=verdicts -e DIFF_A=java-cache -e DIFF_B=java-nocache contract_tests/test_differential.py -s
+    reset_legacy
+    reset_java
+
+    say "shared state: legacy and java on one database and one cache"
+    "${COMPOSE[@]}" up -d --wait legacy-shared >/dev/null
+    runner -e SHARED=1 -e LEGACY_URL=http://legacy-shared:8000 -e JAVA_URL=http://api:8000 \
+        -e SHARED_DATABASE_URL=postgresql://phishdet:ci-only@db-java:5432/phishdet contract_tests/test_shared_state.py -s
+    "${COMPOSE[@]}" stop legacy-shared >/dev/null
+    reset_java
+
+    say "faults against java"
+    "${COMPOSE[@]}" pause db-java >/dev/null
+    runner "${JAVA[@]}" -e FAULT=db_paused contract_tests/test_faults.py -s
+    "${COMPOSE[@]}" unpause db-java >/dev/null
+    "${COMPOSE[@]}" stop db-java >/dev/null
+    runner "${JAVA[@]}" -e FAULT=db_down contract_tests/test_faults.py -s
+    reset_java  # the database comes back empty: migrate again
+    "${COMPOSE[@]}" pause cache-java >/dev/null
+    runner "${JAVA[@]}" -e FAULT=cache_paused contract_tests/test_faults.py -s
+    "${COMPOSE[@]}" unpause cache-java >/dev/null
+    "${COMPOSE[@]}" stop cache-java >/dev/null
+    runner "${JAVA[@]}" -e FAULT=cache_stopped contract_tests/test_faults.py -s
+    "${COMPOSE[@]}" start cache-java >/dev/null
+    "${COMPOSE[@]}" stop detector >/dev/null
+    runner "${JAVA[@]}" -e FAULT=detector_stopped contract_tests/test_faults.py -s
+    "${COMPOSE[@]}" up -d --wait detector >/dev/null
+    runner "${JAVA[@]}" -e FAULT=slow_input contract_tests/test_faults.py -s
+    # The API stops (SIGTERM, graceful) while the phase keeps 8 clients scanning; it starts again afterwards.
+    runner "${JAVA[@]}" -e FAULT=graceful_stop -e LOAD_SECONDS=15 contract_tests/test_faults.py -s &
+    local load=$!
+    sleep 6
+    "${COMPOSE[@]}" stop api >/dev/null
+    wait "$load"
+    "${COMPOSE[@]}" logs --no-log-prefix api | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_graceful.py
+    "${COMPOSE[@]}" up -d --wait api >/dev/null
+
+    say "an unroutable database host (10.0.0.5) is never written to a log line"
+    # The API and the migrate job each run once with DB_HOST=10.0.0.5: the API answers scans with the history
+    # unavailable; the migrate job keeps retrying until it is stopped. Their logs are then checked like the others.
+    "${COMPOSE[@]}" stop api >/dev/null
+    "${COMPOSE[@]}" run -d --use-aliases --name phishdet-test-api-unroutable -e DB_HOST=10.0.0.5 api >/dev/null
+    "${COMPOSE[@]}" run -d --no-deps --name phishdet-test-migrate-unroutable -e DB_HOST=10.0.0.5 migrate >/dev/null
+    wait_healthy phishdet-test-api-unroutable
+    runner "${JAVA[@]}" -e FAULT=db_unroutable contract_tests/test_faults.py -s
+    sleep 10  # a few of the migrate job's connection retries
+    docker stop --time 20 phishdet-test-api-unroutable phishdet-test-migrate-unroutable >/dev/null
+    for name in api migrate; do
+        docker logs "phishdet-test-$name-unroutable" 2>&1 \
+            | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_logs.py "$name (DB_HOST=10.0.0.5)"
+        docker rm "phishdet-test-$name-unroutable" >/dev/null
+    done
+
+    say "smoke_test.py --auth-env against java"
+    reset_java
+    "${COMPOSE[@]}" run --rm -T runner python scripts/smoke_test.py http://api:8000 --auth-env
+
+    say "log lines of api, migrate and detector"
+    check_logs api
+    check_logs migrate
+    check_logs detector
+}
+
+cmd_load() {
+    build legacy api runner
+    say "load_test.py, 10 and 50 threads, 30 s each: local Docker numbers, not comparable with AWS"
+    for target in legacy api; do
+        if [[ $target == legacy ]]; then reset_legacy; else reset_java; fi
+        say "load against $target"
+        "${COMPOSE[@]}" run --rm -T runner python scripts/load_test.py "http://$target:8000" --auth-env --steps 10,50 \
+            --step-seconds 30
+    done
+}
+
 case "${1:-}" in
     pytest) trap down EXIT; cmd_pytest ;;
     legacy) trap down EXIT; cmd_legacy ;;
-    all) trap down EXIT; cmd_pytest; cmd_legacy ;;
+    java) trap down EXIT; cmd_java ;;
+    load) trap down EXIT; cmd_load ;;
+    all) trap down EXIT; cmd_pytest; cmd_legacy; cmd_java ;;
     down) down ;;
-    *) echo "usage: $0 pytest|legacy|all|down" >&2; exit 2 ;;
+    *) echo "usage: $0 pytest|legacy|java|load|all|down" >&2; exit 2 ;;
 esac
 say "done: $1"

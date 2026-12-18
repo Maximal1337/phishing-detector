@@ -1,0 +1,14 @@
+# The API image's build context is the repository root; only these files are sent.
+*
+!backend/gradlew
+!backend/settings.gradle.kts
+!backend/build.gradle.kts
+!backend/gradle.properties
+!backend/gradle.lockfile
+!backend/buildscript-gradle.lockfile
+!backend/gradle/
+!backend/src/
+!frontend/
+frontend/node_modules
+frontend/dist
+**/.DS_Store

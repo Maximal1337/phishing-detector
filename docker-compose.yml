@@ -1,51 +1,102 @@
-# Local run: the app with PostgreSQL and Valkey, as in AWS (README, "Run locally").
-# Values come from a git-ignored .env next to this file (copy .env.example).
-name: phishing-detector
+# Local run of the triage service, phase 1 (README, "Run locally"): the API with its UI, the detector as an internal
+# service, a one-shot migration job, PostgreSQL and Valkey. Values come from a git-ignored .env next to this file
+# (copy .env.example). Run it only with its project name and this file:
+#   docker compose -p phishdet-triage -f <repository>/docker-compose.yml up -d --build --wait
+# The project name is phishdet-triage, not main's phishing-detector, so it never shares containers or a database
+# volume with a clone of main: main's volume phishing-detector_db-data is neither mounted nor migrated here.
+name: phishdet-triage
+
+x-app: &app
+  # The same restrictions as on EC2: read-only root, /tmp in memory, no capabilities, no privilege gain, a fixed
+  # unprivileged user and a process limit.
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  user: "10001"
+  pids_limit: 256
 
 services:
-  app:
+  api:
+    <<: *app
     build:
       context: .
+      dockerfile: backend/Dockerfile
       args:
         APP_VERSION: local
+    image: phishdet-triage-api
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8000:8000"  # the only published port
     environment:
       DB_HOST: db
       DB_NAME: phishdet
-      DB_USER: phishdet
-      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      DB_USER: phishdet_app  # SELECT and INSERT on scans only (db/init/10-app-login.sh, V3__app_role.sql)
+      DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
       CACHE_URL: redis://cache:6379/0
+      DETECTOR_URL: http://detector:8080
       BASIC_AUTH_USER: ${BASIC_AUTH_USER:-}
       BASIC_AUTH_PASSWORD: ${BASIC_AUTH_PASSWORD:-}
-    # The same restrictions as on EC2.
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
+    mem_limit: 768m
+    stop_grace_period: 30s  # Spring's graceful shutdown waits up to 25 s for requests in flight
+    networks:
+      - edge
+      - backend
     depends_on:
-      db:
+      migrate:
+        condition: service_completed_successfully
+      detector:
         condition: service_healthy
       cache:
         condition: service_healthy
+
+  migrate:
+    <<: *app
+    image: phishdet-triage-api  # the api image with the migrate profile: Flyway runs, the web server doesn't
+    command: ["--spring.profiles.active=migrate"]
+    restart: "no"
+    environment:
+      DB_HOST: db
+      DB_NAME: phishdet
+      DB_MIGRATION_USER: ${POSTGRES_USER:-phishdet}  # the owner of the schema
+      DB_MIGRATION_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    mem_limit: 512m
+    networks:
+      - backend
+    depends_on:
+      db:
+        condition: service_healthy
+
+  detector:
+    <<: *app
+    build:
+      context: .
+      dockerfile: detector_service/Dockerfile
+    image: phishdet-triage-detector
+    environment:
+      DETECTOR_WORKERS: "4"
+    mem_limit: 256m
+    networks:
+      - backend
 
   db:
     image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
     environment:
       POSTGRES_DB: phishdet
-      POSTGRES_USER: phishdet
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      POSTGRES_USER: ${POSTGRES_USER:-phishdet}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}  # read by db/init/10-app-login.sh only
     volumes:
-      - db-data:/var/lib/postgresql
-    ports:
-      - "127.0.0.1:${DB_HOST_PORT:-15432}:5432"  # only for tests/test_postgres.py from the host
+      - pgdata:/var/lib/postgresql
+      - ./db/init:/docker-entrypoint-initdb.d:ro  # runs only when the volume is new
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U phishdet -d phishdet"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d phishdet"]
       interval: 5s
       retries: 10
+    networks:
+      - backend  # not published: use `docker compose -p phishdet-triage -f ... exec db psql -U <owner> phishdet`
 
   cache:
     image: valkey/valkey:8.1.11-trixie@sha256:8f836008e0986c36adf50da714c7060cf689dbb335f61fe077939d90fa650809
@@ -53,6 +104,13 @@ services:
       test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
       retries: 10
+    networks:
+      - backend
+
+networks:
+  edge: {}
+  backend:
+    internal: true  # no route out: the detector, the database and the cache reach nothing outside the stack
 
 volumes:
-  db-data:
+  pgdata: {}  # phishdet-triage_pgdata

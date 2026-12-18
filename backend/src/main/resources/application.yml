@@ -1,0 +1,57 @@
+# Fixed settings of the API. Everything that differs per deployment comes from environment variables, read by
+# phishdet.config.Env, never from this file.
+spring:
+  application:
+    name: phishdet-api
+  main:
+    banner-mode: "off"
+  lifecycle:
+    # Below the load balancer's 30 s deregistration: requests in flight finish, then the API stops.
+    timeout-per-shutdown-phase: 25s
+  web:
+    resources:
+      # Only /assets/** is served from the classpath (config/WebConfig); no other path maps to a file.
+      add-mappings: false
+  servlet:
+    multipart:
+      # 1 MiB like today's MAX_CONTENT_LENGTH; RequestSizeLimitFilter refuses larger bodies before Tomcat reads them.
+      max-file-size: 1MB
+      max-request-size: 1MB
+      # Uploads stay in memory (all of them are under 1 MiB): no temporary files.
+      file-size-threshold: 1MB
+      # Only multipart/form-data is a form, as in Werkzeug; multipart/mixed and others are not parsed.
+      strict-servlet-compliance: true
+
+server:
+  port: 8000
+  # Requests in flight complete on SIGTERM (compose stop_grace_period is 30 s).
+  shutdown: graceful
+  error:
+    whitelabel:
+      enabled: false
+  tomcat:
+    # Tomcat's work directory on the tmpfs (the root filesystem is read-only).
+    basedir: /tmp/tomcat
+    # Longer than the load balancer's 60 s idle timeout, as gunicorn's 75 s today (webapp/gunicorn_conf.py:16-18).
+    keep-alive-timeout: 75s
+    threads:
+      # 16, not 200: with a pool of 8 connections, a scan never waits so long for one that the history is wrongly
+      # reported unavailable under load.
+      max: 16
+    # Urlencoded bodies are read by the API itself (ScanInput); this bounds any other form Tomcat parses.
+    max-http-form-post-size: 1MB
+    max-swallow-size: 2MB
+    # A scan has at most two parts; more than 10 is 413 (difference 5; Werkzeug allows 1,000).
+    max-part-count: 10
+
+logging:
+  structured:
+    format:
+      # Framework lines as JSON with event "spring" (phishdet.log.SpringLogFormatter).
+      console: phishdet.log.SpringLogFormatter
+  level:
+    # These print connection details (Flyway's INFO prints the JDBC URL with the host): warnings only.
+    org.flywaydb: WARN
+    org.postgresql: WARN
+    com.zaxxer.hikari: WARN
+    redis.clients: WARN

@@ -50,11 +50,52 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror", "-parameters"))
 }
 
+// Unit tests: everything except the tests that need compose's PostgreSQL and Valkey (run in the image's test stage).
 tasks.test {
-    useJUnitPlatform()
+    useJUnitPlatform { excludeTags("integration") }
 }
 
-// Only the executable jar (bootJar) is built.
+// Integration tests: only those, against TEST_DATABASE_URL and TEST_CACHE_URL (compose.test.yml, service java-tests).
+// They fail, never skip, when the variables are missing, so a run reports 0 skipped.
+val integrationTest by tasks.registering(Test::class) {
+    description = "Runs the tests against compose's PostgreSQL and Valkey."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("integration") }
+    shouldRunAfter(tasks.test)
+}
+
+tasks.withType<Test>().configureEach {
+    testLogging {
+        events("failed", "skipped")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+    addTestListener(object : TestListener {
+        override fun beforeSuite(suite: TestDescriptor) {}
+        override fun beforeTest(testDescriptor: TestDescriptor) {}
+        override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {}
+        override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+            if (suite.parent == null) {
+                println("${name}: ${result.testCount} tests, ${result.successfulTestCount} passed, " +
+                    "${result.failedTestCount} failed, ${result.skippedTestCount} skipped")
+            }
+        }
+    })
+}
+
+// The image's deps stage: download and verify every locked dependency once, so later stages build --offline.
+tasks.register("resolveDependencies") {
+    description = "Downloads and verifies every locked dependency; compiles nothing."
+    val resolvable = configurations.filter { it.isCanBeResolved }
+    doLast { resolvable.forEach { it.resolve() } }
+}
+
+// Only the executable jar (bootJar) is built, under a fixed name for the Dockerfile.
 tasks.jar {
     enabled = false
+}
+
+tasks.bootJar {
+    archiveFileName = "phishdet-api.jar"
 }
