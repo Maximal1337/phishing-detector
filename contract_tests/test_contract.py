@@ -10,6 +10,7 @@ import hashlib
 import re
 import socket
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote, urlencode
 
 import pytest
@@ -42,7 +43,8 @@ def sha(data: bytes) -> str:
 
 
 def assert_error_body(response, status: int):
-    """404, 405 and 500: Werkzeug's HTML page today, JSON {"error": ...} in the new API (difference 1)."""
+    """400 for a body that can't be read, 404, 405 and 500: Werkzeug's HTML page today, JSON {"error": ...} in the new
+    API (difference 1)."""
     assert response.status == status
     if KIND == "legacy":
         assert response.header("Content-Type").startswith("text/html")
@@ -131,6 +133,17 @@ def test_wrong_methods_are_405():
         response = request(method, path)
         assert_error_body(response, 405)
         assert_security_headers(response)
+
+
+def test_trace_is_refused():
+    # Tomcat refuses TRACE with 405 before any filter runs, so before auth (difference 20); the Flask app checks the
+    # credentials first. TRACE stays off on the API: on it the server would echo the request's headers.
+    anonymous = request("TRACE", "/api/version", auth=None)
+    if KIND == "legacy":
+        assert anonymous.status == 401 and anonymous.json() == UNAUTHORIZED
+    else:
+        assert_error_body(anonymous, 405)
+    assert_error_body(request("TRACE", "/api/version"), 405)
 
 
 # --- headers and request ids ------------------------------------------------------------------------------------------
@@ -342,6 +355,18 @@ def test_chunked_urlencoded_bodies_over_1_mib():
             assert_too_large(response)
 
 
+@pytest.mark.skipif(KIND != "java", reason="a load check of the API's urlencoded reader; the Flask app is unchanged")
+def test_sixteen_bodies_of_short_pairs_at_once_leave_the_api_up():
+    # 1,048,576 bytes of "a&" each (524,288 pairs, no text field), 16 at once, one per Tomcat thread. The API walks the
+    # pairs one at a time; building them all first took about 30 MB per request. contract.sh checks afterwards that the
+    # API container was never restarted.
+    body = b"a&" * (MIB // 2)
+    with ThreadPoolExecutor(16) as pool:
+        answers = list(pool.map(lambda _: request("POST", "/api/scan", body, URLENCODED, timeout=60), range(16)))
+    assert [(a.status, a.json()) for a in answers] == [(400, {"error": EMPTY_INPUT_ERROR})] * 16
+    assert request("GET", "/healthz", auth=None).status == 200
+
+
 def test_a_chunked_64_mib_scan_leaves_the_app_up():
     response = raw_request("POST", "/api/scan", urlencoded_of_size(64 * MIB), URLENCODED, chunked=True)
     # The server reads at most 1 MiB of it; it may close the connection while the rest is still being sent, and
@@ -462,6 +487,14 @@ def test_history_limit(at_least_101_rows, limit, rows):
     assert response.status == 200 and len(response.json()["scans"]) == rows
 
 
+@pytest.mark.parametrize(("query", "rows"), [("limit=%G", 20), ("x=%G&limit=7", 7), ("limit=%FF", 20)])
+def test_history_limit_with_a_bad_escape(at_least_101_rows, query, rows):
+    # Werkzeug keeps a bad escape as text, so int() fails quietly and the limit is the default. Tomcat's parameter
+    # parser would refuse the whole query; the API reads the raw query string as Werkzeug does.
+    response = request("GET", "/api/history?" + query)
+    assert response.status == 200 and len(response.json()["scans"]) == rows
+
+
 @pytest.mark.parametrize("limit", [" 7", "7_0", "\u0663"])
 def test_history_limit_that_only_python_parses(at_least_101_rows, limit):
     rows = len(request("GET", "/api/history?limit=" + quote(limit)).json()["scans"])
@@ -537,14 +570,16 @@ def test_a_repeated_single_value_header_is_400_before_auth():
 
 @pytest.mark.parametrize("framing", ["a chunk size that isn't hex", "a chunk without its CRLF"])
 def test_a_broken_chunked_body_is_400(framing):
-    # Werkzeug turns the server's read error into ClientDisconnected, a 400; the API does the same.
+    # Werkzeug turns the server's read error into ClientDisconnected, a 400; the API does the same, as JSON
+    # (difference 1).
     first, rest = FORM_BODY[:16], FORM_BODY[16:]
     if framing == "a chunk size that isn't hex":
         body = b"10\r\n" + first + b"\r\nzz\r\n" + rest + b"\r\n0\r\n\r\n"
     else:
         body = b"10\r\n" + first + b"XX" + rest
     response = raw_bytes(_scan_head("Content-Type: multipart/form-data; boundary=b", "Transfer-Encoding: chunked"), body)
-    assert response is not None and response.status == 400
+    assert response is not None
+    assert_error_body(response, 400)
 
 
 # The HTTP servers differ here (gunicorn on Flask, Tomcat on Java), and the app can't change it: Tomcat answers a
@@ -570,10 +605,11 @@ def test_a_body_shorter_than_its_content_length(content_type, body):
 def test_after_chunked_with_a_content_length_the_connection_is_closed():
     # Both framings at once is the classic request-smuggling shape. RFC 9112 6.1 allows reading it by
     # Transfer-Encoding, but the server must close the connection after its answer: a second request sent behind it on
-    # the same connection must never be answered (gunicorn refuses the first and closes too).
+    # the same connection must never be answered (gunicorn refuses the first and closes too). Content-Length 5 is
+    # shorter than the chunks: a server that read by it would take the rest as a second request and answer twice.
     chunked = f"{len(FORM_BODY):x}\r\n".encode() + FORM_BODY + b"\r\n0\r\n\r\n"
     first = "\r\n".join(_scan_head("Content-Type: multipart/form-data; boundary=b", "Transfer-Encoding: chunked",
-                                    f"Content-Length: {len(chunked)}")) + "\r\n\r\n"
+                                    "Content-Length: 5")) + "\r\n\r\n"
     second = f"GET /healthz HTTP/1.1\r\nHost: {TARGET_HOST}\r\n\r\n"
     sock = socket.create_connection((TARGET.hostname, TARGET.port or 80), timeout=10)
     try:
@@ -588,9 +624,11 @@ def test_after_chunked_with_a_content_length_the_connection_is_closed():
 
 
 def test_transfer_encoding_chunked_with_a_content_length():
+    # Content-Length 5 is shorter than the chunks, so only a server that reads the chunks gets the whole form ("hello");
+    # one that read 5 bytes would get no form at all (400).
     chunked = f"{len(FORM_BODY):x}\r\n".encode() + FORM_BODY + b"\r\n0\r\n\r\n"
     response = raw_bytes(_scan_head("Content-Type: multipart/form-data; boundary=b", "Transfer-Encoding: chunked",
-                                    f"Content-Length: {len(chunked)}"), chunked)
+                                    "Content-Length: 5"), chunked)
     assert response is not None and response.status == SERVER_LAYER["chunked and Content-Length"][KIND]
     if response.status == 200:
         assert response.json()["email_sha256"] == sha(b"hello")

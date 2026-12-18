@@ -837,13 +837,13 @@ locally; the code is left unchanged in this version.
 
 ### Phase 1: intended differences from the Flask app
 
-The triage service behaves like the Flask app, except for these 19 differences, approved as a set by the project
+The triage service behaves like the Flask app, except for these 20 differences, approved as a set by the project
 owner. The same table is in `contract_tests/allowed_differences.md`, and `tests/test_allowed_differences.py` checks
 that the two tables are identical. Any other difference the contract suite or the differential run finds is a bug.
 
 | # | Difference | Where the suite checks it |
 |---|---|---|
-| 1 | 404, 405 and 500 errors return JSON `{"error": ...}` instead of Werkzeug's HTML page. | `test_contract.py` (`assert_error_body`), `test_differential.py` (an HTML error on the legacy side against a JSON error on the Java side) |
+| 1 | 404, 405 and 500 errors, and the 400 for a body that can't be read (broken chunked framing), return JSON `{"error": ...}` instead of Werkzeug's HTML page. | `test_contract.py` (`assert_error_body`, `test_a_broken_chunked_body_is_400`), `test_differential.py` (an HTML error on the legacy side against a JSON error on the Java side) |
 | 2 | The JSON byte format differs: Jackson doesn't sort keys or escape non-ASCII. The parsed JSON is identical. | every comparison is of parsed JSON |
 | 3 | A new failure mode: the detector being down or slow gives 503 `{"error": "the analysis service is unavailable"}` within about 11 s; a crash in the rules gives a JSON 500 `{"error": "the analysis failed"}`. | `test_faults.py` (`detector_stopped`, `slow_input`), `test_contract.py` (`test_a_crash_in_the_rules_is_500_with_the_security_headers`) |
 | 4 | Pasted text over 500,000 bytes (a multipart `text` field) gets 413 `{"error": "pasted text is larger than 500 KB"}` instead of the misleading `upload is larger than 1024 KB`. | `test_contract.py` (`assert_too_large(pasted=True)`) |
@@ -862,6 +862,7 @@ that the two tables are identical. Any other difference the contract suite or th
 | 17 | The new UI: Paste and Upload tabs, only the open tab is scanned, plus the History and Dashboard pages. | the UI's tests (`frontend/src/pages/pages.test.tsx`, Vitest, run in the API image's build), not the contract suite |
 | 18 | A request with both `Transfer-Encoding: chunked` and `Content-Length` is read by its chunks (Tomcat drops the `Content-Length` before the API sees it), answered, and its connection closed; gunicorn refuses it with 400. | `test_contract.py` (`test_transfer_encoding_chunked_with_a_content_length`, `test_after_chunked_with_a_content_length_the_connection_is_closed`, both apps) |
 | 19 | A body shorter than its Content-Length (the client stops sending) gets 400 from Tomcat, where the Flask app parses the bytes that came. | `test_contract.py` (`test_a_body_shorter_than_its_content_length`, both apps) |
+| 20 | A `TRACE` request gets 405 from Tomcat before any filter runs, so before auth: without credentials the Flask app answers 401. TRACE stays off on the API, because on it the server would echo the request's headers, `Authorization` included. | `test_contract.py` (`test_trace_is_refused`, both apps) |
 
 **Not differences** (the Flask app's behaviour, which the API copies; observed on the Flask app on 2026-12-18 and
 pinned by the contract suite):
