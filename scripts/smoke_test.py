@@ -5,11 +5,15 @@
 
 The secret name is the foundation output auth_secret_name.
 
+    BASIC_AUTH_USER=... BASIC_AUTH_PASSWORD=... python scripts/smoke_test.py http://api:8000 --auth-env
+
+--auth-env reads the credentials from BASIC_AUTH_USER and BASIC_AUTH_PASSWORD instead (local and test stacks).
+
 --watch SECONDS keeps scanning one sample every 2 seconds during a rollout and reports every
 non-200 answer and every change of the version that answers (/api/version).
 
-Reads the Basic-auth credentials from Secrets Manager inside this process (boto3) and
-never prints or logs them. Prints one line per check and exits 1 if any check fails.
+Reads the Basic-auth credentials from Secrets Manager inside this process (boto3), or from the
+environment with --auth-env, and never prints or logs them. Prints one line per check and exits 1 if any check fails.
 """
 
 from __future__ import annotations
@@ -65,15 +69,25 @@ def basic_auth(secret_id: str, region: str) -> tuple[str, str]:
     return header, wrong
 
 
+def env_auth() -> tuple[str, str]:
+    user, password = os.environ["BASIC_AUTH_USER"], os.environ["BASIC_AUTH_PASSWORD"]
+    header = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+    wrong = "Basic " + base64.b64encode(f"{user}:not-the-password".encode()).decode()
+    return header, wrong
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("url", help="https://<distribution>.cloudfront.net")
-    parser.add_argument("--secret-id", required=True, help="Secrets Manager name of the Basic-auth secret (foundation output auth_secret_name)")
+    parser.add_argument("--secret-id", help="Secrets Manager name of the Basic-auth secret (foundation output auth_secret_name)")
+    parser.add_argument("--auth-env", action="store_true", help="read BASIC_AUTH_USER and BASIC_AUTH_PASSWORD from the environment")
     parser.add_argument("--region", default="eu-north-1")
     parser.add_argument("--watch", type=int, metavar="SECONDS", help="watch a rollout instead of the one-off checks")
     args = parser.parse_args(argv)
     base = args.url.rstrip("/")
-    auth, wrong = basic_auth(args.secret_id, args.region)
+    if not args.auth_env and not args.secret_id:
+        parser.error("give --secret-id or --auth-env")
+    auth, wrong = env_auth() if args.auth_env else basic_auth(args.secret_id, args.region)
     if args.watch:
         return watch(base, auth, args.watch)
 

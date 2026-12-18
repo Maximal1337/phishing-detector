@@ -1,0 +1,8 @@
+# Allow-list for detector_service/Dockerfile (build context: the repository root).
+*
+!phishing_detector/
+!detector_service/requirements.lock
+!detector_service/__init__.py
+!detector_service/gunicorn_conf.py
+**/__pycache__
+**/.DS_Store

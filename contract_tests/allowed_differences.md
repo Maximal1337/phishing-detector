@@ -1,0 +1,44 @@
+# Intended differences between today's Flask app and the Spring Boot API (phase 1)
+
+These are the only differences the contract suite and the differential run accept between `legacy` (the Flask app on
+`main`) and `java` (the Spring Boot API). Any other difference is a bug, or a question for the project owner. The same
+list is in the README, under "Assumptions". Approved as a set by the project owner.
+
+| # | Difference | Where the suite checks it |
+|---|---|---|
+| 1 | 404, 405, 500 and malformed-multipart errors return JSON `{"error": ...}` instead of Werkzeug's HTML page. | `test_contract.py` (`assert_error_body`), `test_differential.py` (an HTML error on the legacy side against a JSON error on the Java side) |
+| 2 | The JSON byte format differs: Jackson doesn't sort keys or escape non-ASCII. The parsed JSON is identical. | every comparison is of parsed JSON |
+| 3 | A new failure mode: the detector being down or slow gives 503 `{"error": "the analysis service is unavailable"}` within about 11 s; a crash in the rules gives a JSON 500 `{"error": "the analysis failed"}`. | `test_faults.py` (`detector_stopped`, `slow_input`) |
+| 4 | Pasted text over 500,000 bytes (a multipart `text` field) gets 413 `{"error": "pasted text is larger than 500 KB"}` instead of the misleading `upload is larger than 1024 KB`. | `test_contract.py` (`assert_too_large(pasted=True)`) |
+| 5 | More than 10 multipart parts gives 413 (Flask allows 1,000). | Java unit tests |
+| 6 | `X-Request-Id` is echoed only if it matches `^[A-Za-z0-9._-]{1,64}$`; otherwise a new 32-hex id replaces it. | `test_contract.py` (`test_request_ids_are_echoed_when_valid`) |
+| 7 | Cross-site browser POSTs (`Sec-Fetch-Site: cross-site` or `same-site`, or an `Origin` whose host:port differs from `Host`) are refused with 403 `{"error": "cross-site request refused"}`. | `test_contract.py` (`test_cross_site_posts_are_refused`, Java only) |
+| 8 | The API starts while the database is down. Migrations run in a separate one-shot job (`migrate`), and the API connects with a role that may only read and add scan rows. | compose health checks, Java integration tests |
+| 9 | The database is not published to the host. The new stack uses a new volume (`phishdet-triage_pgdata`). | `docker compose ps`, `docker volume ls` |
+| 10 | The old static UI is gone: `/static/*` gives 404 after auth, and the new UI's assets are under `/assets/*`. | `test_contract.py` (`test_the_old_static_ui`) |
+| 11 | `AUTH_SECRET_ARN` or `DB_SECRET_ARN` makes the API refuse to start, until the AWS track adds the Secrets Manager provider. | Java unit tests |
+| 12 | Log lines gain `ts` and `level`; there are new events; framework lines use `event: spring` instead of `gunicorn`. | `check_logs.py` |
+| 13 | A history `limit` with surrounding whitespace, underscores or non-ASCII digits falls back to 20 (Python's `int()` accepts them; Java's parser doesn't). | `test_contract.py` (`test_history_limit_that_only_python_parses`) |
+
+## Not differences (Flask's behaviour, which the Java API mirrors)
+
+Observed on the Flask app on 2026-12-18 and pinned by the contract suite (they differ from values first written in
+the plan):
+
+- A whole multipart body of exactly 1,048,576 bytes is refused with 413, like 1,048,577; the largest accepted is
+  1,048,575 bytes (Werkzeug's multipart parser stops at the limit itself).
+- The 500,000-byte limit applies to a multipart `text` field only. An urlencoded body is limited only by the 1 MiB
+  request limit: a `text` field of more than 500,000 bytes is accepted there, and a body of 1,048,576 bytes too.
+- The Basic scheme name is case-insensitive; base64 must be strict (no missing padding, no extra spaces); the
+  credentials must be UTF-8; the user name ends at the first colon.
+- An empty file part with a filename wins over the `text` field, so the request is "empty" (400).
+
+## Kept for parity, named as known issues in the README
+
+Fixed in the detector-hardening task right after phase 1:
+
+- the bracketed-URL crash (`phishing_detector/checks/links.py`): a 500 on both apps;
+- the quadratic regular expressions (README, "Known issues"): in the Java stack bounded to one detector process
+  and 10 s;
+- forged `Authentication-Results` headers being trusted;
+- an outage-raised verdict stored as a trusted flag.

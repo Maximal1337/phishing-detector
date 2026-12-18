@@ -1,0 +1,117 @@
+# Test stacks for phase 1 (project phishdet-test), driven only by scripts/contract.sh:
+#   legacy        today's Flask app (the root Dockerfile), the parity yardstick, with its own PostgreSQL and Valkey
+#   api, migrate  the Spring Boot API and its one-shot Flyway job (backend/Dockerfile), with their own PostgreSQL and Valkey
+#   detector      the Python detector as an internal service (detector_service/Dockerfile)
+#   runner        the Python test runner (tests.Dockerfile): pytest suites and the HTTP contract suite
+# Databases and caches keep their data on tmpfs at the images' VOLUME paths, so a stop empties them; the only volume
+# is the runner's `results` (phishdet-test_results), removed by `down -v`. Nothing is published to the host, the
+# network has no route out, and no container mounts the Docker socket. Credentials are fixed placeholders for
+# throwaway test data, as in .github/workflows/ci.yml.
+name: phishdet-test
+
+x-app: &app
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  user: "10001"
+  pids_limit: 256
+  networks:
+    - backend
+
+x-postgres: &postgres
+  image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
+  environment:
+    POSTGRES_DB: phishdet
+    POSTGRES_USER: phishdet
+    POSTGRES_PASSWORD: ci-only
+  tmpfs:
+    - /var/lib/postgresql
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U phishdet -d phishdet"]
+    interval: 2s
+    retries: 30
+  networks:
+    - backend
+
+x-valkey: &valkey
+  image: valkey/valkey:8.1.11-trixie@sha256:8f836008e0986c36adf50da714c7060cf689dbb335f61fe077939d90fa650809
+  tmpfs:
+    - /data
+  healthcheck:
+    test: ["CMD", "valkey-cli", "ping"]
+    interval: 2s
+    retries: 30
+  networks:
+    - backend
+
+services:
+  legacy:
+    <<: *app
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        APP_VERSION: test
+    image: phishdet-test-legacy
+    mem_limit: 512m
+    environment:
+      DB_HOST: db-legacy
+      DB_NAME: phishdet
+      DB_USER: phishdet
+      DB_PASSWORD: ci-only
+      # Empty for the differential run without a cache (scripts/contract.sh sets LEGACY_CACHE_URL=).
+      CACHE_URL: ${LEGACY_CACHE_URL-redis://cache-legacy:6379/0}
+      BASIC_AUTH_USER: reviewer
+      BASIC_AUTH_PASSWORD: ci-only-password
+    depends_on:
+      db-legacy:
+        condition: service_healthy
+      cache-legacy:
+        condition: service_healthy
+
+  db-legacy:
+    <<: *postgres
+
+  cache-legacy:
+    <<: *valkey
+
+  detector:
+    <<: *app
+    build:
+      context: .
+      dockerfile: detector_service/Dockerfile
+    image: phishdet-test-detector
+    mem_limit: 256m
+    environment:
+      DETECTOR_WORKERS: "4"
+
+  runner:
+    <<: *app
+    build:
+      context: .
+      dockerfile: tests.Dockerfile
+    image: phishdet-test-runner
+    profiles: ["tools"]
+    mem_limit: 1g
+    tmpfs:
+      - /tmp
+    volumes:
+      # The differential run records each phase here and compares them at the end (removed by `down -v`).
+      - results:/results
+    environment:
+      BASIC_AUTH_USER: reviewer
+      BASIC_AUTH_PASSWORD: ci-only-password
+      PYTHONDONTWRITEBYTECODE: "1"
+      # tests/test_postgres.py, test_pool.py and test_concurrency.py run against the legacy database (own schema).
+      TEST_DATABASE_URL: postgresql://phishdet:ci-only@db-legacy:5432/phishdet
+
+networks:
+  backend:
+    internal: true
+
+volumes:
+  results:
