@@ -25,6 +25,12 @@ if [[ $user != 10001 ]]; then
     exit 1
 fi
 
+# The API's jar holds code ported from Werkzeug; its BSD-3-Clause licence asks for the notice next to binary copies.
+if [[ $name == api ]] && ! docker run --rm --network none --entrypoint cat "$image" /app/THIRD_PARTY.md | grep -q 'Copyright 2007 Pallets'; then
+    echo "$name: /app/THIRD_PARTY.md with Werkzeug's notice is not in the image" >&2
+    exit 1
+fi
+
 # A container left by an aborted run would block the name; the trap is set before the run, so it cleans up either way.
 docker rm -f "$container" >/dev/null 2>&1 || true
 trap 'docker logs "$container" 2>&1 | tail -n 20 || true; docker rm -f "$container" >/dev/null 2>&1 || true' EXIT

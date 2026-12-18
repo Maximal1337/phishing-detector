@@ -224,10 +224,11 @@ flowchart LR
   never runs DDL and logs in as `phishdet_app`. The `trusted` column is computed by PostgreSQL, so the poisoning rule
   has no copy in Java.
 - **Forms are read as Werkzeug reads them.** The API has its own multipart parser
-  (`backend/src/main/java/phishdet/web/multipart/`), ported from Werkzeug 3.1.9 under its BSD-3-Clause licence,
-  instead of Tomcat's: the bytes a form is decoded from decide the email's SHA-256, its cache key and its history row,
-  and Tomcat reads malformed forms differently (a part without `Content-Disposition`, lone CR or LF line breaks). A
-  case file made by the real Werkzeug checks the port.
+  (`backend/src/main/java/phishdet/web/multipart/`), ported from Werkzeug 3.1.9 under its BSD-3-Clause licence
+  (`THIRD_PARTY.md` holds the notice, the licence text and the list of ported files), instead of Tomcat's: the bytes a
+  form is decoded from decide the email's SHA-256, its cache key and its history row, and Tomcat reads malformed forms
+  differently (a part without `Content-Disposition`, lone CR or LF line breaks). A case file made by the real Werkzeug
+  checks the port.
 - **HTTP hardening as today, plus:** request ids are kept only when they look like ids; a cross-site browser write
   (`Sec-Fetch-Site` cross-site or same-site, or a foreign `Origin`) gets 403; every error is JSON. Auth checks both the
   user name and the password, always both, in constant time.
@@ -255,6 +256,7 @@ flowchart LR
 | `docker-compose.yml` | Phase 1: the local stack (project `phishdet-triage`): api, migrate, detector, db, cache. |
 | `compose.test.yml`, `tests.Dockerfile` | Phase 1: the test stacks (project `phishdet-test`) and the Python test runner image, driven by `scripts/contract.sh`. |
 | `scripts/contract.sh`, `ci_local.sh`, `ci_image_check.sh`, `check_repo.py`, `check_release_age.py` | Phase 1: the parity runs, the CI jobs as local commands, the image check, the repository rules, the 7-day rule. |
+| `THIRD_PARTY.md` | Code ported from another project (Werkzeug's form parser), with its licence. |
 | `.github/workflows/ci.yml` | CI. |
 
 ## Run locally
@@ -274,7 +276,8 @@ pip install --require-hashes -r requirements.lock -r requirements-dev.lock
 Install the two files together. On Windows, pytest also needs `colorama` and psycopg needs `tzdata`, and only
 `requirements-dev.lock` pins them, with the marker `sys_platform == "win32"`, so other platforms skip them. In hash mode
 pip refuses a dependency that isn't pinned, so `requirements.lock` alone doesn't install on Windows. This locked install
-has not been timed on Windows yet.
+has not been run on a Windows host yet: the two Windows lines were checked only in a Linux container, where a test
+reads every locked package's Windows dependencies (`tests/test_windows_lock.py`).
 
 `python` in the commands below is this environment's (the `python3` that comes with macOS may be an older version).
 
@@ -359,7 +362,8 @@ index build would wait for.
 
   The Windows-only lines, `colorama` and `tzdata` with the marker `sys_platform == "win32"`, need that separate
   resolve: pip evaluates markers on the machine that resolves, so a Linux resolve never lists them. The `--marker`
-  option of `lock_requirements.py` marks each line; the one-line comment above them in the lock is written by hand.
+  option of `lock_requirements.py` marks each line. Written by hand in the committed lock: the note in parentheses on
+  its first line, the blank line before the Windows lines and the one-line comment above them.
   `detector_service/requirements.lock` has no resolve of its own: it holds the `requirements.lock` entries of its eight
   packages, copied (a test checks they are equal).
 - npm: `npm install --package-lock-only --allow-remote=all` inside the Node image of `backend/Dockerfile`'s `web` stage.

@@ -20,6 +20,10 @@ COPY samples/ samples/
 COPY scripts/ scripts/
 COPY tests/ tests/
 COPY contract_tests/ contract_tests/
+# Read by two tests: the README's table of intended differences, and the Werkzeug case file that the drift check
+# regenerates with the real Werkzeug (main's lock installs it above).
+COPY README.md ./
+COPY backend/src/test/resources/phishdet/web/multipart/werkzeug-cases.json backend/src/test/resources/phishdet/web/multipart/
 
 # /results holds the differential run's recordings (a compose volume, created owned by this user).
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin runner && mkdir /results && chown 10001 /results

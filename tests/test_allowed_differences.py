@@ -7,14 +7,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parent.parent
 README = ROOT / "README.md"
 ALLOWED = ROOT / "contract_tests" / "allowed_differences.md"
 
-if not README.exists():  # the test runner image copies the code and tests, not the README; CI's tests job has both
-    pytest.skip("README.md is not in this checkout", allow_module_level=True)
 README_HEADING = "### Phase 1: intended differences from the Flask app"
 HEADER = "| # | Difference | Where the suite checks it |"
 

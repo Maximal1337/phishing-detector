@@ -3,8 +3,8 @@ with each multipart case, and the Java form parser is tested against it. scripts
 This test runs the generator again in memory and fails if the committed file differs, so the file can't drift from
 the real Werkzeug or from the generator.
 
-It needs backend/ and Werkzeug: CI's tests job and a host checkout have both. The test runner image copies only the
-Python code (no backend/), so there it is skipped."""
+It needs the case file and Werkzeug: CI's tests job and a host checkout have both, and the test runner image copies
+the case file in and installs main's lock. A missing file fails; nothing here is skipped."""
 
 from __future__ import annotations
 
@@ -17,10 +17,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES = ROOT / "backend" / "src" / "test" / "resources" / "phishdet" / "web" / "multipart" / "werkzeug-cases.json"
-
-if not (ROOT / "backend").is_dir():
-    pytest.skip("backend/ is not in this checkout (the test runner image has no backend/)", allow_module_level=True)
-pytest.importorskip("werkzeug", reason="Werkzeug is not installed (main's requirements.lock has it)")
 
 spec = importlib.util.spec_from_file_location("make_multipart_cases", ROOT / "scripts" / "make_multipart_cases.py")
 generator = importlib.util.module_from_spec(spec)

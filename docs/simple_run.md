@@ -109,7 +109,8 @@ pip install --require-hashes -r requirements.lock -r requirements-dev.lock
 
 Every package comes with its hash from the lock files. On Windows pip also installs `colorama` and `tzdata`, which
 pytest and psycopg need only there: `requirements-dev.lock` pins them for Windows alone (marker
-`sys_platform == "win32"`). This locked install has not been timed on Windows yet.
+`sys_platform == "win32"`). This locked install has not been run on a Windows host yet: the two Windows lines were
+checked only in a Linux container.
 
 ```bash
 which python aws terraform docker
@@ -121,11 +122,11 @@ which python aws terraform docker
 python -m pytest -q
 ```
 
-Expected: `385 passed, 10 skipped`, in about 30 s (measured 2026-12-18 on Windows with Python 3.13 and git on the
-PATH). The 10 skipped are the PostgreSQL tests, which need `TEST_DATABASE_URL`. `bash scripts/contract.sh pytest` runs
-the suites in Docker with PostgreSQL: `358 passed, 4 skipped` there, because the test image has no git, no README and no
-`backend/` (the tests of `check_repo.py`, of the differences table, of the Werkzeug case file and of the trusted
-expression skip there; CI's tests job runs them).
+Expected: `398 passed, 10 skipped`, in about 40 s (measured 2026-12-18 on Windows with Python 3.13 and git on the
+PATH, in a venv installed before the locks existed; the locked install itself has not been run on Windows yet). The 10
+skipped are the PostgreSQL tests, which need `TEST_DATABASE_URL`. `bash scripts/contract.sh pytest` runs the suites in
+Docker with PostgreSQL: `367 passed, 2 skipped` there, because the test image has no git and no Java sources (the
+tests of `check_repo.py` and of the trusted expression skip there; CI's tests job runs them).
 
 ## 3. Local stack with docker compose (optional)
 
