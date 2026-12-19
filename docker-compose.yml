@@ -2,8 +2,9 @@
 # service, a one-shot migration job, PostgreSQL and Valkey. Values come from a git-ignored .env next to this file
 # (copy .env.example). Run it only with its project name and this file:
 #   docker compose -p phishdet-triage -f <repository>/docker-compose.yml up -d --build --wait
-# The project name is phishdet-triage, not main's phishing-detector, so it never shares containers or a database
-# volume with a clone of main: main's volume phishing-detector_db-data is neither mounted nor migrated here.
+# The project name is phishdet-triage, not phishing-detector, the submitted version's (tag submission), so it never
+# shares containers or a database volume with a clone of that version: its volume phishing-detector_db-data is neither
+# mounted nor migrated here.
 name: phishdet-triage
 
 x-app: &app

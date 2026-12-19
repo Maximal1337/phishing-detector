@@ -15,10 +15,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * The error page for what the container itself refuses (a request the firewall rejects, a resource that isn't there):
- * JSON as everywhere else, with the security headers set again in case the container reset them. It replaces Spring
- * Boot's BasicErrorController, which would answer with the exception's details. A request sent to /error itself (not an
- * error dispatch) is 404 like any unknown path, after auth, as on Flask, which has no such route.
+ * The error page for errors that reach the app but no controller (a request the firewall rejects, a TRACE, a failed
+ * body read): JSON like the app's other errors, with the security headers set again in case the container reset them.
+ * What Tomcat refuses while it reads the request's head (a repeated Host, for example) never gets here: it has
+ * Tomcat's own 400 page. This class replaces Spring Boot's BasicErrorController, which would answer with the
+ * exception's details. A request sent to /error itself (not an error dispatch) is 404 like any unknown path, after
+ * auth, as on Flask, which has no such route.
  */
 @RestController
 public class JsonErrorController implements ErrorController {

@@ -64,6 +64,13 @@ On Windows, pick a short folder (for example `/c/run`): Terraform's provider pat
 cd phishing-detector
 ```
 
+Until the branch `triage-phase1` is merged into `main`, a fresh clone starts on the submitted version, so switch to the
+branch this guide describes (after the merge, skip this command):
+
+```bash
+git switch triage-phase1
+```
+
 Set your AWS CLI profile, the Region and a name prefix. Every later command uses these variables, so this is the
 only place to change them. The prefix starts every resource name; pick one that isn't already used in the account.
 
@@ -158,11 +165,12 @@ APP_DB_PASSWORD=your-own-api-password
 # Leave both empty to run without Basic auth (local use only); set both to turn it on.
 BASIC_AUTH_USER=
 BASIC_AUTH_PASSWORD=
-# main's docker-compose.yml read DB_PASSWORD; it may stay in .env for a clone of main, this stack doesn't read it.
+# The submitted version (tag submission) reads DB_PASSWORD; it may stay in .env for a clone of it, this stack doesn't
+# read it.
 ```
 
-Always give the project name and the file: the stack is `phishdet-triage`, never `main`'s `phishing-detector`, so it
-doesn't touch the database volume of a clone of `main`.
+Always give the project name and the file: the stack is `phishdet-triage`, never `phishing-detector`, the submitted
+version's (tag `submission`), so it doesn't touch the database volume of a clone of that version.
 
 ```bash
 docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" up -d --build --wait

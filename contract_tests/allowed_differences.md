@@ -1,9 +1,10 @@
 # Intended differences between today's Flask app and the Spring Boot API (phase 1)
 
-These are the only differences the contract suite and the differential run accept between `legacy` (the Flask app on
-`main`) and `java` (the Spring Boot API). Any other difference is a bug, or a question for the project owner. The same
-table is in the README, under "Phase 1: intended differences from the Flask app" (in "Assumptions"), and
-`tests/test_allowed_differences.py` checks that the two tables are identical. Approved as a set by the project owner.
+These are the only differences the contract suite and the differential run accept between `legacy` (the Flask app of the
+submitted version, tag `submission`) and `java` (the Spring Boot API). Any other difference is a bug, or a question for
+the project owner. The same table is in the README, under "Phase 1: intended differences from the Flask app" (in
+"Assumptions"), and `tests/test_allowed_differences.py` checks that the two tables are identical. Approved as a set by
+the project owner.
 
 | # | Difference | Where the suite checks it |
 |---|---|---|
@@ -26,7 +27,8 @@ table is in the README, under "Phase 1: intended differences from the Flask app"
 | 17 | The new UI: Paste and Upload tabs, only the open tab is scanned, plus the History and Dashboard pages. | the UI's tests (`frontend/src/pages/pages.test.tsx`, Vitest, run in the API image's build), not the contract suite |
 | 18 | A request with both `Transfer-Encoding: chunked` and `Content-Length` is read by its chunks (Tomcat drops the `Content-Length` before the API sees it), answered, and its connection closed; gunicorn refuses it with 400. | `test_contract.py` (`test_transfer_encoding_chunked_with_a_content_length`, `test_after_chunked_with_a_content_length_the_connection_is_closed`, both apps) |
 | 19 | A body shorter than its Content-Length (the client stops sending) gets 400 from Tomcat, where the Flask app parses the bytes that came. | `test_contract.py` (`test_a_body_shorter_than_its_content_length`, both apps) |
-| 20 | A `TRACE` request gets 405 from Tomcat before any filter runs, so before auth: without credentials the Flask app answers 401. TRACE stays off on the API, because on it the server would echo the request's headers, `Authorization` included. | `test_contract.py` (`test_trace_is_refused`, both apps) |
+| 20 | A `TRACE` request gets 405 from Tomcat before any filter runs, so before auth: without credentials the Flask app answers 401. TRACE stays off on the API, which is Tomcat's default; no client needs it. | `test_contract.py` (`test_trace_is_refused`, both apps) |
+| 21 | A request line with characters that must be percent-encoded, such as a raw `\|` in the query, gets 400 from Tomcat itself, before auth and without the app's JSON or headers; the Flask app answers it. | `test_contract.py` (`test_a_raw_pipe_in_the_query`, both apps) |
 
 ## Not differences (Flask's behaviour, which the Java API mirrors)
 

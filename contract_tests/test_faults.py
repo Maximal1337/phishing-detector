@@ -134,7 +134,7 @@ def scan_with_the_cache_down(raw: bytes, label: str) -> dict:
     response = scan_file(raw, headers={"X-Request-Id": request_id}, timeout=60)  # legacy's redis-py retries are slow
     print(f"{label} with the cache {FAULT.split('_')[1]}: {response.status} in {response.seconds:.2f} s")
     assert response.status == 200
-    if KIND == "java":  # the spec's bound (1 s Jedis timeouts, no retries); legacy's redis-py retries are only timed
+    if KIND == "java":  # the API's bound (1 s Jedis timeouts, no retries); legacy's redis-py retries are only timed
         assert response.seconds < 5
     expect("cache_failed", request_id)
     return response.json()

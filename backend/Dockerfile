@@ -35,7 +35,7 @@ COPY --from=web --chown=10001:10001 /web/dist/ src/main/resources/static/
 RUN ./gradlew --no-daemon --offline bootJar
 
 FROM eclipse-temurin:25.0.5.1_2-jre-noble@sha256:22979b66470fe2b26bfe2716793388ddcc131cc6965772f1d0383c8154138fdd AS runtime
-# The JRE image has neither curl nor wget (checked 2026-12-18); the done check asserts it again.
+# The JRE image has neither curl nor wget (checked 2026-12-18).
 WORKDIR /app
 # Owned by root: the app's user can read the jar but not change it.
 COPY --from=build --chown=0:0 /work/build/libs/phishdet-api.jar /app/phishdet-api.jar

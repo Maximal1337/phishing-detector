@@ -137,7 +137,7 @@ def test_wrong_methods_are_405():
 
 def test_trace_is_refused():
     # Tomcat refuses TRACE with 405 before any filter runs, so before auth (difference 20); the Flask app checks the
-    # credentials first. TRACE stays off on the API: on it the server would echo the request's headers.
+    # credentials first. TRACE stays off on the API, which is Tomcat's default; no client needs it.
     anonymous = request("TRACE", "/api/version", auth=None)
     if KIND == "legacy":
         assert anonymous.status == 401 and anonymous.json() == UNAUTHORIZED
@@ -566,6 +566,28 @@ def test_a_repeated_single_value_header_is_400_before_auth():
     response = raw_bytes(_scan_head("Content-Type: multipart/form-data; boundary=b", f"Content-Length: {len(FORM_BODY)}",
                                     f"Content-Length: {len(FORM_BODY)}"), FORM_BODY)
     assert response is not None and response.status == 400
+
+
+@pytest.mark.parametrize(("auth", "flask_status"), [(AUTH, 200), (None, 401)], ids=["login", "no login"])
+def test_a_raw_pipe_in_the_query(at_least_101_rows, auth, flask_status):
+    # "|" must be percent-encoded in a URL. gunicorn passes it on, and the Flask app answers as for any limit that isn't
+    # a number. Tomcat refuses the request line with its own page, before any filter of the app runs (difference 21).
+    head = ["GET /api/history?limit=7|8 HTTP/1.1", f"Host: {TARGET_HOST}", *([f"Authorization: {auth}"] if auth else [])]
+    response = raw_bytes(head)
+    assert response is not None
+    if KIND == "legacy":
+        assert response.status == flask_status
+        if auth is None:
+            assert response.json() == UNAUTHORIZED
+        else:
+            assert len(response.json()["scans"]) == 20  # the default
+        assert_security_headers(response)
+    else:
+        assert response.status == 400 and response.header("Content-Type").startswith("text/html")
+        assert response.header("X-Request-Id") is None and response.header("Content-Security-Policy") is None
+        assert b"7|8" not in response.body and b"Tomcat" not in response.body  # nothing of the request, no server name
+    escaped = request("GET", "/api/history?limit=7%7C8", auth=auth)  # percent-encoded, both apps answer alike
+    assert escaped.status == flask_status
 
 
 @pytest.mark.parametrize("framing", ["a chunk size that isn't hex", "a chunk without its CRLF"])

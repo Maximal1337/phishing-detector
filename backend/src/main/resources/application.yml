@@ -33,7 +33,8 @@ server:
   shutdown: graceful
   error:
     whitelabel:
-      # No HTML error page: JsonErrorController answers every error with JSON.
+      # No HTML error page: JsonErrorController answers every error that reaches the app with JSON. Some malformed
+      # requests never do: Tomcat refuses them itself, with its own short 400 page.
       enabled: false
   tomcat:
     # Tomcat's work directory on the tmpfs (the root filesystem is read-only).

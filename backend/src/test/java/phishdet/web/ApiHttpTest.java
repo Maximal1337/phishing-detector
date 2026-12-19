@@ -390,7 +390,7 @@ class ApiHttpTest {
         assertThat(untyped.json().path("error").asString()).isEqualTo(ScanController.EMPTY_INPUT);
     }
 
-    /** Main reads a body only in POST /api/scan: a large body elsewhere gets Flask's 404 or 405, never 413. */
+    /** The Flask app reads a body only in POST /api/scan: a large body elsewhere gets 404 or 405, never 413; so here. */
     @Test
     void theSizeCheckIsOnlyOnPostApiScan() {
         record Case(String method, String path, int status) {

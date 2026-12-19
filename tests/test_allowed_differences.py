@@ -63,8 +63,9 @@ def test_rows_are_numbered_from_1_without_gaps():
 
 def test_every_row_has_three_cells():
     for row in rows(first_table(ALLOWED.read_text(encoding="utf-8").splitlines())):
-        # Cells are split on " | "; a pipe inside a cell would shift the "Where" column.
-        cells = row.strip("|").split(" | ")
+        # GitHub splits a table row at every "|" without a backslash, inside backticks too; such a pipe in a cell would
+        # shift the "Where" column.
+        cells = re.split(r"(?<!\\)\|", row)[1:-1]
         assert len(cells) == 3 and all(cell.strip() for cell in cells), row
 
 

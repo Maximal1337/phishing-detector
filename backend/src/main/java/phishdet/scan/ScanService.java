@@ -40,7 +40,7 @@ public final class ScanService {
     public record Outcome(ObjectNode body, String verdict, int score, boolean cached) {
     }
 
-    /** The bug guard of step 4: the detector analysed other bytes than the API hashed. Public 500. */
+    /** A bug guard: the detector analysed other bytes than the API hashed. Public 500. */
     public static final class ShaMismatch extends RuntimeException {
         @Serial
         private static final long serialVersionUID = 1L;

@@ -9,8 +9,8 @@ is the reference behind those steps.
 **Phase 1 of the triage service**: the same app as a Spring Boot API with a React UI, and the detector as an internal
 Python service, run locally with docker compose. It behaves like today's Flask app, which stays as the yardstick until
 parity is accepted; the differences are listed and intended (see "Phase 1: the triage service" under Architecture, and
-Assumptions). AWS still runs the Flask app: the Terraform here is unchanged, and moving the new stack to AWS is a
-separate track.
+Assumptions). The Terraform here is unchanged and still describes the Flask app; nothing is deployed at the moment, and
+moving the new stack to AWS is separate work. The submitted version, before phase 1, is the tag `submission`.
 
 ## What it does
 
@@ -230,8 +230,9 @@ flowchart LR
   differently (a part without `Content-Disposition`, lone CR or LF line breaks). A case file made by the real Werkzeug
   checks the port.
 - **HTTP hardening as today, plus:** request ids are kept only when they look like ids; a cross-site browser write
-  (`Sec-Fetch-Site` cross-site or same-site, or a foreign `Origin`) gets 403; every error is JSON. Auth checks both the
-  user name and the password, always both, in constant time.
+  (`Sec-Fetch-Site` cross-site or same-site, or a foreign `Origin`) gets 403; every error the app answers is JSON (some
+  malformed requests never reach it: Tomcat refuses them with its own 400 page). Auth checks both the user name and the
+  password, always both, in constant time.
 - **Logs** are JSON lines with today's event names and fields, plus `ts` and `level`; framework lines are
   `event: spring` and keep only the error's class name on warnings and errors.
 
@@ -247,7 +248,7 @@ flowchart LR
 | `terraform/foundation/` | Network, security groups, RDS, Valkey, ECR, the Basic-auth secret, flow logs. |
 | `terraform/app/` | NAT gateway, ALB, CloudFront, launch template and Auto Scaling group, scaling policy, logs, alarms, dashboard. |
 | `docs/` | `simple_run.md` (the step-by-step run), `evaluation.md` and the screenshots. |
-| `Dockerfile`, `requirements*.txt`, `requirements.lock` | The Flask app's image (deployed to AWS; `legacy` in the tests). |
+| `Dockerfile`, `requirements*.txt`, `requirements.lock` | The Flask app's image (the one the Terraform deploys; `legacy` in the tests). |
 | `backend/` | Phase 1: the Spring Boot API (Java 25, Gradle with locked and verified dependencies), its Flyway migrations, unit and integration tests, and `Dockerfile` (UI, dependencies, tests, jar, JRE runtime). |
 | `frontend/` | Phase 1: the React UI (Vite, TypeScript, Tailwind), built into the API's image; `src/api/fixtures` are API responses the contract suite recorded. |
 | `detector_service/` | Phase 1: `phishing_detector` as an internal HTTP service for the API (Flask on gunicorn), its image and hash lock. |
@@ -306,13 +307,14 @@ are reachable only inside the stack (`docker compose -p phishdet-triage -f ... e
 Stop with `docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" down`; `down -v` also deletes the local
 database.
 
-- **Always name the project and the file** (`-p phishdet-triage -f ...`). The project name is not `main`'s
-  `phishing-detector`, so this stack never shares containers or a volume with a clone of `main`: its database is the
-  volume `phishdet-triage_pgdata`, and `main`'s `phishing-detector_db-data` is neither mounted nor migrated.
+- **Always name the project and the file** (`-p phishdet-triage -f ...`). The project name is not `phishing-detector`,
+  the one the submitted version (tag `submission`) uses, so this stack never shares containers or a volume with a clone
+  of that version: its database is the volume `phishdet-triage_pgdata`, and the submitted version's
+  `phishing-detector_db-data` is neither mounted nor migrated.
 - **Two database logins.** `POSTGRES_USER` / `POSTGRES_PASSWORD` own the schema; only the `migrate` job uses them.
   The API logs in as `phishdet_app` with `APP_DB_PASSWORD` and may only read and add scan rows. The login is created
   when the volume is new (`db/init/10-app-login.sh`), so changing either password later needs `down -v` (and loses the
-  local history), as with `main`'s stack.
+  local history), as with the submitted version's stack.
 - **Without `DB_HOST`** the API keeps its history in memory; **without `CACHE_URL`** it caches nothing (same verdicts,
   slower); without `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` (both) auth is off, for local use only.
 
@@ -377,9 +379,10 @@ index build would wait for.
 
 ### The Flask app (the yardstick)
 
-The Flask app (`webapp/`, root `Dockerfile`) is what AWS runs today. In phase 1 it runs locally only in the test
+The Flask app (`webapp/`, root `Dockerfile`) is what the Terraform deploys. In phase 1 it runs locally only in the test
 stacks, as `legacy`, with its own database and cache: the contract suite and the differential run compare it with the
-API. To run it on its own, check out a commit from before phase 1 and use its `docker-compose.yml`.
+API. To run it on its own, clone the submitted version into a folder of its own (`git clone --branch submission`, the
+tag) and follow the README there, with this stack stopped: both use port 8000.
 
 ### Tests
 
@@ -841,7 +844,7 @@ locally; the code is left unchanged in this version.
 
 ### Phase 1: intended differences from the Flask app
 
-The triage service behaves like the Flask app, except for these 20 differences, approved as a set by the project
+The triage service behaves like the Flask app, except for these 21 differences, approved as a set by the project
 owner. The same table is in `contract_tests/allowed_differences.md`, and `tests/test_allowed_differences.py` checks
 that the two tables are identical. Any other difference the contract suite or the differential run finds is a bug.
 
@@ -866,7 +869,8 @@ that the two tables are identical. Any other difference the contract suite or th
 | 17 | The new UI: Paste and Upload tabs, only the open tab is scanned, plus the History and Dashboard pages. | the UI's tests (`frontend/src/pages/pages.test.tsx`, Vitest, run in the API image's build), not the contract suite |
 | 18 | A request with both `Transfer-Encoding: chunked` and `Content-Length` is read by its chunks (Tomcat drops the `Content-Length` before the API sees it), answered, and its connection closed; gunicorn refuses it with 400. | `test_contract.py` (`test_transfer_encoding_chunked_with_a_content_length`, `test_after_chunked_with_a_content_length_the_connection_is_closed`, both apps) |
 | 19 | A body shorter than its Content-Length (the client stops sending) gets 400 from Tomcat, where the Flask app parses the bytes that came. | `test_contract.py` (`test_a_body_shorter_than_its_content_length`, both apps) |
-| 20 | A `TRACE` request gets 405 from Tomcat before any filter runs, so before auth: without credentials the Flask app answers 401. TRACE stays off on the API, because on it the server would echo the request's headers, `Authorization` included. | `test_contract.py` (`test_trace_is_refused`, both apps) |
+| 20 | A `TRACE` request gets 405 from Tomcat before any filter runs, so before auth: without credentials the Flask app answers 401. TRACE stays off on the API, which is Tomcat's default; no client needs it. | `test_contract.py` (`test_trace_is_refused`, both apps) |
+| 21 | A request line with characters that must be percent-encoded, such as a raw `\|` in the query, gets 400 from Tomcat itself, before auth and without the app's JSON or headers; the Flask app answers it. | `test_contract.py` (`test_a_raw_pipe_in_the_query`, both apps) |
 
 **Not differences** (the Flask app's behaviour, which the API copies; observed on the Flask app on 2026-12-18 and
 pinned by the contract suite):

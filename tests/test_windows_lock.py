@@ -83,7 +83,7 @@ def test_the_windows_lines_install_on_windows_only():
         assert Marker(locked[name][1]).evaluate(WINDOWS) is True
         assert Marker(locked[name][1]).evaluate(LINUX) is False  # the runner image and CI skip them
     main_lock = lock_entries((ROOT / "requirements.lock").read_text(encoding="utf-8"))
-    assert all(marker is None for _, marker in main_lock.values())  # the deployed image's lock is unchanged
+    assert all(marker is None for _, marker in main_lock.values())  # the Flask app's lock has no Windows-only lines
 
 
 def test_a_windows_only_requirement_must_be_locked():

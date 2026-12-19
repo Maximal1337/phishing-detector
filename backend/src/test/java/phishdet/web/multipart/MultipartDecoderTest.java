@@ -181,6 +181,6 @@ class MultipartDecoderTest {
         long allocated = threads.getCurrentThreadAllocatedBytes() - before;
         assertThat(headers.contains("content-type")).isFalse();
         System.out.printf("a 458,752-byte header block of short lines allocated %,d bytes%n", allocated);
-        assertThat(allocated).isLessThan(10L * block.length); // the line-by-line lists took about 25 MB
+        assertThat(allocated).isLessThan(10L * block.length); // the line-by-line lists took about 34 MB
     }
 }

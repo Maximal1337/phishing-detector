@@ -4,9 +4,9 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
- * The scan history (webapp/storage.py): PostgreSQL in compose and AWS, or memory when DB_HOST isn't set. It keeps only
- * the time, the email's SHA-256, the sender domain, the verdict, the score and the signal ids with weights; never
- * addresses, the subject, the body or evidence.
+ * The scan history (webapp/storage.py): PostgreSQL when DB_HOST is set, otherwise memory. It keeps only the time, the
+ * email's SHA-256, the sender domain, the verdict, the score and the signal ids with weights; never addresses, the
+ * subject, the body or evidence.
  */
 public interface ScanStore extends AutoCloseable {
 
