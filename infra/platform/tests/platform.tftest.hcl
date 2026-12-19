@@ -96,6 +96,14 @@ run "endpoints_in_every_zone" {
   }
 
   assert {
+    condition = alltrue([
+      for statement in local.interface_endpoint_policy.Statement :
+      statement.Condition == { StringEquals = { "aws:PrincipalAccount" = "111122223333" } }
+    ]) && alltrue([for endpoint in aws_vpc_endpoint.interface : jsondecode(endpoint.policy) == local.interface_endpoint_policy])
+    error_message = "Every endpoint accepts only identities of this account."
+  }
+
+  assert {
     condition     = local.s3_endpoint_policy.Statement[*].Action == ["s3:GetObject"] && local.s3_endpoint_policy.Statement[0].Resource == "arn:aws:s3:::prod-eu-north-1-starport-layer-bucket/*"
     error_message = "Through the S3 endpoint only ECR's layer bucket may be read."
   }
@@ -133,8 +141,8 @@ run "the_data_tier_is_closed_to_everything_else" {
   command = plan
 
   assert {
-    condition = toset([for rule in aws_network_acl.data.ingress : "${rule.cidr_block}:${rule.from_port}"]) == toset([
-      "10.30.0.0/18:5432", "10.30.0.0/18:6379", "10.30.64.0/18:0",
+    condition = toset([for rule in aws_network_acl.data.ingress : "${rule.cidr_block}:${rule.from_port}-${rule.to_port}"]) == toset([
+      "10.30.0.0/18:5432-5432", "10.30.0.0/18:6379-6379", "10.30.64.0/18:0-0",
     ])
     error_message = "Into the data subnets: the app tier on the two database ports, and the tier itself."
   }
@@ -199,8 +207,10 @@ run "the_database_survives" {
       max_connections    = "110"
       log_connections    = "receipt,authentication,authorization"
       log_disconnections = "1"
+
+      log_min_duration_statement = "500"
     }
-    error_message = "TLS only, room for a rollout's connections, sign-ins and sign-outs logged."
+    error_message = "TLS only, room for a rollout's connections, sign-ins, sign-outs and slow statements logged."
   }
 }
 
@@ -258,7 +268,8 @@ run "secrets_and_images_use_the_data_key" {
       for repository in aws_ecr_repository.main :
       repository.image_tag_mutability == "IMMUTABLE" &&
       repository.image_scanning_configuration[0].scan_on_push &&
-      repository.encryption_configuration[0].encryption_type == "KMS"
+      repository.encryption_configuration[0].encryption_type == "KMS" &&
+      repository.encryption_configuration[0].kms_key == aws_kms_key.main["data"].arn
     ])
     error_message = "Image tags can't be overwritten, every image is scanned, and the images are encrypted with our key."
   }

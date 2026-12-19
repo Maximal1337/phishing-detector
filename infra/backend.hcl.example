@@ -1,5 +1,6 @@
 # Copy to backend.hcl (git-ignored) and fill in the bucket that infra/bootstrap created. Every other root is then
 # initialised with: terraform init -backend-config=../backend.hcl
-bucket  = "<state_bucket output of infra/bootstrap>"
-region  = "eu-north-1"
-encrypt = true
+#
+# No "encrypt" here: without a key ID it asks S3 for its plain encryption and so bypasses the bucket's KMS default.
+bucket = "<state_bucket output of infra/bootstrap>"
+region = "eu-north-1"

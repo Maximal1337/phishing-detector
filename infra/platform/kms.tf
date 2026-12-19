@@ -61,6 +61,7 @@ locals {
   }
 }
 
+# The last snapshot of the database can't be read without the data key: see the teardown steps in docs/aws_target.md.
 resource "aws_kms_key" "main" {
   for_each = local.key_policies
 

@@ -17,7 +17,7 @@ locals {
 resource "aws_route53_resolver_firewall_domain_list" "main" {
   for_each = {
     allowed    = local.allowed_domains
-    everything = ["*"]
+    everything = ["*"] # as in AWS's guide; if AWS returns it with a dot, every plan will show a change
   }
 
   name    = "${var.name_prefix}-${each.key}"

@@ -202,7 +202,7 @@ jobs:
           done
 
   # infra/, the target design: checked as code only. The script cuts every way to AWS and refuses tests without
-  # mocks; no credentials, no plan.
+  # mocks: no credentials, and every plan is made against mocks.
   infra:
     runs-on: ubuntu-latest
     timeout-minutes: 30

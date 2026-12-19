@@ -1,5 +1,6 @@
-# Scan results and flag counts for an hour. Losing the cache costs a new scan, so there are no snapshots; the second
-# node is there so that losing a zone doesn't send every request to the detector.
+# The analysis of each email for an hour, and for 7 days which emails flagged a sender's domain. Both can be made again,
+# from a new scan or from the database, so there are no snapshots. The second node keeps the cache when a zone is lost;
+# the app also works without a cache.
 
 locals {
   cache_user = "${var.name_prefix}-api"
@@ -11,7 +12,8 @@ resource "aws_elasticache_subnet_group" "main" {
 }
 
 # The api's two key families and its two commands, plus what a client needs to connect. Not checked against a live
-# server. The app goes on without the cache when a command is refused, so only the cache_errors alarm would show it.
+# server: the app goes on as after a miss, so after a deploy look for cache_failed in the api log (the cache-errors
+# alarm in infra/service counts it) and at the CommandAuthorizationFailures metric.
 resource "aws_elasticache_user" "api" {
   user_id       = local.cache_user
   user_name     = local.cache_user
@@ -30,7 +32,7 @@ resource "aws_elasticache_user_group" "main" {
 
 resource "aws_elasticache_replication_group" "main" {
   replication_group_id = "${var.name_prefix}-cache"
-  description          = "Scan results and flag counts"
+  description          = "Email analyses and domain flags"
 
   engine         = "valkey"
   engine_version = "8.2"

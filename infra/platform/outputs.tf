@@ -15,7 +15,7 @@ output "security_group_ids" {
 }
 
 output "endpoint_ids" {
-  description = "Interface endpoints by service; the execution roles accept calls only through them."
+  description = "Interface endpoints by service; the execution roles may read secrets and pull images only through them."
   value       = { for name, endpoint in aws_vpc_endpoint.interface : name => endpoint.id }
 }
 

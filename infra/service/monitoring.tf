@@ -50,7 +50,7 @@ locals {
     }
     # The app goes on without its cache, so nothing else shows a wrong password or a refused command.
     cache_errors = {
-      description = "Valkey refuses or fails requests; every scan goes to the detector."
+      description = "Valkey refuses or fails requests; the app works on without its cache, only slower."
       namespace   = local.metrics_namespace, metric = "CacheErrors", dimensions = {}
       statistic   = "Sum", period = 300, threshold = 5
     }

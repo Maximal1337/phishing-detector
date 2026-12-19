@@ -10,7 +10,7 @@ resource "aws_db_subnet_group" "main" {
 resource "aws_db_parameter_group" "postgres" {
   name        = "${var.name_prefix}-postgres18"
   family      = "postgres18"
-  description = "TLS only; log every sign-in and sign-out"
+  description = "TLS only; log sign-ins, sign-outs and slow statements"
 
   # 1 is already the default. RDS reports it back as pending-reboot, so any other method here would show a change
   # in every plan.
@@ -21,7 +21,8 @@ resource "aws_db_parameter_group" "postgres" {
   }
 
   # RDS derives its own limit from the memory left over: below 112 here, but the number isn't published. Six api tasks
-  # with 8 connections each, doubled during a rollout, need 96.
+  # with 8 connections each, doubled during a rollout, need 96. So 110 may be more than RDS would choose; the memory for
+  # that many sessions is not measured.
   parameter {
     name         = "max_connections"
     value        = "110"
@@ -38,6 +39,13 @@ resource "aws_db_parameter_group" "postgres" {
     name  = "log_disconnections"
     value = "1"
   }
+
+  # Log statements slower than 500 ms. Bind values are logged too (log_parameter_max_length is the default, -1): an
+  # email's SHA-256, the sender domain and signal ids, never email content (README).
+  parameter {
+    name  = "log_min_duration_statement"
+    value = "500"
+  }
 }
 
 # Created before the instance: RDS would make it without a key and keep its events forever.
@@ -50,10 +58,10 @@ resource "aws_cloudwatch_log_group" "rds" {
 resource "aws_db_instance" "main" {
   #checkov:skip=CKV_AWS_161:The app signs in with passwords from Secrets Manager; an IAM token needs a task role, and no task has one.
   #checkov:skip=CKV_AWS_118:The alarms use the one-minute CloudWatch metrics; enhanced monitoring adds a role and a log group.
-  #checkov:skip=CKV_AWS_353:The slow part is the scan, not SQL; Performance Insights would be added when a query needs it.
+  #checkov:skip=CKV_AWS_353:Not needed to run the service; CloudWatch Database Insights is the next step for the stalls under load described in README.md.
   identifier     = local.db_identifier
   engine         = "postgres"
-  engine_version = "18" # the newest minor; RDS keeps it up to date in the maintenance window
+  engine_version = "18" # RDS picks a recent minor and installs later ones in the maintenance window
   instance_class = "db.t4g.micro"
   multi_az       = true # a standby in another zone takes over when the first one fails
 

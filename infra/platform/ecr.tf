@@ -16,6 +16,8 @@ resource "aws_ecr_repository" "main" {
   }
 }
 
+# ECR doesn't know what is deployed, so 30 must stay above the pushes between two releases; one push can count as
+# several images.
 resource "aws_ecr_lifecycle_policy" "main" {
   for_each = aws_ecr_repository.main
 

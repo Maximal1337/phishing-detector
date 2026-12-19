@@ -1,4 +1,5 @@
-# Every accepted and refused connection in the VPC: addresses, ports and byte counts, no content.
+# Accepted and refused connections in the VPC: addresses, ports and byte counts, no content. AWS doesn't log lookups to
+# the VPC's own resolver.
 
 locals {
   flow_logs_trust_policy = {

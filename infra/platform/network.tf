@@ -87,7 +87,8 @@ resource "aws_route_table_association" "data" {
 }
 
 # A second lock on the data tier, next to its security groups: only the app tier gets in, and only to the two ports.
-# The app subnets keep the open default ACL: one that lists addresses would cut the load balancer's answers to CloudFront.
+# The app subnets keep the open default ACL: the load balancer's answers go to CloudFront's public ranges, and an ACL
+# there would have to list them.
 resource "aws_network_acl" "data" {
   vpc_id     = aws_vpc.main.id
   subnet_ids = aws_subnet.data[*].id

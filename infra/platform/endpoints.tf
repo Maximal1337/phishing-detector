@@ -3,6 +3,20 @@
 locals {
   interface_endpoints = toset(["ecr.api", "ecr.dkr", "logs", "secretsmanager"])
 
+  # Only identities of this account. By default an endpoint takes anybody's AWS keys, and a taken-over container could
+  # send data to the attacker's own account through it. Not tried with a real image pull.
+  interface_endpoint_policy = {
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "OnlyThisAccount"
+      Effect    = "Allow"
+      Principal = "*"
+      Action    = "*"
+      Resource  = "*"
+      Condition = { StringEquals = { "aws:PrincipalAccount" = local.account_id } }
+    }]
+  }
+
   # ECR keeps image layers in a bucket that AWS owns. Nothing else in S3 can be read, and nothing can be written.
   s3_endpoint_policy = {
     Version = "2012-10-17"
@@ -26,6 +40,7 @@ resource "aws_vpc_endpoint" "interface" {
   subnet_ids          = aws_subnet.app[*].id
   security_group_ids  = [aws_security_group.main["endpoints"].id]
   private_dns_enabled = true
+  policy              = jsonencode(local.interface_endpoint_policy)
 
   tags = { Name = "${var.name_prefix}-${each.key}" }
 }
