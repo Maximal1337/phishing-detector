@@ -405,7 +405,7 @@ The tests were run on Linux (containers) and on Windows (Git Bash with Docker De
 
 ### CI
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request, with no AWS credentials:
+`.github/workflows/ci.yml` runs on every push to any branch and every pull request, with no AWS credentials:
 
 - **tests**: Python from the hash-locked files, with a throwaway PostgreSQL service container, so the PostgreSQL tests run too;
 - **images**: the API, the detector and the Flask app, each built as `scripts/build_push.sh` builds and started with the
@@ -416,14 +416,14 @@ The tests were run on Linux (containers) and on Windows (Git Bash with Docker De
 - **integration**: `scripts/contract.sh all`;
 - **supply**: the repository rules (`scripts/check_repo.py`: every image pinned by digest, in Dockerfiles, compose files
   and the workflow; Actions by SHA; script modes; line endings; no references to private working notes, in the files
-  and messages of every commit since main), the 7-day
-  rule on every lock, the Gradle wrapper jar's checksum;
+  and messages of every commit since main), the 7-day rule on every lock, the Gradle wrapper jar's checksum;
 - **gitleaks** over the whole history (the official image, by digest);
 - **terraform** and **checkov**, unchanged: `terraform fmt -check`, `init -backend=false` and `validate` in both roots,
   tflint with the pinned AWS ruleset; checkov on Python 3.12, the version its package supports.
 
-Actions are pinned to commit SHAs. CI runs only after a push; `scripts/ci_local.sh` runs the same commands locally,
-which proves the commands but not the workflow file or the runner's tools.
+Actions are pinned to commit SHAs. `scripts/ci_local.sh` runs the same commands locally, before a push, except the
+terraform and checkov jobs and the tests that need git or the Java sources (the test image has neither). It proves the
+commands it runs, not the workflow file or the runner's tools.
 
 ## Deploy to AWS
 

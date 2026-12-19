@@ -1,13 +1,14 @@
-# Checks on every push to main and every pull request. No AWS credentials: nothing here
+# Checks on every push to any branch and every pull request. No AWS credentials: nothing here
 # reaches AWS, pushes an image or changes infrastructure. scripts/ci_local.sh runs the same jobs
-# locally (it proves the commands, not this file's syntax or the runner's tools).
+# locally, except terraform and checkov (it proves the commands, not this file's syntax or the
+# runner's tools).
 # Actions are pinned to full commit SHAs (the tag is in the comment), so a
 # moved or compromised tag can't change what runs here.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
 
 permissions:
@@ -134,7 +135,7 @@ jobs:
 
       # Every image pinned by digest (each FROM, each image: in compose files and workflows, each image a
       # workflow passes to docker run), every uses: by a 40-hex SHA, script modes, line endings, and no
-      # references to private working notes in tracked files or the branch's commit messages.
+      # references to private working notes in the files or messages of any commit since main.
       - name: Pins, modes, line endings and note references
         run: python scripts/check_repo.py
 
