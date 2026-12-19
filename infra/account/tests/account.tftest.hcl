@@ -72,10 +72,13 @@ run "the_plan_role_only_reads" {
   }
 
   assert {
-    condition = contains(flatten([
-      for statement in local.ci_plan_policy.Statement : statement.Action if statement.Effect == "Deny" && try(statement.Resource, []) == ["*"]
-    ]), "secretsmanager:GetSecretValue")
-    error_message = "Code from a pull request must not read a secret."
+    condition = length(setsubtract([
+      "secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "logs:FilterLogEvents", "logs:GetLogEvents", "logs:GetLogRecord",
+      "logs:GetQueryResults", "logs:StartLiveTail", "logs:StartQuery", "rds:DownloadCompleteDBLogFile", "rds:DownloadDBLogFilePortion",
+      ], flatten([
+        for statement in local.ci_plan_policy.Statement : statement.Action if statement.Effect == "Deny" && try(statement.Resource, []) == ["*"]
+    ]))) == 0
+    error_message = "Code from a pull request must not read a secret or a log, by any of the ways ReadOnlyAccess leaves open."
   }
 
   assert {
@@ -87,7 +90,7 @@ run "the_plan_role_only_reads" {
 run "the_apply_role_cannot_become_an_administrator" {
   command = plan
 
-  # Every IAM action it has, with the condition it comes with. A new one has to be added here too.
+  # Every IAM action it has. A new one has to be added here too.
   assert {
     condition = toset(flatten([
       for statement in local.ci_apply_policy.Statement : [for action in statement.Action : action if startswith(action, "iam:")] if statement.Effect == "Allow"
@@ -103,10 +106,21 @@ run "the_apply_role_cannot_become_an_administrator" {
     condition = alltrue([
       for statement in local.ci_apply_policy.Statement :
       statement.Resource == ["arn:aws:iam::111122223333:role/triage-*"] &&
-      statement.Condition.StringEquals["iam:PermissionsBoundary"] == "arn:aws:iam::111122223333:policy/triage-account-boundary"
-      if statement.Effect == "Allow" && contains(statement.Action, "iam:CreateRole")
+      try(statement.Condition.StringEquals["iam:PermissionsBoundary"], "") == "arn:aws:iam::111122223333:policy/triage-account-boundary"
+      if statement.Effect == "Allow" && length(setintersection(statement.Action, [
+        "iam:CreateRole", "iam:DeleteRole", "iam:UpdateRole", "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy",
+        "iam:PutRolePermissionsBoundary",
+      ])) > 0
     ])
-    error_message = "Roles may be created only with our prefix and only inside the boundary."
+    error_message = "Every right to create or change a role holds only for our prefix and only inside the boundary."
+  }
+
+  assert {
+    condition = one([
+      for statement in local.ci_apply_policy.Statement : toset(statement.Condition.StringEquals["iam:PassedToService"])
+      if statement.Effect == "Allow" && contains(statement.Action, "iam:PassRole")
+    ]) == toset(["ecs-tasks.amazonaws.com", "vpc-flow-logs.amazonaws.com"])
+    error_message = "A role may be handed only to the two services that use ours."
   }
 
   assert {
@@ -116,10 +130,10 @@ run "the_apply_role_cannot_become_an_administrator" {
 
   assert {
     condition = alltrue([
-      for action in ["iam:CreateUser", "iam:CreateAccessKey", "iam:DeleteRolePermissionsBoundary", "secretsmanager:GetSecretValue"] :
-      contains(one([for statement in local.ci_apply_policy.Statement : statement.Action if statement.Sid == "NoSecretValuesNoPeople"]), action)
+      for action in ["iam:CreateUser", "iam:CreateAccessKey", "iam:DeleteRolePermissionsBoundary", "secretsmanager:GetSecretValue", "sts:AssumeRole", "ecr:PutImage"] :
+      contains(one([for statement in local.ci_apply_policy.Statement : statement.Action if statement.Sid == "NeverNeeded" && statement.Effect == "Deny"]), action)
     ])
-    error_message = "No users, no keys, no way out of the boundary, no secret values."
+    error_message = "No users, no keys, no way out of the boundary, no reading of secrets, no other role, no images."
   }
 
   assert {
@@ -128,7 +142,7 @@ run "the_apply_role_cannot_become_an_administrator" {
         "arn:aws:iam::111122223333:policy/triage-account-boundary", "arn:aws:iam::111122223333:role/triage-ci-*",
         "arn:aws:s3:::triage-account-trail-test/*", "arn:aws:kms:eu-north-1:111122223333:key/account",
       ] :
-      contains(one([for statement in local.ci_apply_policy.Statement : statement.Resource if statement.Sid == "HandsOffThisRoot"]), arn)
+      contains(one([for statement in local.ci_apply_policy.Statement : statement.Resource if statement.Effect == "Deny" && statement.Action == ["*"]]), arn)
     ])
     error_message = "CI must not change the boundary, its own roles or the audit log."
   }
@@ -205,6 +219,11 @@ run "four_events_ring" {
   assert {
     condition     = toset([for notification in aws_budgets_budget.monthly.notification : notification.notification_type]) == toset(["ACTUAL", "FORECASTED"])
     error_message = "A warning for money spent and one for the forecast."
+  }
+
+  assert {
+    condition     = aws_budgets_budget.monthly.cost_types[0].include_credit == false
+    error_message = "A budget that counts credits as income stays silent until they are gone."
   }
 }
 

@@ -124,7 +124,7 @@ resource "aws_service_discovery_service" "detector" {
 
     dns_records {
       type = "A"
-      ttl  = 10 # how long the api may keep using a stopped task's address
+      ttl  = 10 # Java adds its own 30 s, so the api may use a stopped task's address for about 40 s
     }
   }
 

@@ -49,7 +49,8 @@ locals {
         Effect = "Deny"
         Action = [
           "secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue",
-          "logs:FilterLogEvents", "logs:GetLogEvents", "logs:StartQuery",
+          "logs:FilterLogEvents", "logs:GetLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartLiveTail",
+          "logs:StartQuery", "rds:DownloadCompleteDBLogFile", "rds:DownloadDBLogFilePortion",
         ]
         Resource = ["*"]
       },
@@ -141,10 +142,14 @@ locals {
         }
       },
       {
-        # Terraform writes secrets and never reads them back.
-        Sid      = "NoSecretValuesNoPeople"
-        Effect   = "Deny"
-        Action   = ["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:DeleteRolePermissionsBoundary"]
+        # What Terraform never needs: reading a secret back, pushing an image, people, keys, becoming another role. A
+        # release could still hand the secrets to a task that prints them, so the review before it has to look.
+        Sid    = "NeverNeeded"
+        Effect = "Deny"
+        Action = [
+          "ecr:PutImage", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:CreateUser", "iam:DeleteRolePermissionsBoundary",
+          "secretsmanager:BatchGetSecretValue", "secretsmanager:GetSecretValue", "sts:AssumeRole",
+        ]
         Resource = ["*"]
       },
       {

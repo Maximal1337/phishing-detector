@@ -3,6 +3,11 @@ mock_provider "aws" {
     defaults = { account_id = "111122223333" }
   }
 
+  mock_resource "aws_cloudfront_origin_request_policy" {
+    defaults        = { id = "all-headers" }
+    override_during = plan
+  }
+
   mock_resource "aws_lb" {
     defaults = {
       arn        = "arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/triage/0123456789abcdef"
@@ -137,7 +142,12 @@ run "settings_the_app_reads" {
   }
 
   assert {
-    condition     = toset(local.containers.api.secrets[*].name) == toset(["DB_PASSWORD", "CACHE_URL", "BASIC_AUTH_USER", "BASIC_AUTH_PASSWORD"])
+    condition = { for secret in local.containers.api.secrets : secret.name => secret.valueFrom } == {
+      DB_PASSWORD         = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:db-app"
+      CACHE_URL           = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:cache-url"
+      BASIC_AUTH_USER     = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:basic-auth:username::"
+      BASIC_AUTH_PASSWORD = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:basic-auth:password::"
+    }
     error_message = "Secrets of the api."
   }
 
@@ -344,7 +354,11 @@ run "cloudfront_passes_the_password_on_and_keeps_nothing" {
   assert {
     condition = (
       aws_cloudfront_origin_request_policy.all_headers.headers_config[0].header_behavior == "allViewerAndWhitelistCloudFront" &&
-      one(aws_cloudfront_origin_request_policy.all_headers.headers_config[0].headers).items == toset(["CloudFront-Viewer-Address"])
+      one(aws_cloudfront_origin_request_policy.all_headers.headers_config[0].headers).items == toset(["CloudFront-Viewer-Address"]) &&
+      alltrue([
+        for behavior in concat(aws_cloudfront_distribution.main.ordered_cache_behavior, aws_cloudfront_distribution.main.default_cache_behavior) :
+        behavior.origin_request_policy_id == aws_cloudfront_origin_request_policy.all_headers.id
+      ])
     )
     error_message = "Otherwise CloudFront drops Authorization and no one can sign in."
   }
@@ -426,6 +440,14 @@ run "firewall_logs_hide_mail_and_password" {
       protection.field[0].field_type => protection.action
     } == { BODY = "SUBSTITUTION", SINGLE_HEADER = "SUBSTITUTION" }
     error_message = "Neither the mail nor the password may reach the firewall's log."
+  }
+
+  assert {
+    condition = one([
+      for protection in aws_wafv2_web_acl.main.data_protection_config[0].data_protection :
+      protection.field[0].field_keys if protection.field[0].field_type == "SINGLE_HEADER"
+    ]) == tolist(["authorization"])
+    error_message = "The protected header must be the one that carries the password."
   }
 }
 

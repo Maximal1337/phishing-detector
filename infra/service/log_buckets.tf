@@ -1,6 +1,6 @@
 # Three buckets for the logs of the load balancer, CloudFront and the web firewall. Each lets in exactly one AWS
-# service, for this account only. The statements are written here because AWS would otherwise add them itself, and
-# Terraform would see a change it didn't make.
+# service, for this account only. The load balancer can't turn its logs on without its statement; for the other two AWS
+# would add the statements itself, and Terraform would see a change it didn't make.
 
 locals {
   log_delivery_conditions = { "s3:x-amz-acl" = "bucket-owner-full-control", "aws:SourceAccount" = local.account_id }

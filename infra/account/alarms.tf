@@ -95,6 +95,11 @@ resource "aws_budgets_budget" "monthly" {
   limit_unit   = "USD"
   time_unit    = "MONTHLY"
 
+  # Counts what is used, not what is billed: otherwise it would stay silent while credits pay for everything.
+  cost_types {
+    include_credit = false
+  }
+
   dynamic "notification" {
     for_each = { ACTUAL = 80, FORECASTED = 100 }
 

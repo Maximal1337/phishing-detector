@@ -79,7 +79,7 @@ locals {
       Effect    = "Allow"
       Principal = { Service = "cloudtrail.amazonaws.com" }
       Action    = "sts:AssumeRole"
-      Condition = { StringEquals = { "aws:SourceArn" = local.trail_arn } }
+      # No aws:SourceArn condition: AWS documents it for the bucket and the key, not for this role.
     }]
   }
 

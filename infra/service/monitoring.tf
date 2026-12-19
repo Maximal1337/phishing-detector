@@ -26,7 +26,7 @@ locals {
   }
 
   alarms = merge({
-    # Five in a minute is a fault; a single one can be one broken mail or a task that just stopped.
+    # Five in a minute is a fault; a single one can be one broken mail.
     alb_5xx = {
       description = "The load balancer answered 5xx itself: no healthy api task, or none answered."
       namespace   = "AWS/ApplicationELB", metric = "HTTPCode_ELB_5XX_Count", dimensions = local.alb_dimensions
@@ -37,10 +37,12 @@ locals {
       namespace   = "AWS/ApplicationELB", metric = "HTTPCode_Target_5XX_Count", dimensions = local.alb_dimensions
       statistic   = "Sum", period = 60, threshold = 5
     }
+    # Three bad minutes in a row: while the detector is replaced the api can miss it for about 40 s, and this alarm must
+    # not undo a healthy release.
     scan_errors = {
       description = "Scans fail: the detector doesn't answer, or an analysis ended in an error."
       namespace   = local.metrics_namespace, metric = "ScanErrors", dimensions = {}
-      statistic   = "Sum", period = 60, threshold = 5
+      statistic   = "Sum", period = 60, periods = 3, threshold = 5
     }
     # One is enough here: without the history a verdict leaves out what is known about the sender.
     history_errors = {

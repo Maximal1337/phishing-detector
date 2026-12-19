@@ -141,15 +141,17 @@ run "the_data_tier_is_closed_to_everything_else" {
   command = plan
 
   assert {
-    condition = toset([for rule in aws_network_acl.data.ingress : "${rule.cidr_block}:${rule.from_port}-${rule.to_port}"]) == toset([
-      "10.30.0.0/18:5432-5432", "10.30.0.0/18:6379-6379", "10.30.64.0/18:0-0",
+    condition = toset([for rule in aws_network_acl.data.ingress : "${rule.action} ${rule.cidr_block} ${rule.from_port}-${rule.to_port}"]) == toset([
+      "allow 10.30.0.0/18 5432-5432", "allow 10.30.0.0/18 6379-6379", "allow 10.30.64.0/18 0-0",
     ])
     error_message = "Into the data subnets: the app tier on the two database ports, and the tier itself."
   }
 
   assert {
-    condition     = toset(aws_network_acl.data.egress[*].cidr_block) == toset(["10.30.0.0/18", "10.30.64.0/18"])
-    error_message = "Out of the data subnets: only to the app tier and the tier itself."
+    condition = toset([for rule in aws_network_acl.data.egress : "${rule.action} ${rule.cidr_block} ${rule.from_port}-${rule.to_port}"]) == toset([
+      "allow 10.30.0.0/18 1024-65535", "allow 10.30.64.0/18 0-0",
+    ])
+    error_message = "Out of the data subnets: replies to the app tier, and the tier itself."
   }
 }
 
@@ -174,8 +176,8 @@ run "dns_only_for_our_names" {
   }
 
   assert {
-    condition     = aws_route53_resolver_firewall_rule.allow.firewall_domain_redirection_action == "TRUST_REDIRECTION_DOMAIN"
-    error_message = "Without it every alias in a chain would have to be on the list."
+    condition     = aws_route53_resolver_firewall_rule.allow.action == "ALLOW" && aws_route53_resolver_firewall_rule.allow.firewall_domain_redirection_action == "TRUST_REDIRECTION_DOMAIN"
+    error_message = "Our names must pass, without every alias in a chain being on the list."
   }
 }
 
@@ -291,8 +293,8 @@ run "keys_rotate_and_belong_to_the_account" {
   assert {
     condition = alltrue([
       for statement in local.key_policies.logs.Statement :
-      statement.Principal != { AWS = "*" } || statement.Condition == {
-        StringEquals               = { "kms:CallerAccount" = "111122223333", "kms:ViaService" = "logs.eu-north-1.amazonaws.com" }
+      !strcontains(jsonencode(statement.Principal), "\"*\"") || statement.Condition == {
+        StringEquals = { "kms:CallerAccount" = "111122223333", "kms:ViaService" = "logs.eu-north-1.amazonaws.com" }
       }
     ])
     error_message = "The log key may be open to every role of this account only through CloudWatch Logs."
