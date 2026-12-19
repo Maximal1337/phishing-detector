@@ -26,7 +26,8 @@ locals {
   }
 
   alarms = merge({
-    # Five in a minute is a fault; a single one can be one broken mail.
+    # Five in a minute is a fault; a single one can be one broken mail. With fewer scans than that, these stay silent even
+    # if all of them fail.
     alb_5xx = {
       description = "The load balancer answered 5xx itself: no healthy api task, or none answered."
       namespace   = "AWS/ApplicationELB", metric = "HTTPCode_ELB_5XX_Count", dimensions = local.alb_dimensions

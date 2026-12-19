@@ -9,7 +9,7 @@ output "task_definition_arns" {
 
 # Not tried on AWS yet. Terraform registers the revisions; these commands, in this order, put them to work.
 output "release_commands" {
-  description = "Run 0 first and write the ARNs down: a rollback needs them. After each wait run it again: the new ARN must show COMPLETED. The old ARN means that ECS rolled back, so stop there. Code 255 from a wait means that ten minutes are over, not that the release failed. On the first install the services still have no tasks at the end: set autoscaling_enabled = true and apply, which starts three of each."
+  description = "Run 0 first and write the ARNs down: a rollback needs them. After each wait run it again: the service must show the ARN named in its own command, and COMPLETED. Another ARN means that ECS rolled back, so stop there. After a change of passwords only, the ARN is the same either way: look at the service's events. Code 255 from a wait means that ten minutes are over, not that the release failed. On the first install the services still have no tasks at the end: set autoscaling_enabled = true and apply, which starts three of each."
   value = {
     "0_revisions" = "aws ecs describe-services --cluster ${local.cluster} --services detector api --query 'services[].[serviceName,deployments[0].taskDefinition,deployments[0].rolloutState]' --output text"
     "1_migrate"   = "aws ecs run-task --cluster ${local.cluster} --task-definition ${aws_ecs_task_definition.main["migrate"].arn} --launch-type FARGATE --platform-version 1.4.0 --network-configuration 'awsvpcConfiguration={subnets=[${join(",", local.subnet_ids)}],securityGroups=[${local.platform.security_group_ids.migrate}],assignPublicIp=DISABLED}' --query 'tasks[0].taskArn' --output text"

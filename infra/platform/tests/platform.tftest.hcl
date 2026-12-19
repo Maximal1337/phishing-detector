@@ -104,7 +104,11 @@ run "endpoints_in_every_zone" {
   }
 
   assert {
-    condition     = local.s3_endpoint_policy.Statement[*].Action == ["s3:GetObject"] && local.s3_endpoint_policy.Statement[0].Resource == "arn:aws:s3:::prod-eu-north-1-starport-layer-bucket/*"
+    condition = (
+      local.s3_endpoint_policy.Statement[*].Action == ["s3:GetObject"] &&
+      local.s3_endpoint_policy.Statement[0].Resource == "arn:aws:s3:::prod-eu-north-1-starport-layer-bucket/*" &&
+      jsondecode(aws_vpc_endpoint.s3.policy) == local.s3_endpoint_policy
+    )
     error_message = "Through the S3 endpoint only ECR's layer bucket may be read."
   }
 }
