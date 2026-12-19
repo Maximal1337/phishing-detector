@@ -22,7 +22,7 @@ data "aws_cloudfront_cache_policy" "disabled" {
 }
 
 # Every viewer header goes on to the app. Without Authorization no one could sign in; Host is what the load balancer's
-# certificate is checked against. The added header carries the visitor's address.
+# certificate is checked against. The added header carries the visitor's address; the app doesn't use it today.
 resource "aws_cloudfront_origin_request_policy" "all_headers" {
   name = "${var.name_prefix}-all-headers-and-viewer-address"
 
@@ -44,7 +44,7 @@ resource "aws_cloudfront_origin_request_policy" "all_headers" {
   }
 }
 
-# The app sends its other security headers itself; it can't know that it is behind HTTPS.
+# The app sends its other security headers itself. It sends no HSTS, so the edge adds it.
 resource "aws_cloudfront_response_headers_policy" "hsts" {
   #checkov:skip=CKV_AWS_259:No preload: that list takes the whole registered domain with every other site on it, and leaving it takes months.
   name = "${var.name_prefix}-hsts"
@@ -89,7 +89,6 @@ resource "aws_cloudfront_distribution" "main" {
     viewer_protocol_policy = "https-only"
     allowed_methods        = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
     cached_methods         = ["GET", "HEAD"]
-    compress               = true
 
     cache_policy_id            = data.aws_cloudfront_cache_policy.disabled.id
     origin_request_policy_id   = aws_cloudfront_origin_request_policy.all_headers.id
@@ -101,7 +100,6 @@ resource "aws_cloudfront_distribution" "main" {
     viewer_protocol_policy = "redirect-to-https"
     allowed_methods        = ["GET", "HEAD"]
     cached_methods         = ["GET", "HEAD"]
-    compress               = true
 
     cache_policy_id            = data.aws_cloudfront_cache_policy.disabled.id
     origin_request_policy_id   = aws_cloudfront_origin_request_policy.all_headers.id

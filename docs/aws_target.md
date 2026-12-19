@@ -81,24 +81,24 @@ Each root: copy `terraform.tfvars.example`, then `terraform init -backend-config
 3. `platform`: apply.
 4. Build both images and push them; note the digests.
 5. `service`: apply with the two digests. It waits for the domain's certificates. Both services start with **0 tasks**.
-6. Run the `release_commands` output in order: `migrate`, its exit code must be 0; then the detector; then the api. After
-   each service, check that it runs the new revision: the wait also ends well after ECS has gone back to the old one.
-   The first time, add `--desired-count 3` to both `update-service` commands.
-7. `service`: apply again with `autoscaling_enabled = true`. This also creates the alarms on the number of tasks.
+6. Run the `release_commands` output in order: note the revisions, run `migrate` (its exit code must be 0), the detector,
+   the api. After each wait, look at the revision again: the wait also ends well after ECS has gone back to the old one.
+7. `service`: apply again with `autoscaling_enabled = true`. Only this starts the first tasks, three of each, and it
+   creates the alarms on their number. Until then the site answers 503.
 
-**A release** is steps 4 to 6 without `--desired-count`. Terraform only registers the new task definitions. The services
-ignore that change, so an apply never rolls out a version before its migration.
+**A release** is steps 4 to 6. Terraform only registers the new task definitions. The services ignore that change, so an
+apply never rolls out a version before its migration.
 
 **A rollback** is `update-service` with the previous task definition; old revisions stay active. It works only under one
 rule: **a migration must leave the previous version working** (add first, remove one release later). ECS also goes back by
 itself when new tasks don't become healthy or when an error alarm rings during the rollout.
 
-**While the detector is being replaced**, some scans can get a 503 for about 40 seconds: the api keeps an address it has
-looked up (10 s in DNS, 30 s in Java) and doesn't repeat a scan.
+**While the detector is being replaced**, some scans can get a 503: Java keeps an address it has looked up for a while, and
+the api doesn't repeat a scan. Setting that time is a task for the application.
 
 **Passwords** change when a number in `secret_versions` (platform) is raised. Terraform can't compare these values, so
 raise `cache` also after a failed apply of `platform` and after the cache was replaced: otherwise the user and `CACHE_URL`
-can hold different passwords. Tasks read secrets only at start, so deploy the api afterwards.
+can hold different passwords. Tasks read secrets only at start, so run the api's release command afterwards.
 
 ## Still missing in the application
 
@@ -136,8 +136,7 @@ In reverse order, and the protections first:
 
 ## Cost
 
-An estimate of 2026-12-19 for eu-north-1, running around the clock with almost no traffic and without free tiers. Nothing
-runs now, so the cost is $0.
+An estimate of 2026-12-19 for eu-north-1, around the clock, almost no traffic, no free tiers. Nothing runs now: $0.
 
 | Part | $ a day | $ a month |
 |---|---|---|
@@ -188,6 +187,7 @@ Not in it: the domain, traffic to visitors, log files in S3. AWS's price pages: 
 
 - One shared password until there are user accounts. Whoever has it sees the whole history.
 - The mail's text crosses two hops inside the VPC unencrypted.
+- Four slow mails at once can occupy a detector task. It then misses its health check, and ECS replaces it.
 - `ci-plan` runs code from a pull request and can read the state, the names and the settings of all resources, but no
   secret values, logs or other files. Only people who can push to the repository can start it.
 - `ci-apply` may do anything within the services it manages. It can't read a secret directly, but it could start a task

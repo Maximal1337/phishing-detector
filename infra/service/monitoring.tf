@@ -37,8 +37,7 @@ locals {
       namespace   = "AWS/ApplicationELB", metric = "HTTPCode_Target_5XX_Count", dimensions = local.alb_dimensions
       statistic   = "Sum", period = 60, threshold = 5
     }
-    # Three bad minutes in a row: while the detector is replaced the api can miss it for about 40 s, and this alarm must
-    # not undo a healthy release.
+    # Three minutes in a row: replacing the detector's tasks fails some scans for a while, a broken one keeps failing.
     scan_errors = {
       description = "Scans fail: the detector doesn't answer, or an analysis ended in an error."
       namespace   = local.metrics_namespace, metric = "ScanErrors", dimensions = {}
@@ -69,10 +68,11 @@ locals {
       namespace   = "AWS/RDS", metric = "CPUUtilization", dimensions = local.db_dimensions
       statistic   = "Average", period = 300, periods = 2, threshold = 80
     }
+    # RDS starts to grow the volume at 10 % free, which is 2 GiB of the first 20; an alarm there would ring every time.
     db_storage = {
-      description = "Less than 2 GiB free, although the volume grows by itself up to 100 GiB."
+      description = "Less than 1 GiB free: the volume should have grown before this."
       namespace   = "AWS/RDS", metric = "FreeStorageSpace", dimensions = local.db_dimensions
-      statistic   = "Minimum", period = 300, threshold = 2 * 1024 * 1024 * 1024
+      statistic   = "Minimum", period = 300, threshold = 1024 * 1024 * 1024
       comparison  = "LessThanThreshold", missing = "breaching" # no data at all means no database
     }
     # The limit is 110. Six api tasks hold up to 48 connections, twice that during a rollout.
@@ -82,7 +82,7 @@ locals {
       statistic   = "Maximum", period = 60, periods = 5, threshold = 80
     }
     }, {
-    # Valkey runs commands on one thread, and the node has two vCPUs: 45 % of the node is 90 % of that thread.
+    # Valkey runs commands on one core of two, so 50 % is already full; AWS suggests 90 / 2.
     for node in local.platform.cache_cluster_ids : "cache_cpu_${node}" => {
       description = "A Valkey node is busy for ten minutes."
       namespace   = "AWS/ElastiCache", metric = "CPUUtilization", dimensions = { CacheClusterId = node }

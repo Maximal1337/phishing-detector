@@ -2,7 +2,8 @@
 # bodies only count: in block mode they would refuse every mail over 8 KB and every mail with a script in it.
 
 locals {
-  # The names are exact: AWS ignores an unknown one without an error.
+  # The names are exact: AWS ignores an unknown one without an error. AWS updates these groups by itself: a new rule that
+  # reads the body could block until it is listed here.
   waf_managed_groups = {
     AWSManagedRulesAmazonIpReputationList = { priority = 10, count = [] }
     AWSManagedRulesCommonRuleSet = {
@@ -121,7 +122,7 @@ resource "aws_wafv2_web_acl" "main" {
   }
 }
 
-# AWS doesn't say whether this bucket may be in another Region than the firewall.
+# The WAF guide doesn't say whether this bucket may be in another Region than the firewall.
 resource "aws_wafv2_web_acl_logging_configuration" "main" {
   provider = aws.us_east_1
 

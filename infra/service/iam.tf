@@ -35,6 +35,7 @@ locals {
           Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
           Resource = ["${aws_cloudwatch_log_group.task[name].arn}:*"]
         },
+        # No secrets, no statements. A filter, because both sides of "? :" must have the same type.
         ], [for statement in [
           {
             Sid       = "ReadOwnSecrets"

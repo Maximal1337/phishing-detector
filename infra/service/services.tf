@@ -2,7 +2,8 @@
 #
 # Terraform registers task definitions but never rolls them out: both services ignore later changes of task_definition
 # and desired_count, and start with no tasks. A release runs migrate first and then moves the services to the new
-# revisions; the commands are in the release_commands output.
+# revisions; the commands are in the release_commands output. On the first install the services still have no tasks after
+# that: set autoscaling_enabled = true and apply, which starts three of each.
 
 resource "aws_ecs_cluster" "main" {
   #checkov:skip=CKV_AWS_65:The alarms use the free per-service metrics; Container Insights is paid per metric.
@@ -30,8 +31,8 @@ resource "aws_ecs_service" "api" {
   desired_count          = 0
   enable_execute_command = false # a shell in a running task would need a writable disk and a task role
 
-  # Java needs up to 40 s to answer its first health check.
-  health_check_grace_period_seconds = 60
+  # A guess: the start was not measured at half a vCPU. Too long only delays stopping a task that never gets healthy.
+  health_check_grace_period_seconds = 120
 
   deployment_minimum_healthy_percent = 100
   deployment_maximum_percent         = 200
@@ -124,7 +125,7 @@ resource "aws_service_discovery_service" "detector" {
 
     dns_records {
       type = "A"
-      ttl  = 10 # Java adds its own 30 s, so the api may use a stopped task's address for about 40 s
+      ttl  = 10 # only the VPC resolver's part: the JVM keeps an answer for 30 s more
     }
   }
 

@@ -2,7 +2,8 @@
 # local.containers, and so holds for all three.
 
 locals {
-  # The public certificates of RDS, inside the api image. The image doesn't have the file yet.
+  # The public certificates of RDS, inside the api image. The image doesn't have the file yet, and the app doesn't read
+  # DB_SSLROOTCERT yet.
   rds_ca_file = "/app/rds-ca.pem"
 
   db_environment = {
@@ -98,7 +99,7 @@ locals {
 }
 
 resource "aws_cloudwatch_log_group" "task" {
-  for_each = toset(["api", "detector", "migrate"])
+  for_each = local.tasks
 
   name              = "/${var.name_prefix}/${each.key}"
   retention_in_days = var.log_retention_days

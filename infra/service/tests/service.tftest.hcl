@@ -209,6 +209,11 @@ run "each_role_reads_only_its_own_secrets" {
   }
 
   assert {
+    condition     = alltrue([for action in flatten(local.execution_policies.detector.Statement[*].Action) : contains(["ecr", "logs"], split(":", action)[0])])
+    error_message = "The detector has no secrets, so its role gets neither the key nor the right to read one."
+  }
+
+  assert {
     condition = alltrue([
       for policy in local.execution_policies : one([
         for statement in policy.Statement : toset(statement.Condition.StringEquals["aws:SourceVpce"]) if contains(statement.Action, "ecr:BatchGetImage")
@@ -280,7 +285,8 @@ run "a_bad_release_goes_back" {
   assert {
     condition = alltrue([
       for service in [aws_ecs_service.api, aws_ecs_service.detector] :
-      service.deployment_minimum_healthy_percent == 100 && service.deployment_circuit_breaker[0].rollback &&
+      service.deployment_minimum_healthy_percent == 100 &&
+      service.deployment_circuit_breaker[0].enable && service.deployment_circuit_breaker[0].rollback &&
       service.alarms[0].enable && service.alarms[0].rollback && service.platform_version == "1.4.0" && !service.enable_execute_command
     ])
     error_message = "All tasks stay up during a rollout, and a failed one is rolled back."
@@ -292,6 +298,11 @@ run "a_bad_release_goes_back" {
       toset(aws_ecs_service.detector.alarms[0].alarm_names) == toset(["triage-scan-errors"])
     )
     error_message = "Only error alarms may stop a rollout."
+  }
+
+  assert {
+    condition     = aws_service_discovery_service.detector.health_check_custom_config[0].failure_threshold == 1
+    error_message = "Without this block the api would be sent to detectors that aren't healthy."
   }
 }
 
@@ -318,7 +329,7 @@ run "https_only_behind_cloudfront" {
       aws_cloudfront_vpc_origin.alb.vpc_origin_endpoint_config[0].origin_protocol_policy == "https-only" &&
       toset(aws_cloudfront_vpc_origin.alb.vpc_origin_endpoint_config[0].origin_ssl_protocols[0].items) == toset(["TLSv1.2"])
     )
-    error_message = "CloudFront talks to the load balancer only over TLS 1.2."
+    error_message = "CloudFront reaches the load balancer over HTTPS only, and TLS 1.2 is the oldest version allowed."
   }
 
   assert {
@@ -386,10 +397,11 @@ run "cloudfront_passes_the_password_on_and_keeps_nothing" {
   assert {
     condition = (
       aws_cloudfront_distribution.main.ordered_cache_behavior[0].path_pattern == "/api/*" &&
+      contains(aws_cloudfront_distribution.main.ordered_cache_behavior[0].allowed_methods, "POST") &&
       aws_cloudfront_distribution.main.ordered_cache_behavior[0].viewer_protocol_policy == "https-only" &&
       aws_cloudfront_distribution.main.default_cache_behavior[0].viewer_protocol_policy == "redirect-to-https"
     )
-    error_message = "The API refuses plain HTTP, the pages redirect."
+    error_message = "The API takes a POST and refuses plain HTTP, the pages redirect."
   }
 }
 
