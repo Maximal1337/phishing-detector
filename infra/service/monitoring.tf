@@ -1,0 +1,171 @@
+# Alarms to an e-mail topic, and the metrics that come from the api's JSON log lines.
+
+locals {
+  metrics_namespace = var.name_prefix
+  alb_dimensions    = { LoadBalancer = aws_lb.main.arn_suffix }
+  target_dimensions = merge(local.alb_dimensions, { TargetGroup = aws_lb_target_group.api.arn_suffix })
+  db_dimensions     = { DBInstanceIdentifier = local.platform.db.identifier }
+
+  # A failed scan is a line in the api's log, also when the cause is in the detector.
+  log_metrics = {
+    ScanErrors    = ["detector_unavailable", "analysis_failed", "sha_mismatch", "unhandled_error"]
+    HistoryErrors = ["history_read_failed", "history_write_failed"]
+    CacheErrors   = ["cache_failed", "cache_decode_failed"]
+  }
+
+  log_patterns = merge(
+    { for metric, events in local.log_metrics : metric => "{ ${join(" || ", [for event in events : "($.event = \"${event}\")"])} }" },
+    { SignInFailures = "{ ($.event = \"request\") && ($.status = 401) }" },
+  )
+
+  # Whatever an alarm doesn't set: at or above the threshold once, and no data is fine.
+  alarm_defaults = {
+    comparison = "GreaterThanOrEqualToThreshold"
+    periods    = 1
+    missing    = "notBreaching"
+  }
+
+  alarms = merge({
+    # Five in a minute is a fault; a single one can be one broken mail or a task that just stopped.
+    alb_5xx = {
+      description = "The load balancer answered 5xx itself: no healthy api task, or none answered."
+      namespace   = "AWS/ApplicationELB", metric = "HTTPCode_ELB_5XX_Count", dimensions = local.alb_dimensions
+      statistic   = "Sum", period = 60, threshold = 5
+    }
+    target_5xx = {
+      description = "The api answered 5xx."
+      namespace   = "AWS/ApplicationELB", metric = "HTTPCode_Target_5XX_Count", dimensions = local.alb_dimensions
+      statistic   = "Sum", period = 60, threshold = 5
+    }
+    scan_errors = {
+      description = "Scans fail: the detector doesn't answer, or an analysis ended in an error."
+      namespace   = local.metrics_namespace, metric = "ScanErrors", dimensions = {}
+      statistic   = "Sum", period = 60, threshold = 5
+    }
+    # One is enough here: without the history a verdict leaves out what is known about the sender.
+    history_errors = {
+      description = "The scan history could not be read or written; verdicts are made without it."
+      namespace   = local.metrics_namespace, metric = "HistoryErrors", dimensions = {}
+      statistic   = "Sum", period = 300, threshold = 1
+    }
+    # The app goes on without its cache, so nothing else shows a wrong password or a refused command.
+    cache_errors = {
+      description = "Valkey refuses or fails requests; every scan goes to the detector."
+      namespace   = local.metrics_namespace, metric = "CacheErrors", dimensions = {}
+      statistic   = "Sum", period = 300, threshold = 5
+    }
+    # A browser's first request always gets a 401, so a few are normal.
+    sign_in_failures = {
+      description = "Many requests without the right password."
+      namespace   = local.metrics_namespace, metric = "SignInFailures", dimensions = {}
+      statistic   = "Sum", period = 300, threshold = 50
+    }
+    db_cpu = {
+      description = "Database CPU above 80 % for ten minutes; a micro instance then runs on CPU credits."
+      namespace   = "AWS/RDS", metric = "CPUUtilization", dimensions = local.db_dimensions
+      statistic   = "Average", period = 300, periods = 2, threshold = 80
+    }
+    db_storage = {
+      description = "Less than 2 GiB free, although the volume grows by itself up to 100 GiB."
+      namespace   = "AWS/RDS", metric = "FreeStorageSpace", dimensions = local.db_dimensions
+      statistic   = "Minimum", period = 300, threshold = 2 * 1024 * 1024 * 1024
+      comparison  = "LessThanThreshold", missing = "breaching" # no data at all means no database
+    }
+    # The limit is 110. Six api tasks hold up to 48 connections, twice that during a rollout.
+    db_connections = {
+      description = "80 of the database's 110 connections are in use."
+      namespace   = "AWS/RDS", metric = "DatabaseConnections", dimensions = local.db_dimensions
+      statistic   = "Maximum", period = 60, periods = 5, threshold = 80
+    }
+    }, {
+    for node in local.platform.cache_cluster_ids : "cache_cpu_${node}" => {
+      description = "A Valkey node is busy for ten minutes."
+      namespace   = "AWS/ElastiCache", metric = "CPUUtilization", dimensions = { CacheClusterId = node }
+      statistic   = "Average", period = 300, periods = 2, threshold = 80
+    }
+    }, {
+    for node in local.platform.cache_cluster_ids : "cache_memory_${node}" => {
+      description = "A Valkey node is nearly full; entries are then dropped before their hour is over."
+      namespace   = "AWS/ElastiCache", metric = "DatabaseMemoryUsagePercentage", dimensions = { CacheClusterId = node }
+      statistic   = "Maximum", period = 300, threshold = 90
+    }
+    }, {
+    # Only with autoscaling: before the first release there are no tasks, and these would ring at once. ECS sends
+    # nothing at all for a service without tasks, so missing data counts as too few.
+    for service in keys(local.scaled_services) : "${service}_tasks" => {
+      description = "Fewer than three ${service} tasks: a zone is without one."
+      namespace   = "AWS/ECS", metric = "LiveTaskCount", dimensions = { ClusterName = aws_ecs_cluster.main.name, ServiceName = service }
+      statistic   = "Minimum", period = 60, periods = 3, threshold = 3
+      comparison  = "LessThanThreshold", missing = "breaching"
+    }
+    }, var.autoscaling_enabled ? {
+    api_healthy_targets = {
+      description = "Fewer than two api tasks pass the load balancer's check."
+      namespace   = "AWS/ApplicationELB", metric = "HealthyHostCount", dimensions = local.target_dimensions
+      statistic   = "Minimum", period = 60, periods = 3, threshold = 2
+      comparison  = "LessThanThreshold", missing = "breaching"
+    }
+  } : {})
+}
+
+resource "aws_cloudwatch_log_metric_filter" "api" {
+  for_each = local.log_patterns
+
+  name           = "${var.name_prefix}-${each.key}"
+  log_group_name = aws_cloudwatch_log_group.task["api"].name
+  pattern        = each.value
+
+  metric_transformation {
+    name      = each.key
+    namespace = local.metrics_namespace
+    value     = "1"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "main" {
+  for_each = { for name, alarm in local.alarms : name => merge(local.alarm_defaults, alarm) }
+
+  alarm_name          = "${var.name_prefix}-${replace(each.key, "_", "-")}"
+  alarm_description   = each.value.description
+  namespace           = each.value.namespace
+  metric_name         = each.value.metric
+  dimensions          = each.value.dimensions
+  statistic           = each.value.statistic
+  period              = each.value.period
+  evaluation_periods  = each.value.periods
+  threshold           = each.value.threshold
+  comparison_operator = each.value.comparison
+  treat_missing_data  = each.value.missing
+  alarm_actions       = [aws_sns_topic.alarms.arn]
+  ok_actions          = [aws_sns_topic.alarms.arn]
+}
+
+locals {
+  alarms_topic_policy = {
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "AlarmsOfThisStack"
+      Effect    = "Allow"
+      Principal = { Service = "cloudwatch.amazonaws.com" }
+      Action    = "sns:Publish"
+      Resource  = aws_sns_topic.alarms.arn
+      Condition = { ArnLike = { "aws:SourceArn" = "arn:aws:cloudwatch:${var.region}:${local.account_id}:alarm:${var.name_prefix}-*" } }
+    }]
+  }
+}
+
+resource "aws_sns_topic" "alarms" {
+  name              = "${var.name_prefix}-alarms"
+  kms_master_key_id = local.platform.kms_key_arns.logs
+}
+
+resource "aws_sns_topic_policy" "alarms" {
+  arn    = aws_sns_topic.alarms.arn
+  policy = jsonencode(local.alarms_topic_policy)
+}
+
+resource "aws_sns_topic_subscription" "email" {
+  topic_arn = aws_sns_topic.alarms.arn
+  protocol  = "email"
+  endpoint  = var.alarm_email
+}

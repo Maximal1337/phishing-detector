@@ -11,7 +11,7 @@ resource "aws_elasticache_subnet_group" "main" {
 }
 
 # The api's two key families and its two commands, plus what a client needs to connect. Not checked against a live
-# server: a refused command looks like a cache miss to the app, so the cache-miss rate has to be looked at after a deploy.
+# server. The app goes on without the cache when a command is refused, so only the cache_errors alarm would show it.
 resource "aws_elasticache_user" "api" {
   user_id       = local.cache_user
   user_name     = local.cache_user

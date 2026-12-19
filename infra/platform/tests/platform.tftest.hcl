@@ -62,6 +62,29 @@ run "three_private_zones" {
 run "endpoints_in_every_zone" {
   command = plan
 
+  override_resource {
+    target          = aws_subnet.app[0]
+    override_during = plan
+    values          = { id = "subnet-a" }
+  }
+
+  override_resource {
+    target          = aws_subnet.app[1]
+    override_during = plan
+    values          = { id = "subnet-b" }
+  }
+
+  override_resource {
+    target          = aws_subnet.app[2]
+    override_during = plan
+    values          = { id = "subnet-c" }
+  }
+
+  assert {
+    condition     = alltrue([for endpoint in aws_vpc_endpoint.interface : endpoint.subnet_ids == toset(["subnet-a", "subnet-b", "subnet-c"])])
+    error_message = "Each endpoint needs an address in every zone."
+  }
+
   assert {
     condition     = toset(keys(aws_vpc_endpoint.interface)) == toset(["ecr.api", "ecr.dkr", "logs", "secretsmanager"])
     error_message = "The four interface endpoints the tasks need, and no other."
