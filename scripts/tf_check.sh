@@ -14,7 +14,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# terraform.exe opens C:/... but not /c/... or /tmp/..., and ci_local.sh turns Git Bash's own conversion off.
+# terraform.exe opens C:/... but not /c/... or /tmp/..., so every path given to it is native. ci_local.sh turns Git
+# Bash's own conversion off; it is needed again here, for a checkov that starts through a shell wrapper.
+unset MSYS_NO_PATHCONV
 native() { (cd "$1" && (pwd -W 2>/dev/null || pwd)); }
 
 die() {
@@ -100,8 +102,12 @@ for root in "${roots[@]}"; do
     if [[ -z $only ]]; then
         offline terraform -chdir="$dir" validate ${color[@]+"${color[@]}"}
         (cd "$dir" && tflint --init && tflint --format compact)
-        # A skipped check carries its reason in the code (#checkov:skip=ID:reason).
-        (cd "$dir" && "${CHECKOV:-checkov}" -d . --framework terraform --quiet --compact --skip-download)
+        # A skipped check carries its reason in the code (#checkov:skip=ID:reason). checkov exits 0 also when one of its
+        # checks crashes on code it can't read, so a crash is an error here.
+        (cd "$dir" && "${CHECKOV:-checkov}" -d . --framework terraform --quiet --compact --skip-download) 2>"$work/checkov.err" ||
+            { cat "$work/checkov.err" >&2; exit 1; }
+        cat "$work/checkov.err" >&2
+        if grep -q 'Failed to run check' "$work/checkov.err"; then die "$dir: checkov could not run one of its checks"; fi
     fi
     offline terraform -chdir="$dir" test ${color[@]+"${color[@]}"}
 done
