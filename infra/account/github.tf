@@ -48,6 +48,7 @@ locals {
         Sid    = "NoSecretsAndNoLogContents"
         Effect = "Deny"
         Action = [
+          "cloudtrail:LookupEvents",
           "secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue",
           "logs:FilterLogEvents", "logs:GetLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartLiveTail",
           "logs:StartQuery", "rds:DownloadCompleteDBLogFile", "rds:DownloadDBLogFilePortion",

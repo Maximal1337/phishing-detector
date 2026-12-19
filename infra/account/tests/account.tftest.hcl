@@ -75,6 +75,7 @@ run "the_plan_role_only_reads" {
     condition = length(setsubtract([
       "secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "logs:FilterLogEvents", "logs:GetLogEvents", "logs:GetLogRecord",
       "logs:GetQueryResults", "logs:StartLiveTail", "logs:StartQuery", "rds:DownloadCompleteDBLogFile", "rds:DownloadDBLogFilePortion",
+      "cloudtrail:LookupEvents",
       ], flatten([
         for statement in local.ci_plan_policy.Statement : statement.Action if statement.Effect == "Deny" && try(statement.Resource, []) == ["*"]
     ]))) == 0

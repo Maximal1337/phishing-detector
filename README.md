@@ -240,7 +240,7 @@ flowchart LR
 
 `infra/` describes in Terraform how the triage service would run on AWS: private Fargate tasks in three zones behind
 CloudFront, a web firewall and an internal load balancer; a Multi-AZ database and cache; separate roles; an audit trail;
-short-lived sign-in for CI. It is **written, and checked with scanners and mocked tests only; it was never applied**.
+sign-in roles for CI, which no workflow uses yet. It is **written, and checked with scanners and mocked tests only; it was never applied**.
 [docs/aws_target.md](docs/aws_target.md) has the reasons, the order of work, the estimated cost, and what is left out or
 uncertain.
 
