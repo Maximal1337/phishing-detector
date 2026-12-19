@@ -1,0 +1,5 @@
+# Copy to terraform.tfvars (git-ignored) and fill in your own values.
+allowed_account_ids = ["<your-12-digit-account-id>"]
+state_bucket        = "<state_bucket output of infra/bootstrap>"
+github_subject      = "repo:<owner>@<owner ID>/<repository>@<repository ID>"
+alarm_email         = "<where the alarms go>"
