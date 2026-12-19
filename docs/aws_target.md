@@ -2,7 +2,7 @@
 
 # The AWS target for the triage service
 
-How the triage service, which rates an uploaded email as phishing or not (Spring Boot API with a React UI, Python
+How the triage service, which reports whether an uploaded email is likely phishing (Spring Boot API with a React UI, Python
 detector), would run on AWS. The code is in `infra/`; `terraform/` is the older setup. No command below has been run.
 
 ```mermaid
@@ -78,7 +78,7 @@ Each root: copy `terraform.tfvars.example` to `terraform.tfvars`, then `terrafor
 `-backend-config=../backend.hcl`.
 
 1. `bootstrap`: apply. Copy `backend.hcl.example` to `backend.hcl`; the bucket's name goes there and into `state_bucket`.
-2. `account`: apply, confirm the e-mail. Create the GitHub environment `prod` with a reviewer (small plans: public repos).
+2. `account`: apply, confirm the e-mail. Create the GitHub environment `prod` with a reviewer (public repos or Enterprise).
 3. `platform`: apply.
 4. Build `backend/Dockerfile` and `detector_service/Dockerfile` (linux/amd64), push to `repository_urls`; note the digests.
 5. `service`: apply with the two digests, confirm its own alarm e-mail. Both services start with **0 tasks**.
@@ -116,11 +116,11 @@ looked-up address for a while. Setting that time is a task for the application.
 | A wrong `DELETE` or a bad migration | The same, to the moment before it | every scan saved after that moment | about an hour |
 | The whole Region | Nothing is prepared, see below | everything: no backup leaves the Region | days |
 
-**Restoring to a point in time** makes a *new* database. Rename the old instance; restore under its old name, with the same
-subnet, security and parameter groups; turn the RDS-managed password on again, with the data key (a restore offers it only
-for Oracle); in `platform`, `terraform state rm` the old instance, import the new one and apply, which turns Multi-AZ and
-deletion protection back on; apply `service`, for the new secret's ARN; run the release commands; unprotect and delete the
-old instance.
+**Restoring to a point in time** makes a *new* database. Rename the old instance, applied immediately; restore under its old
+name as Multi-AZ, with the same subnet, security and parameter groups; turn the RDS-managed password on again, with the
+data key (a restore offers it only for Oracle); in `platform`, `terraform state rm` the old instance, import the new one
+and apply, which turns deletion protection back on; apply `service`, for the new secret's ARN; run the release commands;
+unprotect and delete the old instance.
 
 ## Taking it down
 
@@ -134,7 +134,7 @@ In reverse order, and the protections first:
    key's deletion can be cancelled; then enable the key again. A second round meets taken names: the final snapshot's, and
    for 7 days those of the secrets.
 3. `account`, then `bootstrap`, which holds the other's state: remove `prevent_destroy` in the code and empty the buckets
-   with all old versions. Left alone, they cost almost nothing.
+   with all old versions, the trail's after `aws cloudtrail stop-logging`. Left alone, they cost almost nothing.
 
 ## Cost
 
@@ -164,7 +164,7 @@ Not in it: the domain, traffic to visitors, log files in S3. The largest parts a
 - **Separate accounts**, GuardDuty, Security Hub, AWS Config: the next steps for a company. They need an organisation or
   cost money every month. Access Analyzer's check for outside access is free and would be the first to add.
 - **Object Lock** on the trail guards against the account's own administrator, who here is also the only user. An
-  **emergency role** is for days when the normal sign-in fails, and here there is no separate sign-in system to fail.
+  **emergency role** is for days when the normal sign-in fails; how the owner signs in is not part of this code.
 - **A web firewall on the load balancer** as well: it would see CloudFront's addresses, not the visitor's.
 - **Signed images:** tasks already name an image by digest, and in CI only `ci-image-push` can push one.
 - **Blue/green releases:** rolling ones with automatic rollback are enough for two services.
@@ -187,7 +187,7 @@ Not in it: the domain, traffic to visitors, log files in S3. The largest parts a
 
 - One shared password until there are user accounts. Whoever has it sees the whole history.
 - Inside the VPC the mail crosses two hops unencrypted, and the shared password one of them.
-- Four slow mails at once can occupy a detector task. It then misses its health check, and ECS replaces it.
+- Slow mails that keep all four processes of a detector busy for about 30 s fail its health check; ECS replaces it.
 - `ci-plan` runs code from a pull request and can read the state, all settings and the images, but no secret values, logs
   or other files. Only people who can push to the repository can start it.
 - `ci-apply` may do anything within the services it manages. It can't read a secret directly, but it could start a task
