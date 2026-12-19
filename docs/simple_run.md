@@ -129,7 +129,7 @@ which python aws terraform docker
 python -m pytest -q
 ```
 
-Expected: `398 passed, 10 skipped`, in about 40 s (measured 2026-12-18 on Windows with Python 3.13 and git on the
+Expected: `404 passed, 10 skipped`, in one to two minutes (measured 2026-12-19 on Windows with Python 3.13 and git on the
 PATH, in a venv installed before the locks existed; the locked install itself has not been run on Windows yet). The 10
 skipped are the PostgreSQL tests, which need `TEST_DATABASE_URL`. `bash scripts/contract.sh pytest` runs the suites in
 Docker with PostgreSQL: `367 passed, 2 skipped` there, because the test image has no git and no Java sources (the

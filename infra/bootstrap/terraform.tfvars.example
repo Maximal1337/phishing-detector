@@ -1,0 +1,2 @@
+# Copy to terraform.tfvars (git-ignored) in each root and fill in your own values.
+allowed_account_ids = ["<your-12-digit-account-id>"]

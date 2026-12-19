@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# The only way terraform runs on infra/: every check works on the code alone, with no access to AWS. Nothing here plans
+# against, reads or changes an account.
+#
+#   scripts/tf_check.sh                          all roots, every check
+#   scripts/tf_check.sh platform service         these roots
+#   scripts/tf_check.sh --only test platform     only `terraform test` (the same protection from AWS)
+#
+# Per root: fmt, init without a backend and with the lock file read-only, validate, tflint, checkov, terraform test.
+#
+# Needs terraform 1.17, tflint 0.65 and checkov 3.4.0 (or set CHECKOV to its path). The AWS provider is never
+# downloaded on a workstation: it comes from TF_PLUGIN_DIR, or from terraform/foundation/.terraform/providers, which
+# `terraform init` there left behind. Only CI (CI=true) downloads it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# terraform.exe opens C:/... but not /c/... or /tmp/..., and ci_local.sh turns Git Bash's own conversion off.
+native() { (cd "$1" && (pwd -W 2>/dev/null || pwd)); }
+
+die() {
+    echo "tf_check: $*" >&2
+    exit 1
+}
+
+only=""
+roots=()
+while (($#)); do
+    case $1 in
+        --only)
+            [[ ${2:-} == test ]] || die "--only takes one value: test"
+            only=test
+            shift
+            ;;
+        -*) die "unknown option $1" ;;
+        *) roots+=("$1") ;;
+    esac
+    shift
+done
+((${#roots[@]})) || mapfile -t roots < <(cd infra && ls -d -- */ | tr -d /)
+
+work=$(native "$(mktemp -d)")
+trap 'rm -rf "$work"' EXIT
+
+# --- no way to AWS ----------------------------------------------------------------------------------------------------
+# `terraform test` applies by default, so a test without a mock would reach the real API. Three layers: no credentials
+# (every AWS_* variable is dropped, and the credential and config files are real, empty files), no test file without
+# mocks (check_mocks), and no route out for validate and test (a proxy address where nothing listens), which also
+# stops a terraform_remote_state that a test forgot to override.
+for name in $(compgen -e | grep -E '^(AWS_|TF_VAR_|TF_CLI_ARGS)' || true); do unset "$name"; done
+: >"$work/no-credentials"
+: >"$work/no-config"
+export AWS_SHARED_CREDENTIALS_FILE="$work/no-credentials" AWS_CONFIG_FILE="$work/no-config"
+export AWS_EC2_METADATA_DISABLED=true
+offline() { env HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY= "$@"; }
+
+# Every test file mocks the default AWS provider and, where the root has it, the us_east_1 one; no real provider block.
+check_mocks() { # $1: the root's folder
+    local file files aliases
+    mapfile -t files < <(find "$1" -name '*.tftest.hcl' -o -name '*.tftest.json')
+    ((${#files[@]})) || die "$1 has no *.tftest.hcl: terraform test would pass without testing anything"
+    for file in "${files[@]}"; do
+        [[ $file == *.hcl ]] || die "$file: write tests in HCL, this script can't check JSON for mocks"
+        if grep -qE '^[[:space:]]*provider[[:space:]]' "$file"; then die "$file: a real provider block"; fi
+        # One line per mock_provider "aws" block: its alias, or "default".
+        aliases=$(awk '/^mock_provider "aws" *\{/ { alias = "default"; inside = 1 }
+                       inside && /^  alias *= */ { alias = $3; gsub(/"/, "", alias) }
+                       inside && (/^\}/ || /^mock_provider.*\}$/) { print alias; inside = 0 }' "$file")
+        grep -qx default <<<"$aliases" || die "$file: no mock_provider \"aws\""
+        if grep -qsE '^  alias *= *"us_east_1"' "$1"/*.tf && ! grep -qx us_east_1 <<<"$aliases"; then
+            die "$file: no mock_provider \"aws\" for the us_east_1 alias"
+        fi
+    done
+}
+
+# --- the provider -----------------------------------------------------------------------------------------------------
+# One data folder outside the repository for all roots: the unpacked provider takes about 776 MB, and the repository
+# may sit in a synced folder.
+export TF_DATA_DIR="$work/data" TF_IN_AUTOMATION=1 CHECKPOINT_DISABLE=1
+color=()
+[[ -t 1 ]] || color=(-no-color)
+init_args=(-backend=false -input=false -lockfile=readonly)
+plugins=${TF_PLUGIN_DIR:-}
+if [[ -z $plugins && ${CI:-} != true ]]; then
+    plugins=terraform/foundation/.terraform/providers
+fi
+if [[ -n $plugins ]]; then
+    [[ -d $plugins ]] || die "no AWS provider in $plugins: run terraform init in terraform/foundation, or set TF_PLUGIN_DIR"
+    init_args+=("-plugin-dir=$(native "$plugins")")
+fi
+
+for root in "${roots[@]}"; do
+    dir=infra/$root
+    [[ -d $dir ]] || die "no folder $dir"
+    printf '\n=== %s\n' "$dir"
+    check_mocks "$dir"
+    if [[ -z $only ]]; then
+        terraform fmt -check -recursive "$dir"
+    fi
+    terraform -chdir="$dir" init "${init_args[@]}" >"$work/init.log" 2>&1 || { cat "$work/init.log" >&2; exit 1; }
+    if [[ -z $only ]]; then
+        offline terraform -chdir="$dir" validate ${color[@]+"${color[@]}"}
+        (cd "$dir" && tflint --init && tflint --format compact)
+        # A skipped check carries its reason in the code (#checkov:skip=ID:reason).
+        (cd "$dir" && "${CHECKOV:-checkov}" -d . --framework terraform --quiet --compact --skip-download)
+    fi
+    offline terraform -chdir="$dir" test ${color[@]+"${color[@]}"}
+done
+printf '\ntf_check: passed for %s\n' "${roots[*]}"

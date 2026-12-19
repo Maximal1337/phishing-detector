@@ -62,6 +62,8 @@ CLEAN = {
     "scripts/run.sh": "#!/usr/bin/env bash\necho ok\n",
     "README.md": "A T-shirt, D-12345, R-2, an E-mail, K-means and Q-1 are not note ids; a decision about notes is no reference.\n",
     "tools/start.bat": "@echo off\r\necho ok\r\n",
+    # AWS's example account IDs, 12 digits inside a hash, and runs of 11 and 13 digits
+    "docs/ids.md": "111122223333 123456789012 000000000000 a" + "9" * 12 + " " + "9" * 12 + "F " + "9" * 11 + " " + "9" * 13 + "\n",
 }
 
 
@@ -103,8 +105,8 @@ def _commit(root: Path, message: str, executable: list[str] = ()) -> None:
     _git(root, "commit", "-q", "-m", message)
 
 
-def _check(root: Path, capsys) -> tuple[int, list[str]]:
-    code = check_repo.main(root)
+def _check(root: Path, capsys, **options) -> tuple[int, list[str]]:
+    code = check_repo.main(root, **options)
     return code, capsys.readouterr().out.splitlines()
 
 
@@ -117,7 +119,7 @@ def _fails_with(root: Path, capsys, expected: str) -> None:
 def test_a_clean_repository_passes(repo, capsys):
     code, lines = _check(repo, capsys)
     assert code == 0, lines
-    assert lines == ["check_repo: 6 tracked files, 1 scripts, 0 commits since main (messages and files), 0 problems"]
+    assert lines == ["check_repo: 7 tracked files, 1 scripts, 0 commits since main (messages and files), 0 problems"]
 
 
 # --- digests and SHAs ------------------------------------------------------------------------------------------------
@@ -237,8 +239,8 @@ def test_a_note_reference_in_a_commit_message_since_main_fails(repo, capsys):
     _commit(repo, "Raise the limit")
     code, lines = _check(repo, capsys)
     commit = _git(repo, "rev-parse", "--short", "HEAD~1").strip()
-    assert code == 1 and f"commit {commit}: the message refers to the private working notes: " + "T" + "-08" in lines, lines
-    assert lines[-1] == "check_repo: 7 tracked files, 1 scripts, 2 commits since main (messages and files), 1 problems"
+    assert code == 1 and f"commit {commit}: the message: refers to the private working notes: " + "T" + "-08" in lines, lines
+    assert lines[-1] == "check_repo: 8 tracked files, 1 scripts, 2 commits since main (messages and files), 1 problems"
 
 
 def test_main_s_own_messages_are_not_checked(repo, capsys):
@@ -254,7 +256,7 @@ def test_origin_main_is_the_base_when_there_is_no_main(repo, capsys):
     _write(repo, "src/app.py", "LIMIT = 5\n")
     _commit(repo, "See " + "notes" + "/plan.md")
     code, lines = _check(repo, capsys)
-    assert code == 1 and lines[-1] == "check_repo: 7 tracked files, 1 scripts, 1 commits since origin/main (messages and files), 1 problems"
+    assert code == 1 and lines[-1] == "check_repo: 8 tracked files, 1 scripts, 1 commits since origin/main (messages and files), 1 problems"
 
 
 def test_a_reference_that_a_later_commit_removes_still_fails(repo, capsys):
@@ -266,7 +268,7 @@ def test_a_reference_that_a_later_commit_removes_still_fails(repo, capsys):
     code, lines = _check(repo, capsys)
     commit = _git(repo, "rev-parse", "--short", "HEAD~1").strip()
     assert code == 1 and lines[:-1] == [f"commit {commit}: src/app.py:1: refers to the private working notes: " + "D" + "-30"], lines
-    assert lines[-1] == "check_repo: 7 tracked files, 1 scripts, 2 commits since main (messages and files), 1 problems"
+    assert lines[-1] == "check_repo: 8 tracked files, 1 scripts, 2 commits since main (messages and files), 1 problems"
 
 
 def test_a_reference_in_the_last_commit_is_reported_once(repo, capsys):
@@ -306,9 +308,46 @@ def test_a_binary_file_in_the_history_is_skipped(repo, capsys):
     assert code == 0, lines
 
 
+# --- AWS account IDs --------------------------------------------------------------------------------------------------
+
+ACCOUNT = "9988" + "7766" + "5544"  # built from parts, so that this file passes the rule
+FOUND = "a number of 12 digits, maybe an AWS account ID (use 111122223333 in examples)"
+
+
+@pytest.mark.parametrize("text", [ACCOUNT, f"arn:aws:iam::{ACCOUNT}:role/x", f"id-{ACCOUNT}.", f"key_{ACCOUNT}"])
+def test_an_account_id_in_a_tracked_file_fails_without_being_printed(repo, capsys, text):
+    _write(repo, "infra/main.tf", f"# {text}\n")
+    _commit(repo, "Add a root")
+    code, lines = _check(repo, capsys)
+    assert code == 1 and lines[0] == f"infra/main.tf:1: {FOUND}", lines
+    assert ACCOUNT not in "\n".join(lines)
+
+
+def test_an_account_id_in_an_earlier_commit_or_a_message_fails(repo, capsys):
+    _git(repo, "switch", "-q", "-c", "feature")
+    _write(repo, "infra/main.tf", f"# {ACCOUNT}\n")
+    _commit(repo, "Add a root")
+    _write(repo, "infra/main.tf", "# no ID\n")
+    _commit(repo, f"Remove {ACCOUNT}")
+    code, lines = _check(repo, capsys)
+    first, second = (_git(repo, "rev-parse", "--short", ref).strip() for ref in ("HEAD~1", "HEAD"))
+    assert code == 1 and sorted(lines[:-1]) == sorted([f"commit {second}: the message: {FOUND}",
+                                                       f"commit {first}: infra/main.tf:1: {FOUND}"]), lines  # fmt: skip
+
+
+# --- the history itself -----------------------------------------------------------------------------------------------
+
+
+def test_require_history_fails_without_main_or_origin_main(repo, capsys):
+    assert _check(repo, capsys, require_history=True)[0] == 0  # main is here
+    _git(repo, "branch", "-q", "-m", "main", "trunk")
+    code, lines = _check(repo, capsys, require_history=True)
+    assert code == 1 and lines[0].startswith("history not checked: neither main nor origin/main"), lines
+
+
 def test_without_main_or_origin_main_the_history_check_is_skipped_with_a_line(repo, capsys):
     _git(repo, "branch", "-q", "-m", "main", "trunk")  # as in a shallow CI checkout of a pull request
     code, lines = _check(repo, capsys)
     assert code == 0, lines
     assert lines[0].startswith("check_repo: history not checked: neither main nor origin/main")
-    assert lines[-1] == "check_repo: 6 tracked files, 1 scripts, no history, 0 problems"
+    assert lines[-1] == "check_repo: 7 tracked files, 1 scripts, no history, 0 problems"

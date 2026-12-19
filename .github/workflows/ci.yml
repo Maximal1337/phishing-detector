@@ -1,7 +1,7 @@
 # Checks on every push to any branch and every pull request. No AWS credentials: nothing here
 # reaches AWS, pushes an image or changes infrastructure. scripts/ci_local.sh runs the same jobs
-# locally, except terraform and checkov (it proves the commands, not this file's syntax or the
-# runner's tools).
+# locally, except terraform and checkov (the checks of terraform/); it proves the commands, not
+# this file's syntax or the runner's tools.
 # Actions are pinned to full commit SHAs (the tag is in the comment), so a
 # moved or compromised tag can't change what runs here.
 name: CI
@@ -135,9 +135,10 @@ jobs:
 
       # Every image pinned by digest (each FROM, each image: in compose files and workflows, each image a
       # workflow passes to docker run), every uses: by a 40-hex SHA, script modes, line endings, and no
-      # references to private working notes in the files or messages of any commit since main.
-      - name: Pins, modes, line endings and note references
-        run: python scripts/check_repo.py
+      # references to private working notes and no account IDs in the files or messages of any commit since
+      # main. Without that history the step fails instead of passing unread.
+      - name: Pins, modes, line endings, note references and account IDs
+        run: python scripts/check_repo.py --require-history
 
       # Every pinned release is at least 7 days old, by the registries' own dates.
       - name: The 7-day rule
@@ -199,6 +200,38 @@ jobs:
           for root in terraform/foundation terraform/app; do
             (cd "$root" && tflint --init && tflint --format compact)
           done
+
+  # infra/, the target design: checked as code only. The script cuts every way to AWS and refuses tests without
+  # mocks; no credentials, no plan.
+  infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.1
+          terraform_wrapper: false
+
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: v0.65.0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: scripts/tf_check.sh
+        env:
+          CHECKOV: /tmp/checkov/bin/checkov
+          GITHUB_TOKEN: ${{ github.token }} # tflint --init downloads the pinned AWS ruleset from GitHub
+        run: |
+          python -m venv /tmp/checkov
+          /tmp/checkov/bin/pip install checkov==3.4.0
+          bash scripts/tf_check.sh
 
   checkov:
     runs-on: ubuntu-latest

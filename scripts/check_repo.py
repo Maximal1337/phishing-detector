@@ -9,15 +9,19 @@
 - no file in the index has CRLF or mixed line endings, except *.bat (.gitattributes);
 - no tracked file, and no commit since main (its message or any file of its tree), refers to the private working
   notes, which are not part of this repository (their ids and section numbers mean nothing here). Every commit is
-  read, not only the last one: a reference that one commit adds and a later one removes is still published by a push.
+  read, not only the last one: a reference that one commit adds and a later one removes is still published by a push;
+- nor does any of them hold a number of 12 digits standing alone, which could be an AWS account ID, except the ones
+  AWS's own documentation uses as examples.
 
-    python scripts/check_repo.py      exit 1 and one line per problem when a rule is broken
+    python scripts/check_repo.py                      exit 1 and one line per problem when a rule is broken
+    python scripts/check_repo.py --require-history    also exit 1 when the commits since main can't be read (CI)
 
 Standard library and git only.
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import re
 import subprocess
@@ -40,6 +44,9 @@ NOTES_REFERENCE = re.compile(
         r"\.\./" + "notes" + r"\b",
     ))
 )  # fmt: skip
+# 12 digits with no hex digit next to them, so a run of digits inside a hash doesn't count.
+ACCOUNT_ID = re.compile(r"(?<![0-9A-Fa-f])[0-9]{12}(?![0-9A-Fa-f])")
+EXAMPLE_ACCOUNT_IDS = {"111122223333", "123456789012", "000000000000"}
 HISTORY_BASES = ("main", "origin/main")  # the commits checked are those of <base>..HEAD
 EXECUTABLE = re.compile(r"backend/gradlew|(scripts|db/init)/[^/]+\.sh")
 
@@ -148,9 +155,16 @@ def workflow_problems(name: str, text: str) -> list[str]:
     return problems
 
 
-def notes_problems(name: str, text: str) -> list[str]:
-    return [f"{name}:{number}: refers to the private working notes: {match.group(0)}"
-            for number, line in enumerate(text.splitlines(), 1) for match in NOTES_REFERENCE.finditer(line)]  # fmt: skip
+def private_problems(line: str) -> list[str]:
+    """What this line must not publish. An account ID is not repeated: CI's log is public."""
+    return [f"refers to the private working notes: {match.group(0)}" for match in NOTES_REFERENCE.finditer(line)] + [
+        "a number of 12 digits, maybe an AWS account ID (use 111122223333 in examples)"
+        for match in ACCOUNT_ID.finditer(line) if match.group(0) not in EXAMPLE_ACCOUNT_IDS]  # fmt: skip
+
+
+def file_problems(name: str, text: str) -> list[str]:
+    return [f"{name}:{number}: {problem}"
+            for number, line in enumerate(text.splitlines(), 1) for problem in private_problems(line)]  # fmt: skip
 
 
 def history_base(root: Path) -> str | None:
@@ -180,7 +194,7 @@ def blobs(root: Path, ids: list[str]) -> dict[str, bytes]:
 
 
 def history_problems(root: Path, base: str, read: set[tuple[str, str]]) -> tuple[int, list[str]]:
-    """The number of commits in base..HEAD, and their references to the private working notes: in each commit's message
+    """The number of commits in base..HEAD, and what they must not publish (private_problems): in each commit's message
     and in the files of each commit's tree. Each file content is read once, at the oldest commit that has it, and not
     at all if main() has read it already in the working tree (`read` holds those paths with their blob ids)."""
     log = git(root, "log", "--reverse", "--format=%H%x00%h%x00%B%x1e", f"{base}..HEAD")
@@ -188,8 +202,7 @@ def history_problems(root: Path, base: str, read: set[tuple[str, str]]) -> tuple
     problems, first = [], {}  # first: blob id -> (short commit, path) where it first appears
     for record in records:
         commit, short, message = record.split("\0", 2)
-        problems += [f"commit {short}: the message refers to the private working notes: {m.group(0)}"
-                     for m in NOTES_REFERENCE.finditer(message)]  # fmt: skip
+        problems += [f"commit {short}: the message: {p}" for line in message.splitlines() for p in private_problems(line)]
         for entry in git(root, "ls-tree", "-r", "-z", commit).split("\0"):  # "100644 blob <id>\t<path>"
             if entry:
                 meta, name = entry.split("\t", 1)
@@ -200,11 +213,11 @@ def history_problems(root: Path, base: str, read: set[tuple[str, str]]) -> tuple
     for blob, (short, name) in first.items():
         data = contents[blob]
         if b"\0" not in data:  # binary files are skipped, as in the working tree
-            problems += [f"commit {short}: {p}" for p in notes_problems(name, data.decode("utf-8", "replace"))]
+            problems += [f"commit {short}: {p}" for p in file_problems(name, data.decode("utf-8", "replace"))]
     return len(records), problems
 
 
-def main(root: Path = ROOT) -> int:
+def main(root: Path = ROOT, require_history: bool = False) -> int:
     if hasattr(sys.stdout, "reconfigure"):  # a console that can't show a character must not stop the check
         sys.stdout.reconfigure(errors="backslashreplace")
     problems: list[str] = []
@@ -226,7 +239,7 @@ def main(root: Path = ROOT) -> int:
             problems += compose_problems(name, text)
         if name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml")):
             problems += workflow_problems(name, text)
-        problems += notes_problems(name, text)
+        problems += file_problems(name, text)
 
     executables = [n for n in files if EXECUTABLE.fullmatch(n)]
     modes = {}
@@ -253,7 +266,11 @@ def main(root: Path = ROOT) -> int:
         problems += history_found
         history = f"{commits} commits since {base} (messages and files)"
     else:
-        print("check_repo: history not checked: neither main nor origin/main is in this clone (a shallow CI checkout)")
+        missing = "history not checked: neither main nor origin/main is in this clone (a shallow CI checkout)"
+        if require_history:
+            problems.append(missing)
+        else:
+            print(f"check_repo: {missing}")
         history = "no history"
 
     for problem in problems:
@@ -263,4 +280,6 @@ def main(root: Path = ROOT) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser(description="Check the repository's own rules.")
+    parser.add_argument("--require-history", action="store_true", help="fail when the commits since main can't be read")
+    sys.exit(main(require_history=parser.parse_args().require_history))

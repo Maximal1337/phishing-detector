@@ -9,8 +9,8 @@ is the reference behind those steps.
 **Phase 1 of the triage service**: the same app as a Spring Boot API with a React UI, and the detector as an internal
 Python service, run locally with docker compose. It behaves like today's Flask app, which stays as the yardstick until
 parity is accepted; the differences are listed and intended (see "Phase 1: the triage service" under Architecture, and
-Assumptions). The Terraform here is unchanged and still describes the Flask app; nothing is deployed at the moment, and
-moving the new stack to AWS is separate work. The submitted version, before phase 1, is the tag `submission`.
+Assumptions). The Terraform in `terraform/` is unchanged and still describes the Flask app; nothing is deployed at the
+moment, and moving the new stack to AWS is separate work. The submitted version, before phase 1, is the tag `submission`.
 
 ## What it does
 
@@ -247,6 +247,7 @@ flowchart LR
 | `scripts/` | `build_push.sh` (image), `smoke_test.py` (checks and rollout watch), `load_test.py`, `history_query_bench.py`, `fetch_datasets.py` and `evaluate.py` (evaluation), `lock_requirements.py`. |
 | `terraform/foundation/` | Network, security groups, RDS, Valkey, ECR, the Basic-auth secret, flow logs. |
 | `terraform/app/` | NAT gateway, ALB, CloudFront, launch template and Auto Scaling group, scaling policy, logs, alarms, dashboard. |
+| `infra/` | The target AWS design for the triage service, as code only: checked with scanners and mocks, never applied. |
 | `docs/` | `simple_run.md` (the step-by-step run), `evaluation.md` and the screenshots. |
 | `Dockerfile`, `requirements*.txt`, `requirements.lock` | The Flask app's image (the one the Terraform deploys; `legacy` in the tests). |
 | `backend/` | Phase 1: the Spring Boot API (Java 25, Gradle with locked and verified dependencies), its Flyway migrations, unit and integration tests, and `Dockerfile` (UI, dependencies, tests, jar, JRE runtime). |
@@ -256,7 +257,7 @@ flowchart LR
 | `db/init/` | Phase 1: creates the API's database login when the compose volume is new. |
 | `docker-compose.yml` | Phase 1: the local stack (project `phishdet-triage`): api, migrate, detector, db, cache. |
 | `compose.test.yml`, `tests.Dockerfile` | Phase 1: the test stacks (project `phishdet-test`) and the Python test runner image, driven by `scripts/contract.sh`. |
-| `scripts/contract.sh`, `ci_local.sh`, `ci_image_check.sh`, `check_repo.py`, `check_release_age.py` | Phase 1: the parity runs, the CI jobs as local commands, the image check, the repository rules, the 7-day rule. |
+| `scripts/contract.sh`, `ci_local.sh`, `ci_image_check.sh`, `check_repo.py`, `check_release_age.py`, `tf_check.sh` | Phase 1: the parity runs, the CI jobs as local commands, the image check, the repository rules, the 7-day rule, the checks of `infra/`. |
 | `THIRD_PARTY.md` | Code ported from another project (Werkzeug's form parser), with its licence. |
 | `.github/workflows/ci.yml` | CI. |
 
@@ -419,13 +420,17 @@ The tests were run on Linux (containers) and on Windows (Git Bash with Docker De
 - **integration**: `scripts/contract.sh all`;
 - **supply**: the repository rules (`scripts/check_repo.py`: every image pinned by digest, in Dockerfiles, compose files
   and the workflow; Actions by SHA; script modes; line endings; no references to private working notes, in the files
-  and messages of every commit since main), the 7-day rule on every lock, the Gradle wrapper jar's checksum;
+  and messages of every commit since main, and no number that could be an AWS account ID), the 7-day rule on every
+  lock, the Gradle wrapper jar's checksum;
 - **gitleaks** over the whole history (the official image, by digest);
-- **terraform** and **checkov**, unchanged: `terraform fmt -check`, `init -backend=false` and `validate` in both roots,
-  tflint with the pinned AWS ruleset; checkov on Python 3.12, the version its package supports.
+- **infra**: the target design in `infra/`, through `scripts/tf_check.sh`: format, validate, tflint, checkov and
+  `terraform test` with mocked providers, with no access to AWS;
+- **terraform** and **checkov**, for `terraform/`, unchanged: `terraform fmt -check`, `init -backend=false` and
+  `validate` in both roots, tflint with the pinned AWS ruleset; checkov on Python 3.12, the version its package
+  supports.
 
 Actions are pinned to commit SHAs. `scripts/ci_local.sh` runs the same commands locally, before a push, except the
-terraform and checkov jobs and the tests that need git or the Java sources (the test image has neither). It proves the
+`terraform` and `checkov` jobs and the tests that need git or the Java sources (the test image has neither). It proves the
 commands it runs, not the workflow file or the runner's tools.
 
 ## Deploy to AWS
