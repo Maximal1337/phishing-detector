@@ -27,6 +27,11 @@ mock_provider "aws" {
 
 mock_provider "aws" {
   alias = "us_east_1"
+
+  mock_resource "aws_wafv2_web_acl" {
+    defaults        = { arn = "arn:aws:wafv2:us-east-1:111122223333:global/webacl/triage/1" }
+    override_during = plan
+  }
 }
 
 override_data {
@@ -213,6 +218,15 @@ run "each_role_reads_only_its_own_secrets" {
   }
 
   assert {
+    condition = alltrue([
+      for name in ["api", "migrate"] : one([
+        for statement in local.execution_policies[name].Statement : statement.Condition.StringEquals["aws:SourceVpce"] if contains(statement.Action, "secretsmanager:GetSecretValue")
+      ]) == ["vpce-secrets"]
+    ])
+    error_message = "Secrets are read only through our endpoint."
+  }
+
+  assert {
     condition     = alltrue([for role in aws_iam_role.execution : role.permissions_boundary == "arn:aws:iam::111122223333:policy/triage-boundary"])
     error_message = "Every role carries the account's permissions boundary."
   }
@@ -305,11 +319,6 @@ run "https_only_behind_cloudfront" {
       toset(aws_cloudfront_vpc_origin.alb.vpc_origin_endpoint_config[0].origin_ssl_protocols[0].items) == toset(["TLSv1.2"])
     )
     error_message = "CloudFront talks to the load balancer only over TLS 1.2."
-  }
-
-  assert {
-    condition     = { for name, flow in local.flows_in : name => flow.port } == { cloudfront_to_alb = 443, alb_to_api = 8000 }
-    error_message = "The only two ways in."
   }
 
   assert {
@@ -409,6 +418,13 @@ run "body_rules_only_count" {
     }
     error_message = "Every rule that reads the body counts, and no other rule does."
   }
+
+  assert {
+    condition = alltrue([
+      for rule in aws_wafv2_web_acl.main.rule : length(rule.override_action[0].none) == 1 if length(rule.statement[0].managed_rule_group_statement) == 1
+    ])
+    error_message = "No managed group may be switched to counting as a whole."
+  }
 }
 
 run "the_rate_limit_covers_every_path" {
@@ -426,8 +442,8 @@ run "the_rate_limit_covers_every_path" {
   }
 
   assert {
-    condition     = aws_wafv2_web_acl.main.scope == "CLOUDFRONT"
-    error_message = "The firewall belongs to CloudFront."
+    condition     = aws_wafv2_web_acl.main.scope == "CLOUDFRONT" && aws_cloudfront_distribution.main.web_acl_id == aws_wafv2_web_acl.main.arn
+    error_message = "The firewall must stand in front of our distribution."
   }
 }
 
@@ -448,6 +464,11 @@ run "firewall_logs_hide_mail_and_password" {
       protection.field[0].field_keys if protection.field[0].field_type == "SINGLE_HEADER"
     ]) == tolist(["authorization"])
     error_message = "The protected header must be the one that carries the password."
+  }
+
+  assert {
+    condition     = aws_wafv2_web_acl_logging_configuration.main.redacted_fields[0].single_header[0].name == "authorization"
+    error_message = "The log's own setting hides the same header."
   }
 }
 
@@ -532,4 +553,55 @@ run "an_empty_account_list_is_refused" {
   }
 
   expect_failures = [var.allowed_account_ids]
+}
+
+# --- who may connect --------------------------------------------------------------------------------------------------
+
+# The last run, because it applies: CloudFront's group can be looked up only when its VPC origin exists. The providers
+# are mocks, so nothing is created.
+run "cloudfront_is_the_only_way_in" {
+  command = apply
+
+  plan_options {
+    target = [aws_vpc_security_group_ingress_rule.in, aws_vpc_security_group_egress_rule.alb_to_api]
+  }
+
+  override_data {
+    target = data.aws_security_group.cloudfront
+    values = { id = "sg-cloudfront" }
+  }
+
+  override_resource {
+    target = aws_security_group.alb
+    values = { id = "sg-alb" }
+  }
+
+  # Not the mock at the top: values made up during the plan change again in an apply.
+  override_resource {
+    target          = aws_lb.main
+    override_during = apply
+    values          = { arn = "arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/triage/0123456789abcdef" }
+  }
+
+  assert {
+    condition = local.flows_in == {
+      cloudfront_to_alb = { to = "sg-alb", from = "sg-cloudfront", port = 443 }
+      alb_to_api        = { to = "sg-api", from = "sg-alb", port = 8000 }
+    }
+    error_message = "CloudFront may reach the load balancer, the load balancer the api, and nobody else either of them."
+  }
+
+  assert {
+    condition     = one(data.aws_security_group.cloudfront.filter).values == toset(["CloudFront-VPCOrigins-Service-SG*"])
+    error_message = "The group that CloudFront makes for VPC origins, not any other."
+  }
+
+  assert {
+    condition = (
+      aws_vpc_security_group_egress_rule.alb_to_api.security_group_id == "sg-alb" &&
+      aws_vpc_security_group_egress_rule.alb_to_api.referenced_security_group_id == "sg-api" &&
+      aws_vpc_security_group_egress_rule.alb_to_api.from_port == 8000
+    )
+    error_message = "The load balancer may open connections only to the api."
+  }
 }

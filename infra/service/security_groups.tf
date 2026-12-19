@@ -42,9 +42,9 @@ resource "aws_vpc_security_group_ingress_rule" "in" {
 
 resource "aws_vpc_security_group_egress_rule" "alb_to_api" {
   security_group_id            = aws_security_group.alb.id
-  referenced_security_group_id = local.platform.security_group_ids.api
+  referenced_security_group_id = local.flows_in.alb_to_api.to
   description                  = "alb_to_api"
   ip_protocol                  = "tcp"
-  from_port                    = 8000
-  to_port                      = 8000
+  from_port                    = local.flows_in.alb_to_api.port
+  to_port                      = local.flows_in.alb_to_api.port
 }

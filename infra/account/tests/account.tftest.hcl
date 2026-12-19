@@ -141,6 +141,8 @@ run "the_apply_role_cannot_become_an_administrator" {
       for arn in [
         "arn:aws:iam::111122223333:policy/triage-account-boundary", "arn:aws:iam::111122223333:role/triage-ci-*",
         "arn:aws:s3:::triage-account-trail-test/*", "arn:aws:kms:eu-north-1:111122223333:key/account",
+        "arn:aws:sns:eu-north-1:111122223333:triage-account-alarms", "arn:aws:logs:eu-north-1:111122223333:log-group:/triage-account/*",
+        "arn:aws:cloudwatch:eu-north-1:111122223333:alarm:triage-account-*",
       ] :
       contains(one([for statement in local.ci_apply_policy.Statement : statement.Resource if statement.Effect == "Deny" && statement.Action == ["*"]]), arn)
     ])
@@ -212,7 +214,14 @@ run "four_events_ring" {
   }
 
   assert {
-    condition     = strcontains(aws_cloudwatch_log_metric_filter.audit["trail-changed"].pattern, "($.eventName = \"StopLogging\")") && strcontains(aws_cloudwatch_log_metric_filter.audit["root-used"].pattern, "\"Root\"")
+    condition = alltrue([
+      for alarm, text in {
+        root-used               = "($.userIdentity.type = \"Root\")"
+        iam-changed             = "($.eventSource = \"iam.amazonaws.com\")"
+        security-groups-changed = "($.eventName = \"AuthorizeSecurityGroupIngress\")"
+        trail-changed           = "($.eventName = \"StopLogging\")"
+      } : strcontains(aws_cloudwatch_log_metric_filter.audit[alarm].pattern, text)
+    ])
     error_message = "The patterns must name the events."
   }
 

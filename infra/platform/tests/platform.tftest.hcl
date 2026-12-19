@@ -158,6 +158,33 @@ run "the_data_tier_is_closed_to_everything_else" {
 run "dns_only_for_our_names" {
   command = plan
 
+  override_resource {
+    target          = aws_route53_resolver_firewall_domain_list.main["allowed"]
+    override_during = plan
+    values          = { id = "allowed" }
+  }
+
+  override_resource {
+    target          = aws_route53_resolver_firewall_domain_list.main["everything"]
+    override_during = plan
+    values          = { id = "everything" }
+  }
+
+  override_resource {
+    target          = aws_vpc.main
+    override_during = plan
+    values          = { id = "vpc-1" }
+  }
+
+  assert {
+    condition = (
+      aws_route53_resolver_firewall_rule.allow.firewall_domain_list_id == "allowed" &&
+      aws_route53_resolver_firewall_rule.block.firewall_domain_list_id == "everything" &&
+      aws_route53_resolver_firewall_rule_group_association.main.vpc_id == "vpc-1"
+    )
+    error_message = "Each rule must use its own list, and the rules must be attached to our VPC."
+  }
+
   assert {
     condition = toset(aws_route53_resolver_firewall_domain_list.main["allowed"].domains) == toset([
       "*.eu-north-1.amazonaws.com.", "*.eu-north-1.rds.amazonaws.com.", "*.cache.amazonaws.com.", "*.triage.internal.",

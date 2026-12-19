@@ -50,7 +50,8 @@ locals {
       namespace   = local.metrics_namespace, metric = "HistoryErrors", dimensions = {}
       statistic   = "Sum", period = 300, threshold = 1
     }
-    # The app goes on without its cache, so nothing else shows a wrong password or a refused command.
+    # The app goes on without its cache, so nothing else shows a wrong password or a refused command. Five: a failover
+    # between the two nodes breaks a few requests and is no fault.
     cache_errors = {
       description = "Valkey refuses or fails requests; the app works on without its cache, only slower."
       namespace   = local.metrics_namespace, metric = "CacheErrors", dimensions = {}
@@ -62,8 +63,9 @@ locals {
       namespace   = local.metrics_namespace, metric = "SignInFailures", dimensions = {}
       statistic   = "Sum", period = 300, threshold = 50
     }
+    # Ten minutes, so that a maintenance job or one slow query doesn't ring.
     db_cpu = {
-      description = "Database CPU above 80 % for ten minutes; a micro instance then runs on CPU credits."
+      description = "Database CPU above 80 % for ten minutes; a micro instance then uses up its CPU credits."
       namespace   = "AWS/RDS", metric = "CPUUtilization", dimensions = local.db_dimensions
       statistic   = "Average", period = 300, periods = 2, threshold = 80
     }
@@ -80,14 +82,16 @@ locals {
       statistic   = "Maximum", period = 60, periods = 5, threshold = 80
     }
     }, {
+    # Valkey runs commands on one thread, and the node has two vCPUs: 45 % of the node is 90 % of that thread.
     for node in local.platform.cache_cluster_ids : "cache_cpu_${node}" => {
       description = "A Valkey node is busy for ten minutes."
       namespace   = "AWS/ElastiCache", metric = "CPUUtilization", dimensions = { CacheClusterId = node }
-      statistic   = "Average", period = 300, periods = 2, threshold = 80
+      statistic   = "Average", period = 300, periods = 2, threshold = 45
     }
     }, {
+    # At 100 % it starts to drop entries; 90 leaves time to look.
     for node in local.platform.cache_cluster_ids : "cache_memory_${node}" => {
-      description = "A Valkey node is nearly full; entries are then dropped before their hour is over."
+      description = "A Valkey node is nearly full; entries are then dropped before they expire."
       namespace   = "AWS/ElastiCache", metric = "DatabaseMemoryUsagePercentage", dimensions = { CacheClusterId = node }
       statistic   = "Maximum", period = 300, threshold = 90
     }
@@ -101,6 +105,7 @@ locals {
       comparison  = "LessThanThreshold", missing = "breaching"
     }
     }, var.autoscaling_enabled ? {
+    # With one healthy task left, the next failure takes the site down.
     api_healthy_targets = {
       description = "Fewer than two api tasks pass the load balancer's check."
       namespace   = "AWS/ApplicationELB", metric = "HealthyHostCount", dimensions = local.target_dimensions

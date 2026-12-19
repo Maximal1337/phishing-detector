@@ -34,7 +34,7 @@ run "state_bucket_is_protected" {
 
   assert {
     condition     = aws_s3_bucket.state.force_destroy != true
-    error_message = "A bucket with state in it must not be deletable."
+    error_message = "Terraform must not empty the bucket in order to delete it."
   }
 }
 
