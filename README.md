@@ -236,6 +236,14 @@ flowchart LR
 - **Logs** are JSON lines with today's event names and fields, plus `ts` and `level`; framework lines are
   `event: spring` and keep only the error's class name on warnings and errors.
 
+### The AWS target for the triage service
+
+`infra/` describes in Terraform how the triage service would run on AWS: private Fargate tasks in three zones behind
+CloudFront, a web firewall and an internal load balancer; a Multi-AZ database and cache; separate roles; an audit trail;
+short-lived sign-in for CI. It is **written, and checked with scanners and mocked tests only; it was never applied**.
+[docs/aws_target.md](docs/aws_target.md) has the reasons, the order of work, the estimated cost, and what is left out or
+uncertain.
+
 ## Repository layout
 
 | Path | What |
@@ -248,7 +256,7 @@ flowchart LR
 | `terraform/foundation/` | Network, security groups, RDS, Valkey, ECR, the Basic-auth secret, flow logs. |
 | `terraform/app/` | NAT gateway, ALB, CloudFront, launch template and Auto Scaling group, scaling policy, logs, alarms, dashboard. |
 | `infra/` | The target AWS design for the triage service, as code only: checked with scanners and mocks, never applied. |
-| `docs/` | `simple_run.md` (the step-by-step run), `evaluation.md` and the screenshots. |
+| `docs/` | `simple_run.md` (the step-by-step run), `aws_target.md` (the design in `infra/`), `evaluation.md` and the screenshots. |
 | `Dockerfile`, `requirements*.txt`, `requirements.lock` | The Flask app's image (the one the Terraform deploys; `legacy` in the tests). |
 | `backend/` | Phase 1: the Spring Boot API (Java 25, Gradle with locked and verified dependencies), its Flyway migrations, unit and integration tests, and `Dockerfile` (UI, dependencies, tests, jar, JRE runtime). |
 | `frontend/` | Phase 1: the React UI (Vite, TypeScript, Tailwind), built into the API's image; `src/api/fixtures` are API responses the contract suite recorded. |
@@ -403,7 +411,8 @@ python -m pytest -q          # in the environment above: tests/ only (pytest.ini
   log checks; `java` also runs the Java integration tests against PostgreSQL and Valkey; `all` runs all of it;
   `load` runs `load_test.py` at 10 and 50 threads (local numbers, never comparable with AWS).
 - **The CI jobs locally**: `bash scripts/ci_local.sh`. It needs Docker with buildx, Python 3.13 (as `python`, or set
-  `PYTHON`), gitleaks v8.30.1 on `PATH`, `sha256sum` and `curl`.
+  `PYTHON`), gitleaks v8.30.1 on `PATH`, `sha256sum` and `curl`; for `infra/` also terraform 1.17, tflint 0.65, checkov
+  3.4.0 and the AWS provider that `terraform init` in `terraform/foundation` leaves on disk.
 
 The tests were run on Linux (containers) and on Windows (Git Bash with Docker Desktop).
 
