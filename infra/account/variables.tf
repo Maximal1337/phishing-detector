@@ -31,7 +31,7 @@ variable "state_bucket" {
 }
 
 variable "github_subject" {
-  description = "How GitHub names the repository in its sign-in tokens: repo:OWNER@OWNER-ID/REPO@REPO-ID for a repository created after 15 July 2026, repo:OWNER/REPO for an older one."
+  description = "How GitHub names the repository in its sign-in tokens: repo:OWNER@OWNER-ID/REPO@REPO-ID for a repository created, renamed or transferred after 15 July 2026, or opted in; repo:OWNER/REPO for any other."
   type        = string
 
   validation {
@@ -46,7 +46,7 @@ variable "alarm_email" {
 }
 
 variable "monthly_budget_usd" {
-  description = "The budget warns at 80 % of this spent, and when the month is forecast to end above it."
+  description = "The budget warns at 80 % of this spent, and when the month is forecast to end above it. Below the cost of a running stack on purpose: it rings when the stack is left on."
   type        = number
   default     = 100
 }

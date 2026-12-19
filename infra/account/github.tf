@@ -1,5 +1,5 @@
-# GitHub Actions signs in with short-lived tokens; there is no AWS key to store or to leak. Three roles, each for one
-# repository and one occasion.
+# GitHub Actions signs in with short-lived tokens; there is no AWS key to store or to leak. Three roles for one repository,
+# each for its own occasion: a pull request, or a job of one GitHub environment on the main branch.
 
 resource "aws_iam_openid_connect_provider" "github" {
   url            = "https://token.actions.githubusercontent.com"
@@ -7,12 +7,24 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 locals {
+  # The branch is checked here, in the "ref" claim. The reviewer of "prod" is set in GitHub, and both environments have to
+  # exist before this root is applied: GitHub makes a missing one without any protection.
   ci_roles = {
     # Runs code from a pull request before anyone has read it, so it only reads.
-    ci-plan = { subject = "${var.github_subject}:pull_request", policy = local.ci_plan_policy }
-    # The "prod" environment in GitHub has to ask for a reviewer; that is set there, not here.
-    ci-apply      = { subject = "${var.github_subject}:environment:prod", policy = local.ci_apply_policy }
-    ci-image-push = { subject = "${var.github_subject}:environment:prod", policy = local.ci_image_push_policy }
+    ci-plan = {
+      claims = { sub = "${var.github_subject}:pull_request" }
+      policy = local.ci_plan_policy
+    }
+    ci-apply = {
+      claims = { sub = "${var.github_subject}:environment:prod", ref = "refs/heads/main" }
+      policy = local.ci_apply_policy
+    }
+    # An environment of its own: an image build runs other people's code from Maven and npm, and in "prod" that code could
+    # sign in as ci-apply too.
+    ci-image-push = {
+      claims = { sub = "${var.github_subject}:environment:images", ref = "refs/heads/main" }
+      policy = local.ci_image_push_policy
+    }
   }
 
   ci_trust_policies = {
@@ -24,8 +36,7 @@ locals {
         Action    = "sts:AssumeRoleWithWebIdentity"
         Condition = {
           StringEquals = {
-            "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-            "token.actions.githubusercontent.com:sub" = role.subject
+            for claim, value in merge({ aud = "sts.amazonaws.com" }, role.claims) : "token.actions.githubusercontent.com:${claim}" => value
           }
         }
       }]
@@ -51,7 +62,7 @@ locals {
           "cloudtrail:LookupEvents",
           "secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue",
           "logs:FilterLogEvents", "logs:GetLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartLiveTail",
-          "logs:StartQuery", "rds:DownloadCompleteDBLogFile", "rds:DownloadDBLogFilePortion",
+          "logs:StartQuery", "rds:DownloadCompleteDBLogFile", "rds:DownloadDBLogFilePortion", "ssm:GetParameter*",
         ]
         Resource = ["*"]
       },
@@ -143,13 +154,16 @@ locals {
         }
       },
       {
-        # What Terraform never needs: reading a secret back, pushing an image, people, keys, becoming another role. A
-        # release could still hand the secrets to a task that prints them, so the review before it has to look.
+        # What Terraform never needs: reading a secret back, pushing an image, people, keys, becoming another role, and
+        # rules for all logs at once, which no list of ARNs stops and which could hide events from the audit alarms. A
+        # release could still hand the secrets to somebody through a task, a new role or a secret's own policy, so the
+        # review before it has to look.
         Sid    = "NeverNeeded"
         Effect = "Deny"
         Action = [
           "ecr:PutImage", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:CreateUser", "iam:DeleteRolePermissionsBoundary",
-          "secretsmanager:BatchGetSecretValue", "secretsmanager:GetSecretValue", "sts:AssumeRole",
+          "logs:DeleteAccountPolicy", "logs:PutAccountPolicy", "secretsmanager:BatchGetSecretValue",
+          "secretsmanager:GetSecretValue", "sts:AssumeRole",
         ]
         Resource = ["*"]
       },

@@ -48,13 +48,15 @@ run "ci_roles_trust_one_repository" {
       ci-apply = {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
         "token.actions.githubusercontent.com:sub" = "repo:example-owner@1/example-repo@2:environment:prod"
+        "token.actions.githubusercontent.com:ref" = "refs/heads/main"
       }
       ci-image-push = {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = "repo:example-owner@1/example-repo@2:environment:prod"
+        "token.actions.githubusercontent.com:sub" = "repo:example-owner@1/example-repo@2:environment:images"
+        "token.actions.githubusercontent.com:ref" = "refs/heads/main"
       }
     }
-    error_message = "Exactly this repository: pull requests may plan, the prod environment may change things."
+    error_message = "Exactly this repository: pull requests may plan, and only main may change things, each role from its own environment."
   }
 
   assert {
@@ -75,11 +77,21 @@ run "the_plan_role_only_reads" {
     condition = length(setsubtract([
       "secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "logs:FilterLogEvents", "logs:GetLogEvents", "logs:GetLogRecord",
       "logs:GetQueryResults", "logs:StartLiveTail", "logs:StartQuery", "rds:DownloadCompleteDBLogFile", "rds:DownloadDBLogFilePortion",
-      "cloudtrail:LookupEvents",
+      "cloudtrail:LookupEvents", "ssm:GetParameter*",
       ], flatten([
         for statement in local.ci_plan_policy.Statement : statement.Action if statement.Effect == "Deny" && try(statement.Resource, []) == ["*"]
     ]))) == 0
     error_message = "Code from a pull request must not read a secret or a log, by any of the ways ReadOnlyAccess leaves open."
+  }
+
+  assert {
+    condition = one([for statement in local.ci_plan_policy.Statement : statement if statement.Sid == "NoFilesButTheState"]) == {
+      Sid         = "NoFilesButTheState"
+      Effect      = "Deny"
+      Action      = ["s3:GetObject", "s3:GetObjectVersion"]
+      NotResource = ["arn:aws:s3:::triage-tfstate-test/*"]
+    }
+    error_message = "From S3 it reads the state and nothing else, so not the audit log either."
   }
 
   assert {
@@ -90,6 +102,35 @@ run "the_plan_role_only_reads" {
 
 run "the_apply_role_cannot_become_an_administrator" {
   command = plan
+
+  # Every right it has, by what it reaches. A wider resource or a new statement has to be written here too.
+  assert {
+    condition = { for statement in local.ci_apply_policy.Statement : statement.Sid => statement.Resource if statement.Effect == "Allow" } == {
+      ServicesOfPlatformAndService          = ["*"]
+      LogBuckets                            = ["arn:aws:s3:::triage-alb-logs-*", "arn:aws:s3:::triage-cloudfront-logs-*", "arn:aws:s3:::aws-waf-logs-triage-*"]
+      ReadState                             = ["arn:aws:s3:::triage-tfstate-test", "arn:aws:s3:::triage-tfstate-test/*"]
+      WriteStateOfPlatformAndService        = ["arn:aws:s3:::triage-tfstate-test/platform/*", "arn:aws:s3:::triage-tfstate-test/service/*"]
+      ReleaseStateLock                      = ["arn:aws:s3:::triage-tfstate-test/platform/*.tflock", "arn:aws:s3:::triage-tfstate-test/service/*.tflock"]
+      RolesOnlyInsideTheBoundary            = ["arn:aws:iam::111122223333:role/triage-*"]
+      ReadAndTagRoles                       = ["arn:aws:iam::111122223333:role/triage-*"]
+      HandRolesToTheirServices              = ["arn:aws:iam::111122223333:role/triage-*"]
+      RolesThatAwsServicesMakeForThemselves = ["arn:aws:iam::111122223333:role/aws-service-role/*"]
+    }
+    error_message = "What the role may reach changed."
+  }
+
+  assert {
+    condition = alltrue([
+      for statement in local.ci_apply_policy.Statement :
+      toset(statement.Action) == toset([
+        "acm:*", "application-autoscaling:*", "cloudfront:*", "cloudwatch:*", "ec2:*", "ecr:*", "ecs:*", "elasticache:*",
+        "elasticloadbalancing:*", "kms:*", "logs:*", "rds:*", "route53:*", "route53resolver:*", "secretsmanager:*",
+        "servicediscovery:*", "sns:*", "wafv2:*",
+      ]) && statement.Condition == { StringEquals = { "aws:RequestedRegion" = ["eu-north-1", "us-east-1"] } }
+      if statement.Sid == "ServicesOfPlatformAndService"
+    ])
+    error_message = "The list of services, or the two Regions they may be used in, changed."
+  }
 
   # Every IAM action it has. A new one has to be added here too.
   assert {
@@ -131,10 +172,13 @@ run "the_apply_role_cannot_become_an_administrator" {
 
   assert {
     condition = alltrue([
-      for action in ["iam:CreateUser", "iam:CreateAccessKey", "iam:DeleteRolePermissionsBoundary", "secretsmanager:GetSecretValue", "sts:AssumeRole", "ecr:PutImage"] :
+      for action in [
+        "iam:CreateUser", "iam:CreateAccessKey", "iam:DeleteRolePermissionsBoundary", "secretsmanager:GetSecretValue", "sts:AssumeRole",
+        "ecr:PutImage", "logs:PutAccountPolicy", "logs:DeleteAccountPolicy",
+      ] :
       contains(one([for statement in local.ci_apply_policy.Statement : statement.Action if statement.Sid == "NeverNeeded" && statement.Effect == "Deny"]), action)
     ])
-    error_message = "No users, no keys, no way out of the boundary, no reading of secrets, no other role, no images."
+    error_message = "No users, no keys, no way out of the boundary, no reading of secrets, no other role, no images, no rules for all logs at once."
   }
 
   assert {
@@ -160,6 +204,13 @@ run "the_push_role_knows_two_repositories" {
     ])
     error_message = "Only the two image repositories."
   }
+
+  assert {
+    condition = toset(flatten([for statement in local.ci_image_push_policy.Statement : statement.Action if statement.Action != ["ecr:GetAuthorizationToken"]])) == toset([
+      "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:CompleteLayerUpload", "ecr:InitiateLayerUpload", "ecr:PutImage", "ecr:UploadLayerPart",
+    ])
+    error_message = "The six calls of a push, so it can neither delete an image nor change a repository."
+  }
 }
 
 run "the_boundary_has_no_iam_and_no_wildcard" {
@@ -171,6 +222,26 @@ run "the_boundary_has_no_iam_and_no_wildcard" {
       contains(["ecr", "secretsmanager", "logs", "kms"], split(":", action)[0]) && !endswith(action, ":*")
     ])
     error_message = "A role of this stack never needs more than images, secrets, logs and keys."
+  }
+
+  assert {
+    condition = { for statement in local.boundary_policy.Statement : statement.Sid => statement.Resource } == {
+      SignInToRegistry = ["*"]
+      PullImages       = ["arn:aws:ecr:eu-north-1:111122223333:repository/triage/*"]
+      ReadSecrets = [
+        "arn:aws:secretsmanager:eu-north-1:111122223333:secret:triage/*", "arn:aws:secretsmanager:eu-north-1:111122223333:secret:rds!db-*",
+      ]
+      WriteLogs                    = ["arn:aws:logs:eu-north-1:111122223333:log-group:/triage/*"]
+      KeysOnlyThroughThoseServices = ["arn:aws:kms:eu-north-1:111122223333:key/*"]
+    }
+    error_message = "What a role of this stack may reach at most changed."
+  }
+
+  assert {
+    condition = one([
+      for statement in local.boundary_policy.Statement : statement.Condition.StringEquals["kms:ViaService"] if statement.Sid == "KeysOnlyThroughThoseServices"
+    ]) == ["secretsmanager.eu-north-1.amazonaws.com", "logs.eu-north-1.amazonaws.com"]
+    error_message = "The keys may be used only through Secrets Manager and CloudWatch Logs."
   }
 
   assert {
