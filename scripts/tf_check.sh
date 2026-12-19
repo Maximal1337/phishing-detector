@@ -40,7 +40,10 @@ while (($#)); do
 done
 ((${#roots[@]})) || mapfile -t roots < <(cd infra && ls -d -- */ | tr -d /)
 
-work=$(native "$(mktemp -d)")
+# Two steps on purpose: nested, a failed mktemp goes unnoticed, native "" gives the repository itself, and the trap
+# would delete it.
+work=$(mktemp -d)
+work=$(native "$work")
 trap 'rm -rf "$work"' EXIT
 
 # --- no way to AWS ----------------------------------------------------------------------------------------------------
