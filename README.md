@@ -341,10 +341,11 @@ curl -s -u "$BASIC_AUTH_USER:$BASIC_AUTH_PASSWORD" -F "email=@samples/phishing_s
 Flyway baselines at version 0: V1 and V2 change nothing; V3 adds the API's role and grants, and takes the right to
 create temporary tables in the database away from PUBLIC; V4 gives the `trusted` column its current rule, for the old
 rows too. V4 rewrites the table under an exclusive lock: about 1 s for 200,000 rows and 5 s for a million (PostgreSQL
-18.4 in Docker). Until it ends nothing can read or write the history. If it can't get the lock
-within 5 s it fails, changes nothing, and can be run again. The version of the app before it keeps working on the new
-schema. If a run is interrupted while building the index (V2), Flyway records it as failed. Remove the failed entry,
-then run `migrate` again, which drops the invalid index and builds it anew:
+18.4 in Docker). Until it ends nothing can read or write the history. If it can't get the lock within 5 s it fails,
+changes nothing, and can be run again. The version of the app before it keeps working on the new schema. If you start
+the services one by one, run `migrate` before the new detector: otherwise a domain's mark in Valkey can be made by the
+old rule, and it lasts 7 days. If a run is interrupted while building the index (V2), Flyway records it as failed.
+Remove the failed entry, then run `migrate` again, which drops the invalid index and builds it anew:
 
 ```bash
 docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" exec db sh -c 'psql -U "$POSTGRES_USER" phishdet -c "DELETE FROM flyway_schema_history WHERE NOT success"'
