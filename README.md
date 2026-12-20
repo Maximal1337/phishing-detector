@@ -42,12 +42,13 @@ HTML is never rendered, and attachment payloads are never decoded (a test assert
 Evidence shows domains, defanged URLs (`hxxp://evil[.]example/login`), matched phrases and attachment names,
 never full email addresses or the subject.
 
-**History without poisoning.** An earlier phishing verdict counts against a sender domain only if the domain is
-itself a lookalike of a brand's. An ordinary domain is never flagged: an uploaded file doesn't prove who sent it, also
-when it says that DMARC passed, so anyone could put a bank's address in the From line of a phishing mail and make the
-bank's real mail look suspicious afterwards. The scan must also reach the phishing score (50) by itself: a verdict
-raised because the history was unavailable makes no flag, and neither does a scan that the history itself flagged.
-What this still allows is under "Known limitations before production" in Security.
+**History without poisoning.** An earlier phishing verdict counts against a sender domain only if the domain is itself a
+lookalike of a brand's. An ordinary domain is never flagged: an uploaded file doesn't prove who sent it, also when it
+says that DMARC passed, so anyone could put a bank's address in the From line of a phishing mail and make the bank's
+real mail look suspicious afterwards. The scan must also reach the phishing score (50) by itself: a verdict raised
+because the history was unavailable makes no flag, and neither does a scan that the history itself flagged, so the
+evidence "N earlier phishing scan(s)" now usually says 1. What this still allows is under "Known limitations before
+production" in Security.
 
 **When the history is unavailable** (for example the database is down), the scan still runs (fail-open),
 but carefully: the result says `history_status: unavailable`, the CLI and the UI show a warning, and if an earlier
@@ -216,7 +217,7 @@ flowchart LR
   history check through the reputation marks in Valkey and then PostgreSQL, the verdict, the analysis cached unless the
   history was unavailable, the row recorded in one autocommitted statement, and the mark written after the commit.
   No retries on a timeout or a 5xx: a hostile input would cost twice. The detector being down or stuck gives 503
-  within about 11 s; its sync workers are killed after 10 s, so a slow input stalls one process, not the service.
+  within about 11 s; its sync workers are killed after 10 s, so one slow input stalls one process, not the service.
 - **Bounded waits.** PostgreSQL: a connection within 3 s, statements 3 s, the socket 5 s; Valkey: 1 s, and after one
   failure a scan skips the cache for the rest of its steps. A database outage gives the cautious verdict in about
   6 s; the Flask app waited more than 30 s with the database paused (measured; there it has no statement timeout).
@@ -340,12 +341,14 @@ curl -s -u "$BASIC_AUTH_USER:$BASIC_AUTH_PASSWORD" -F "email=@samples/phishing_s
 (`docker compose ... up` does it). Each migration is idempotent. On a database made by the Flask app's own `migrate()`,
 Flyway baselines at version 0: V1 and V2 change nothing; V3 adds the API's role and grants, and takes the right to
 create temporary tables in the database away from PUBLIC; V4 gives the `trusted` column its current rule, for the old
-rows too. V4 rewrites the table under an exclusive lock: about 1 s for 200,000 rows and 5 s for a million (PostgreSQL
-18.4 in Docker). Until it ends nothing can read or write the history. If it can't get the lock within 5 s it fails,
-changes nothing, and can be run again. The version of the app before it keeps working on the new schema. If you start
-the services one by one, run `migrate` before the new detector: otherwise a domain's mark in Valkey can be made by the
-old rule, and it lasts 7 days. If a run is interrupted while building the index (V2), Flyway records it as failed.
-Remove the failed entry, then run `migrate` again, which drops the invalid index and builds it anew:
+rows too. V4 rewrites the table under an exclusive lock: 1 to 4 s for 200,000 rows and 5 to 12 s for a million,
+depending on the load (PostgreSQL 18.4 in Docker; expect longer on RDS). Until it ends nothing can read or write the
+history. If it can't get the lock within 5 s it fails, changes nothing, and can be run again. The Flask app makes the
+same change itself when it starts: each of its 10 attempts gives up after 5 s, with 3 s between them, and if all fail
+the app doesn't start and the table is unchanged. The version of the app before it keeps working on the new schema. If
+you start the services one by one, run `migrate` before the new detector: otherwise a domain's mark in Valkey can be
+made by the old rule, and it lasts 7 days. If a run is interrupted while building the index (V2), Flyway records it as
+failed. Remove the failed entry, then run `migrate` again, which drops the invalid index and builds it anew:
 
 ```bash
 docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" exec db sh -c 'psql -U "$POSTGRES_USER" phishdet -c "DELETE FROM flyway_schema_history WHERE NOT success"'
@@ -763,10 +766,11 @@ Each finding below is skipped in the code with an inline comment, for the reason
 
 ### Known limitations before production
 
-The submitted version had two weaknesses, found in a review on 2026-11-08: a crafted email of a few dozen KB stopped a
-worker for minutes, and one uploaded mail with a forged `Authentication-Results` header made a real domain's later mail
-look suspicious. Both are fixed. This is what was done and what remains; using any of it takes the Basic-auth password
-and an email crafted for the purpose.
+The submitted version had two weaknesses, found in a review on 2026-11-08: a crafted email of a few dozen KB kept a
+worker busy for half a minute or more, and one uploaded mail with a forged `Authentication-Results` header made a real
+domain's later mail look suspicious. Both causes in our own code are fixed. This is what was done and what remains.
+Uploading takes the Basic-auth password, but the mail itself can come from anyone: its sender can write it so and wait
+for a user to upload it.
 
 **1. A crafted email can still take seconds, or fail.**
 
@@ -774,32 +778,36 @@ and an email crafted for the purpose.
   greeting, wrapped links, HTML nesting, long host names) now read it once and find the same as before.
   `tests/test_speed.py` allows each of its mails of about 200 KB 5 s of CPU time, and compares the new patterns with the
   old ones on random text. The submitted version needed from 6 s to many minutes for most of these mails.
-- *Fixed.* A link, header or charset that Python's library can't parse no longer ends the scan with a 500, and an unusual
-  header no longer hides the body or the sender: the mail gets the findings it has without the damaged piece
-  (`tests/test_damaged_mail.py`, `tests/test_links.py`). Only if the repaired header still leads to no parts, the 500
-  stays: an error is better than a score of 0 for a mail that was not read.
+- *Fixed.* A link, header or charset that Python's library can't parse no longer ends the scan with a 500, and most
+  unusual headers no longer hide the body or the sender: the header is repaired and read once more, and the mail gets
+  the findings it has without the damaged piece (`tests/test_damaged_mail.py`, `tests/test_links.py`). If the repaired
+  header fails again or leads to no parts, the 500 stays: an error is better than a score of 0 for a mail that was not
+  read.
 - *Two caps.* At most 200 links are checked, in mail and now in pasted text too, and at most 200 addresses in each
-  recipient header (`To`, `Cc`, `Delivered-To`, `X-Original-To`). Text and headers are never cut: whatever follows the
-  cut would be hidden.
+  recipient header (`To`, `Cc`, `Delivered-To`, `X-Original-To`). A link after 200 others is not judged; for pasted text
+  that is new. Text and headers are never cut: whatever follows the cut would be hidden.
 - *What remains is in Python's own `email` package.* Measured in the detector's container on a busy 8-core server, each
   mail sent once:
   - a `Content-Type` header of thousands of parameters: 25 KB takes 4 s, 75 KB 9 s, and from 100 KB on the answer is a 503;
   - a `Subject` of thousands of encoded words costs memory, not time: 60 KB is fine, 90 KB and more is a 503;
-  - tens of thousands of tiny parts: 100 KB takes 3 s, 250 KB is a 503.
+  - tens of thousands of tiny parts: 100 KB takes 3 s, 250 KB 5 to 10 s, so it can be a 503 on a busy server.
 - *A mail with about 970 or more parts nested in each other* is too deep for the parser: the scan ends with a 500 and
   the mail is not scored. That is deliberate: judging its raw text instead would call real phishing "likely legitimate".
 - *What limits it.* The detector answers one request per process. gunicorn kills a process that is busy for 10 s, and
   when the container (256 MB, no swap) runs out of memory, only the process with the big mail dies. That mail gets a
-  503, and the scans in the other processes are answered (measured: 240 of 240 after 30 such mails). The upload limit is
-  1 MB (pasted text: 500 KB). The Flask app has only gunicorn's 30 s timeout, and a slow scan stops all four threads of
-  its worker.
-- *A next step:* a request-size limit and a rate limit at the edge.
+  503, and the scans in the other processes are answered (measured: 240 of 240 after 30 such mails). Four such mails at
+  once hold all four processes: other scans then wait up to 10 s. The upload limit is 1 MB (pasted text: 500 KB). The
+  Flask app has only gunicorn's 30 s timeout and no memory limit: a slow scan stops all four threads of its worker, and
+  a `Subject` like the one above takes more than 1.2 GB at 200 KB, while a t3.micro has 1 GB.
+- *A next step:* refuse a mail with a header longer than a few KB (refuse it, not cut it), and limit the rate of
+  requests at the edge. The rate limit is already written (`infra/service/waf.tf`), but `infra/` is not deployed. A
+  limit on the request size doesn't help: these mails are smaller than many ordinary ones.
 
 **2. A text part with a file name is not read.** It counts as an attachment (`Content-Type: text/html; name=x.txt`), and
 attachments are described, never opened. A phishing mail of 95 points written this way scores 0. The same holds for a
-mail whose `Content-Type` is too damaged to be read even after the repair above: its parts go unread. A sender in a
-`From` header that breaks the rules, and an attachment's name without quotes, may be read only in part. All this was the
-same in the submitted version.
+mail whose `Content-Type` or `Content-Transfer-Encoding` is too damaged to be read even after the repair above: its
+parts go unread. A sender in a `From` header that breaks the rules, and an attachment's name without quotes, may be read
+only in part. All this was the same in the submitted version.
 
 **3. What the history flag still allows.**
 

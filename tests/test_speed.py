@@ -1,5 +1,6 @@
-"""A mail of 200 KB must not keep the detector busy: each shape here used to take it over 6 seconds, most of them
-minutes. The quick versions must also find exactly what the slow ones found, so the slow ones are kept here."""
+"""A mail of 200 KB must not keep the detector busy: most shapes here used to take it from 6 seconds to many minutes; the
+Content-Type ones guard the cleaning of that header. The quick versions must also find exactly what the slow ones found,
+so the slow ones are kept here."""
 
 import random
 import re

@@ -35,8 +35,8 @@ PHASES = {
     # the contract suite, then the differential runs with a cache, on one app container
     "contract": {("request", 200): 101, ("request", 400): 10, ("request", 401): 40, ("request", 404): 3,
                  ("request", 405): 5, ("request", 413): 6, ("request", 500): 2},
-    # one differential run (the sequence has 35 steps, one of them the crashing email)
-    "differential": {("request", 200): 25, ("request", 500): 1},
+    # one differential run (the sequence has 46 steps, one of them the crashing email)
+    "differential": {("request", 200): 36, ("request", 500): 1},
     # the database and cache faults, then the smoke test (which also sends a wrong password)
     "faults": {("history_read_failed", None): 3, ("history_write_failed", None): 3, ("cache_failed", None): 12,
                ("request", 503): 1, ("request", 401): 1, ("request", 200): 10},
