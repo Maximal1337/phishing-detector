@@ -219,6 +219,17 @@ def _link(url, source):
         ("text", "http://192.0.2.7\uff1a", "http://192.0.2.7"),  # a full-width colon
         ("text", "http://example.com\uff0fMail\uff1ainfo@example.org", "http://example.com"),  # punctuation, not a user name
         ("text", "http://[2001:db8::1]", "http://[2001:db8::1]/"),
+        ("text", "http://admin@[2001:db8::1]", "http://admin@[2001:db8::1]/"),
+        ("text", "http://[2001:db8::1][1]", "http://[2001:db8::1]/"),
+        ("text", "(http://192.0.2.7)[1]", "http://192.0.2.7"),  # punctuation in front of the cut goes too
+        ("text", "http://192.0.2.7,[1]", "http://192.0.2.7"),
+        ("text", "(http://192.0.2.7)\uff1ax", "http://192.0.2.7"),
+        ("text", "(http://example.com)[1]", "http://example.com"),
+        ("text", "http://192.0.2[.]7/login", "http://192.0.2.7/login"),  # written so that nobody clicks on it
+        ("text", "[http://example.com](http://192.0.2.7/login)", "http://192.0.2.7/login"),  # Markdown: two links
+        ("text", "http://example.com[http://192.0.2.7/login]", "http://192.0.2.7/login"),
+        ("text", "[http://example.com](mailto:info@example.org)", "http://example.com"),
+        ("html", "http://[2001:db8::1][1]", "http://[2001:db8::1]/"),
         ("html", "http://a[b@192.0.2.7/", "http://a@192.0.2.7/"),
         ("html", "http:/\n/a[b@192.0.2.7/", "http://a@192.0.2.7/"),  # browsers drop the line break
         ("html", "http://a\uff1ab@[2001:db8::1]/", "http://a@[2001:db8::1]/"),
@@ -233,6 +244,20 @@ def test_a_broken_url_is_judged_like_the_clean_one(source, broken, clean):
         for wrap in (_safelinks, _proofpoint_v2):
             assert set(_link(wrap(broken), source)) == expected
     assert expected or "example.com" in clean
+
+
+@pytest.mark.parametrize("broken", ["(http://examplebank.test)[1]", "http://examplebank[.]test/login"])
+def test_a_brand_is_no_lookalike_of_itself_after_the_repair(broken):
+    assert "links.lookalike_domain" not in _link(broken, "text")
+
+
+def test_links_that_were_never_broken_stay_as_they_are():
+    # A bracket after the host, an address in a parameter, and a wrapper around something that is no http link.
+    assert _link("http://example.com/](http://192.0.2.7/login)", "text") == {}
+    assert _link("http://example.com/?url=http://[2001:db8::1]", "text") == {}
+    assert set(_found(html=_anchor(_safelinks("ht\ttps://[x]/"), "Sign in"))) == {"links.cta_text", "links.recipient_in_url"}
+    folded = "https://urldefense.com/v3/__http://192.0.2.7/\na__;!!x!y$"
+    assert links.unwrap(folded) == folded
 
 
 @pytest.mark.parametrize("url", ["http://[bad/login", "http://[[url]]", "http://[UNSUB]"])

@@ -21,7 +21,11 @@ from .models import Attachment, Link, ParsedEmail
 # Any of these headers means the input is a full message, not just a body.
 _MESSAGE_HEADERS = ("From", "Received", "Subject", "Date", "Message-ID", "Return-Path", "Authentication-Results")
 
-_URL_RE = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>\"'`]+")
+# A URL in running text. One like [http://a.example](http://b.example) ends at the bracket: the second is a link of its own.
+_URL_RE = re.compile(
+    r"(?i)\b(?:https?://|www\.)"
+    r"(?:[^\s<>\"'`/?#\[\]]++(?=[\[\]]\W{0,3}(?:https?://|www\.|mailto:))|[^\s<>\"'`]+)"
+)
 _URL_TRAILING = ".,;:!?)]}'\""
 _RECIPIENT_HEADERS = ("To", "Cc", "Delivered-To", "X-Original-To")
 # Invisible characters wedged between letters, used to break up words that filters look for.
@@ -256,8 +260,6 @@ def _links_in_text(text: str) -> list[Link]:
     links = []
     for match in _URL_RE.finditer(text):
         url = match.group(0).rstrip(_URL_TRAILING)
-        if "://[" in url and "]" not in url:  # http://[2001:db8::1] ends with a bracket of its own
-            url += "]"
         if url.lower().startswith("www."):
             url = "http://" + url
         links.append(Link(href=url, source="text"))

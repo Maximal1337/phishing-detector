@@ -93,6 +93,9 @@ def _on_hosting(host: str, path: str, rules: list[tuple[str, str]]) -> bool:
     return False
 
 
+_PUNCTUATION = ".,;:!?)}'"  # at the end of a host that was cut short
+
+
 def _splits(href: str) -> bool:
     try:
         urlsplit(href)
@@ -109,22 +112,25 @@ def _splits_a_host(ch: str) -> bool:
 def _repaired(href: str, source: str = "html") -> str:
     """href itself, or the closest URL that urlsplit accepts if it refuses this one.
 
-    The user name goes first (its "@" stays, so links.userinfo still counts), then the host ends at the first
-    character it can't hold. Nothing left of the host means that the link is skipped.
+    "[.]" becomes a dot again. Then the user name goes (its "@" stays, so links.userinfo still counts), then what
+    follows a "]", which an IPv6 host needs and running text may have lost. Last, the host ends at the first character
+    it can't hold. Nothing left of the host means that the link is skipped.
     """
     if _splits(href):
         return href
     start, _, rest = re.sub(r"[\t\r\n]", "", href).partition("//")
     netloc = re.match(r"[^/?#]*", rest)[0]
     tail = rest[len(netloc) :]
+    netloc = netloc.replace("[.]", ".")
     if source == "text":  # in running text such a sign is punctuation after the URL
-        netloc = "".join(takewhile(lambda ch: not _splits_a_host(ch), netloc))
+        netloc = "".join(takewhile(lambda ch: not _splits_a_host(ch), netloc)).rstrip(_PUNCTUATION)
     _, at, host = netloc.rpartition("@")
-    for candidate in (netloc, at + host):
+    ipv6 = host.partition("]")[0] + "]"
+    for candidate in (netloc, at + host, at + ipv6):
         if _splits(url := f"{start}//{candidate}{tail}"):
             return url
     host = "".join(takewhile(lambda ch: ch not in "[]" and not _splits_a_host(ch), host))
-    return f"{start}//{at}{host}{tail}"
+    return f"{start}//{at}{host.rstrip(_PUNCTUATION)}{tail}"
 
 
 def _carries_address(href: str, recipients: list[str]) -> bool:
@@ -157,7 +163,7 @@ def _proofpoint_v3(href: str) -> str:
     _, found, rest = href.partition("/v3/__")
     end = rest.find("__;", 1)  # at least one character of URL
     stop = rest.find("!", end + 3)
-    if not found or end < 0 or stop < 0:
+    if not found or end < 0 or stop < 0 or "\n" in rest[:end]:
         return ""
     encoded = rest[end + 3 : stop]
     try:
@@ -193,10 +199,10 @@ def _unwrap_once(href: str) -> str:
 def unwrap(href: str) -> str:
     """Peel link-protection wrappers (also nested ones); return href unchanged if there is none."""
     for _ in range(3):
-        inner = _repaired(_unwrap_once(href).strip())
+        inner = _unwrap_once(href).strip()
         if not inner.lower().startswith(("http://", "https://")):
             break
-        href = inner
+        href = _repaired(inner)
     return href
 
 
