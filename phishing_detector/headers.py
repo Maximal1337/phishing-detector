@@ -23,6 +23,7 @@ from contextlib import suppress
 from email.errors import NoBoundaryInMultipartDefect, StartBoundaryNotFoundDefect
 from email.message import Message
 from email.policy import EmailPolicy
+from functools import lru_cache
 
 # Step 1. A boundary without quotes: up to a space, a semicolon or the end, without the commas there. The library would
 # stop at a sign such as "=". The first group steps over "quoted strings", so a boundary= inside one doesn't count.
@@ -92,7 +93,13 @@ def _is_readable(content_type: str) -> bool:
 
 
 class _Policy(EmailPolicy):
+    @lru_cache(maxsize=4)  # the library asks for the same header about ten times for each part
     def header_fetch_parse(self, name, value):
+        header = self._read(name, value)
+        header._parse_tree = None  # about 1 MB for each KB of a long header, needed only to write a mail
+        return header
+
+    def _read(self, name, value):
         read = super().header_fetch_parse
         is_type = name.lower() == "content-type"
         rewritten = _usual_type if is_type else _cleaned

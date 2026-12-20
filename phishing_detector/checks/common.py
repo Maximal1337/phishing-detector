@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import stringprep
 import unicodedata
-from encodings.idna import nameprep
 from functools import lru_cache
 from importlib import resources
 from urllib.parse import urlsplit
@@ -43,8 +43,12 @@ _HOMOGLYPHS = str.maketrans(
     }
 )  # fmt: skip
 _LETTER_PAIRS = (("rn", "m"), ("vv", "w"))
-_IDNA_DOTS = re.compile("[.\u3002\uff0e\uff61]")  # the four characters IDNA splits a name at
-MAX_LABEL = 63  # characters, the DNS limit
+# The DNS limits, in characters: the part between two dots, and the whole name.
+MAX_LABEL = 63
+MAX_HOST = 253
+# What IDNA does to a name before it encodes it: it drops some invisible characters and uses Unicode 3.2.
+_IDNA_IGNORES = dict.fromkeys(stringprep.b1_set)
+_IDNA_FORM = unicodedata.ucd_3_2_0
 
 
 # --- hosts and domains ---------------------------------------------------
@@ -56,8 +60,8 @@ def normalize_host(host: str) -> str:
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
     try:
-        # IDNA refuses a longer label too, but only after encoding all of it, in quadratic time.
-        if host.isascii() or all(len(nameprep(label)) <= MAX_LABEL for label in _IDNA_DOTS.split(host)):
+        # Encoding a long name takes quadratic time. Counted as IDNA counts: a soft hyphen is nothing, "ﬃ" three letters.
+        if host.isascii() or len(_IDNA_FORM.normalize("NFKC", host.translate(_IDNA_IGNORES))) <= MAX_HOST:
             host = host.encode("idna").decode("ascii")
     except UnicodeError:
         pass
@@ -150,7 +154,7 @@ def brands() -> dict[str, tuple[str, ...]]:
 
 def skeleton(label: str) -> str:
     """What a domain label looks like to a reader: homoglyphs folded, hyphens dropped."""
-    if label.startswith("xn--"):
+    if label.startswith("xn--") and len(label) <= MAX_LABEL:
         try:
             label = label.encode("ascii").decode("idna")
         except (UnicodeError, OverflowError):  # not valid punycode, or numbers in it that are too big

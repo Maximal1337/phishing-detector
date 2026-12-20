@@ -42,6 +42,13 @@ MAX_RECIPIENTS = 200
 
 
 def parse(raw: bytes) -> ParsedEmail:
+    try:
+        return _parse(raw)
+    finally:
+        POLICY.header_fetch_parse.cache_clear()  # no header outlives its mail
+
+
+def _parse(raw: bytes) -> ParsedEmail:
     sha256 = hashlib.sha256(raw).hexdigest()
     msg = email.message_from_bytes(raw, policy=POLICY)
 

@@ -7,10 +7,11 @@ import re
 import time
 
 import pytest
+from helpers import nested_email
 
 from phishing_detector.checks import common, links, sender, wording
 from phishing_detector.checks.common import edit_distance, imitated_brand_domain, normalize_host
-from phishing_detector.headers import _BARE_BOUNDARY, _usual_type
+from phishing_detector.headers import _BARE_BOUNDARY, POLICY, _usual_type
 from phishing_detector.parser import MAX_LINKS, MAX_RECIPIENTS, _HtmlScan, parse
 from phishing_detector.scoring import analyze_static
 
@@ -26,6 +27,11 @@ def _fill(piece):
     return piece * (SIZE // len(piece.encode()))
 
 
+def _punycode(number):
+    """A label of almost 1,024 characters (Python refuses a longer one at once), another one for each number."""
+    return "".join(chr(0x4E00 + number + i) for i in range(500)).encode("punycode").decode()
+
+
 ADDRESSES = ", ".join(f"user{i}@example.org" for i in range(4_000))
 SHAPES = {
     "a long query": _mail("http://example.com/?" + _fill("a")),
@@ -37,12 +43,19 @@ SHAPES = {
     "closing tags without an element": _mail("<b>" * 30_000 + "</i>" * 25_000, content_type="text/html"),
     "List-Unsubscribe": _mail(headers=f"List-Unsubscribe: {_fill('<http://')}\n"),
     "a long host label": _mail("http://" + _fill("a") + ".test/"),
-    "a long non-ASCII host label": _mail("http://" + _fill("я") + ".test/"),
+    # Different letters: encoding the same one again and again is quick.
+    "a long non-ASCII host label": _mail("http://" + "".join(chr(0x4E00 + i % 20_000) for i in range(SIZE // 3)) + ".test/"),
+    "short non-ASCII host labels": _mail("http://" + _fill("\ufdfa.") + "я" * 63 + ".test/"),
+    "links with long xn-- labels": _mail("".join(f"http://xn--{_punycode(i)}.test/\n" for i in range(MAX_LINKS))),
     "a long host and many redirects": _mail("http://" + "a." * 40_000 + "example.com/?" + "url=http://example.com&" * 5_000),
     "recipients and tokens": _mail("http://example.com/" + "QUFBQUFBQUFBQUFB." * 7_000, headers=f"To: {ADDRESSES}\n"),
     "brackets in Content-Type": _mail(content_type="text/plain " + _fill("(")),
     "brackets in a multipart's Content-Type": _mail("--b\n\nhi\n--b--", content_type="(x) multipart/mixed; boundary=b " + _fill("(")),
     "a Content-Type without a type name": _mail(content_type="/" + _fill("a")),
+    "parts with the same unusual type": _mail(
+        _fill("--b\nContent-Type: (x) text / html\n\nhi\n") + "--b--", content_type="multipart/mixed; boundary=b"
+    ),
+    "a word after the type and many parameters": _mail(_fill("hi "), content_type="text/plain x" + "; a=b" * 10_000),
     "spaces after a parameter's charset": _mail(content_type="/; a*=" + _fill(" ") + "x"),
 }
 
@@ -63,6 +76,16 @@ def test_a_200_kb_header_is_cleaned_in_seconds(piece):
     assert time.process_time() - started < LIMIT
 
 
+def test_headers_are_not_kept_in_memory():
+    read = POLICY.header_fetch_parse
+    assert read("Subject", "hi")._parse_tree is None  # the biggest part of a header
+    parse(_mail())
+    assert read.cache_info().currsize == 0
+    with pytest.raises(RecursionError):
+        parse(nested_email())
+    assert read.cache_info().currsize == 0
+
+
 def test_pasted_text_keeps_at_most_200_different_links():
     pasted = parse("".join(f"www.a{i}.test\nwww.a{i}.test\n" for i in range(10_000)).encode())
     assert pasted.input_type == "body_only"
@@ -73,6 +96,8 @@ def test_forged_recipients_do_not_push_out_the_real_one():
     forged = ", ".join(f"f{i}@example.net" for i in range(MAX_RECIPIENTS))
     raw = _mail("http://portal.example.com/p/bob@example.org", headers=f"Delivered-To: {forged}\nTo: bob@example.org\n")
     assert "bob@example.org" in parse(raw).to_addresses
+    assert "links.recipient_in_url" in {f.id for f in analyze_static(raw).findings}
+    raw = _mail("http://portal.example.com/p/bob@example.org", headers=f"To: {forged}\nDelivered-To: bob@example.org\n")
     assert "links.recipient_in_url" in {f.id for f in analyze_static(raw).findings}
     many = ", ".join(f"f{i}@example.net" for i in range(MAX_RECIPIENTS + 100))
     assert len(parse(_mail(headers=f"To: {many}\n")).to_addresses) == MAX_RECIPIENTS
@@ -179,7 +204,8 @@ def test_long_labels_keep_their_host():
         assert normalize_host(host) == old(host), host
         encoded += normalize_host(host).startswith("xn--")
     assert encoded > count / 100
-    assert imitated_brand_domain("pay" + "\u00ad" * 70 + "pa1.test") == "paypal.com"
+    for hyphens in (70, 300):  # invisible, and IDNA doesn't count them
+        assert imitated_brand_domain("pay" + "\u00ad" * hyphens + "pa1.test") == "paypal.com"
 
 
 def test_the_length_check_never_hides_a_close_label():
