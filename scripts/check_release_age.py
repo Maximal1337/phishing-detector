@@ -12,17 +12,19 @@ Lock formats and where the date comes from:
 
 Prints one line per release, then the releases younger than the limit; exits 1 if there is any, if a date can't be
 found, if a lock's file name is none of the three formats, or if a lock yields no release at all (an emptied or
-reformatted file must not pass in silence). Base images follow their own rule (the newest digest of a tag that is at
-least 7 days old, README).
+reformatted file must not pass in silence). A dropped connection is tried again (_get). Base images follow their own
+rule (the newest digest of a tag that is at least 7 days old, README).
 """
 
 from __future__ import annotations
 
 import argparse
 import gzip
+import http.client
 import json
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -33,6 +35,8 @@ from pathlib import Path
 AGENT = "phishdet-check-release-age"
 NPM_REGISTRY = "https://registry.npmjs.org/"
 MAVEN_CENTRAL = "https://repo1.maven.org/maven2/"  # backend/settings.gradle.kts resolves from Maven Central only
+ATTEMPTS = 3
+PAUSE = 2  # seconds before the second attempt, twice that before the third
 
 
 # --- parsing (no network) -------------------------------------------------------------------------------------------
@@ -81,16 +85,23 @@ def gradle_lock(text: str) -> list[tuple[str, str, str]]:
 
 
 def _get(url: str, method: str = "GET", accept: str = "application/json"):
+    """The answer's headers and whole body. A connection that breaks (also in the middle of the body), a timeout, 429
+    and 5xx are tried again, ATTEMPTS times in all; any other 4xx is the registry's answer and is final."""
     request = urllib.request.Request(url, method=method, headers={"User-Agent": AGENT, "Accept": accept, "Accept-Encoding": "gzip"})
-    return urllib.request.urlopen(request, timeout=60)
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return response.headers, response.read()
+        except (OSError, http.client.HTTPException) as error:  # urllib's own errors are OSErrors
+            final = isinstance(error, urllib.error.HTTPError) and error.code != 429 and error.code < 500
+            if final or attempt == ATTEMPTS:
+                raise
+            time.sleep(PAUSE * attempt)
 
 
 def _json(url: str):
-    with _get(url) as response:
-        body = response.read()
-        if response.headers.get("Content-Encoding") == "gzip":
-            body = gzip.decompress(body)
-        return json.loads(body)
+    headers, body = _get(url)
+    return json.loads(gzip.decompress(body) if headers.get("Content-Encoding") == "gzip" else body)
 
 
 def pypi_date(name: str, version: str) -> datetime:
@@ -110,8 +121,8 @@ def npm_date(name: str, version: str) -> datetime:
 def maven_date(group: str, artifact: str, version: str) -> datetime:
     path = f"{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.pom"
     try:
-        with _get(MAVEN_CENTRAL + path, method="HEAD", accept="*/*") as response:
-            return parsedate_to_datetime(response.headers["Last-Modified"])
+        headers, _ = _get(MAVEN_CENTRAL + path, method="HEAD", accept="*/*")
+        return parsedate_to_datetime(headers["Last-Modified"])
     except urllib.error.HTTPError as error:
         if error.code == 404:
             raise LookupError(f"{group}:{artifact}:{version} is not on Maven Central") from None

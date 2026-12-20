@@ -23,16 +23,20 @@ cd "$(dirname "$0")/.."
 ROOT="$(pwd -W 2>/dev/null || pwd)"
 COMPOSE=(docker compose -p phishdet-test -f "$ROOT/compose.test.yml")
 
-say() { printf '\n== %s\n' "$*"; }
+STEP=start
+say() { STEP=$*; printf '\n== %s\n' "$*"; }
 
 down() { "${COMPOSE[@]}" --profile tools down -v --timeout 10 >/dev/null 2>&1 || true; }
 
 # The EXIT trap: on a failure, and with CONTRACT_LOGS_ON_FAILURE=1 (CI), the services' last log lines first (the apps'
-# JSON lines, and PostgreSQL's and Valkey's plain-text output), then the stacks are removed either way.
+# JSON lines, and PostgreSQL's and Valkey's plain-text output), then where the script stopped, as an error that GitHub
+# shows on the run's page: the step, the line that called the failing function, and the command as written here (its
+# variables' names, not their values). Then the stacks are removed either way.
 finish() {
-    local code=$?
+    local code=$? command=$BASH_COMMAND
     if (( code != 0 )) && [[ ${CONTRACT_LOGS_ON_FAILURE:-} == 1 ]]; then
         "${COMPOSE[@]}" --profile tools logs --no-color --tail 100 || true
+        echo "::error title=contract.sh::exit $code in \"$STEP\", called at line ${BASH_LINENO[1]}: $command"
     fi
     down
 }
