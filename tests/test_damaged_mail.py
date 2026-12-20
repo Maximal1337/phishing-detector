@@ -70,6 +70,13 @@ DAMAGED = {
     "the same with two stars": (_mail(f"text/plain; charset**{OPEN}"), _mail()),
     "open brackets between two words": (_mail(encoding=f"base64{OPEN}x"), _mail()),
     "a lone quote between two words": (_mail(encoding=f'{CLOSED}base64"x'), _mail()),
+    "a type in quotes": (_multipart('"multipart/mixed"; boundary=b'), _multipart()),
+    "both halves in quotes and open brackets": (_mail(f'"text"/"html" {OPEN}'), _mail("text/html")),
+    "a semicolon before the type and open brackets": (_mail(f"; text/html {OPEN}"), _mail("text/html")),
+    "an empty boundary before the boundary": (_multipart("multipart/mixed(\\))boundary; boundary=b("), _multipart()),
+    # To the library these two are text/plain, with the brackets and without them.
+    "two slashes and open brackets": (_mail(f"application/x(c)/y {OPEN}"), _mail()),
+    "a semicolon before an image and open brackets": (_mail(f"(c); image/png {OPEN}"), _mail()),
     # One open bracket doesn't crash the library, but it takes all after it for a comment.
     "one open bracket before the boundary": (_multipart("multipart/mixed (; boundary=b"), _multipart()),
     "one open bracket before the sender": (_mail(from_="( Alice <alice@example.com>"), _mail()),
@@ -119,7 +126,8 @@ def test_an_unusual_header_the_library_reads_is_left_alone():
 
 
 @pytest.mark.parametrize(
-    "content_type", [f'multipart/mixed (5" x) {"(" * 600}; boundary="b"', 'multipart/mixed; boundary="a*12345"; x*']
+    "content_type",
+    [f'multipart/mixed (5" x) {"(" * 600}; boundary="b"', 'multipart/mixed; boundary="a*12345"; x*', "; Multipart/mixed; x*"],
 )
 def test_a_multipart_whose_parts_stay_hidden_is_an_error_not_a_verdict(content_type):
     boundary = "b" if '"b"' in content_type else "a*12345"
@@ -164,6 +172,37 @@ def test_an_open_bracket_does_not_hide_the_name_of_an_attachment(disposition):
 
     clean = {f.id for f in _found(mail("attachment; filename=invoice.exe"))[1]}
     assert clean and {f.id for f in _found(mail(disposition))[1]} == clean
+
+
+@pytest.mark.parametrize("extra", ["", "Content-Disposition: attachment\n"], ids=["named", "attachment"])
+@pytest.mark.parametrize(
+    "damaged",
+    ['"text/html"; name="a.pdf.exe"', '"text/html"; name=a.pdf.exe', f"text/html name=a.pdf.exe {OPEN}", "text/html name=a.pdf.exe; x*"],
+    ids=["quotes", "quotes, a bare name", "open brackets", "a parameter without a value"],
+)
+def test_a_damaged_type_does_not_hide_the_name_of_an_attachment(damaged, extra):
+    clean = _found(_mail("text/html; name=a.pdf.exe", extra=extra))
+    assert "attach.double_extension" in {f.id for f in clean[1]}
+    assert _found(_mail(damaged, extra=extra)) == clean
+
+
+def test_an_attachment_called_a_multipart_is_still_compared_with_its_name():
+    # Two slashes: the library alone calls it text/plain, and no parts are found.
+    attached = "Content-Disposition: attachment; filename=a.pdf.exe\n"
+    clean = _found(_mail(extra=attached))
+    assert "attach.type_mismatch" in {f.id for f in clean[1]}
+    assert _found(_mail("multipart/mixed boundary=a/b", extra=attached)) == clean
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["(x) message/rfc822", "message / rfc822", '"message/rfc822"', "(x) message/rfc822; name=a.eml", f"; message/rfc822 {OPEN}"],
+    ids=["a comment", "spaces", "quotes", "a name", "a semicolon and open brackets"],
+)
+def test_a_forwarded_mail_is_read(content_type):
+    clean = _found(_mail("message/rfc822", encoding="7bit", body=_mail()))
+    assert clean[1]
+    assert _found(_mail(content_type, encoding="7bit", body=_mail())) == clean
 
 
 def test_brackets_in_return_path():

@@ -35,8 +35,8 @@ _COMMENT_PIECE = re.compile(r"\\.|[^\\()]+|.", re.DOTALL)  # inside a (comment) 
 # Step 3. A "*" at the end of the header, a section number too long for int(), and the charset in name*=charset'language'x.
 _BROKEN_SECTION = re.compile(r"(?<!\*)\*+$|\*\d{4,}")
 _PARAMETER_CHARSET = re.compile(r"(\*\s*+=\s*+\"?+)[^'\";*=]*+(?=')")
-# Step 4. A Content-Type up to its parameters; the groups are the first "type / subtype".
-_MIME_TYPE = re.compile(r"[^;]*?(?<![\w.+-])([\w.+-]+)\s*/\s*([\w.+-]+)")
+# Step 4. A Content-Type up to its parameters; the groups are the first "type / subtype", perhaps in quotes.
+_MIME_TYPE = re.compile(r"[\s;]*+[^;]*?(?<![\w.+-])([\w.+-]+)\"?\s*/\s*\"?([\w.+-]+)\"?")
 
 
 def without_comments(header: str) -> str:
@@ -68,41 +68,48 @@ def _usual_type(content_type: str) -> str:
     """Steps 2 to 4."""
     cleaned = _cleaned(content_type)
     first = _MIME_TYPE.match(cleaned)
-    return f"{first[1]}/{first[2]}; {cleaned[first.end():]}" if first else cleaned
+    if not first:
+        return cleaned
+    rest = cleaned[first.end() :]
+    usual = f"{first[1]}/{first[2]}; {rest}"
+    # The library calls "a/b/c" and "; a/b" a text. That is better than a type that isn't looked into. A multipart
+    # without a boundary stays a multipart: type_of() sees that its parts weren't found.
+    is_text = rest.lstrip().startswith("/") or cleaned.lstrip().startswith(";")
+    looked_into = _is_readable(usual) or first[1].lower() == "multipart"
+    return usual if looked_into or not is_text else cleaned
 
 
 def _is_readable(content_type: str) -> bool:
-    """Whether this Content-Type says: a text that isn't an attachment, or a multipart with a boundary."""
+    """Whether this Content-Type says: a text that isn't an attachment, a forwarded mail, or a multipart with a boundary."""
     part = Message()
     part["Content-Type"] = content_type
     written = content_type.partition(";")[0].strip().lower()  # the library calls all it can't read "text/plain"
     if written in ("text/plain", "text/html"):
         return not part.get_filename()
-    return written.startswith("multipart/") and written.count("/") == 1 and part.get_boundary() is not None
+    if written == "message/rfc822":
+        return True
+    return written.startswith("multipart/") and written.count("/") == 1 and bool(part.get_boundary())
 
 
 class _Policy(EmailPolicy):
     def header_fetch_parse(self, name, value):
         read = super().header_fetch_parse
         is_type = name.lower() == "content-type"
+        rewritten = _usual_type if is_type else _cleaned
         if is_type:
             value = _BARE_BOUNDARY.sub(r'\1"\2"', value)
         try:
             header = read(name, value)
         except Exception:  # the library raises many kinds here
-            header = read(name, _cleaned(value))  # if this fails too, the error stands
+            return read(name, rewritten(value))  # if this fails too, the error stands
 
         bracket_left_open = any("inside comment" in str(defect) for defect in header.defects)
-        if is_type:
-            if _is_readable(str(header)) and not bracket_left_open:
-                return header
-            again = _usual_type(value)
-            if not _is_readable(again):
-                return header  # no better: an image, a text with a file name, or no type at all
-        elif bracket_left_open:
-            again = _cleaned(value)
-        else:
+        unreadable = is_type and not _is_readable(str(header))
+        if not bracket_left_open and not unreadable:
             return header
+        again = rewritten(value)
+        if is_type and not _is_readable(again):
+            return header  # no better: an image, a text with a file name, or no type at all
         with suppress(Exception):
             return read(name, again)
         return header

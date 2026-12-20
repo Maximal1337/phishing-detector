@@ -174,7 +174,7 @@ def _attachment(part: Message, filename: str | None) -> Attachment:
         size = len(payload.encode("utf-8", errors="replace")) if isinstance(payload, str) else 0
     except ValueError:  # bytes over 127 and a charset that can't decode them: the library keeps one character per byte
         size = len(part._payload)
-    return Attachment(filename=filename or "(no name)", content_type=part.get_content_type(), encoded_size=size)
+    return Attachment(filename=filename or "(no name)", content_type=type_of(part), encoded_size=size)
 
 
 def _text_of(part: Message) -> str:
