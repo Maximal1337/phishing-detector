@@ -10,8 +10,8 @@ from __future__ import annotations
 import email
 import hashlib
 import re
-from email import policy
 from email.message import Message
+from email.policy import EmailPolicy
 from email.utils import getaddresses, parseaddr
 from html.parser import HTMLParser
 
@@ -33,10 +33,54 @@ _VOID_TAGS = frozenset("area base br col embed hr img input link meta param sour
 
 MAX_LINKS = 200
 
+# A header in pieces: a "quoted string", an escaped character, a run of ordinary text, or one character.
+_PIECE = re.compile(r'"(?:\\.|[^"\\])*+"|\\.|[^\\"()]+|.', re.DOTALL)
+# Parameter names the library fails on: "x*" with no value, and "x*" with a section number of over three digits.
+_BROKEN_SECTION = re.compile(r"(?<!\*)\*+\s*(?=;|$)|\*\d{4,}\*?")
+# The charset in name*=charset'language'value.
+_PARAMETER_CHARSET = re.compile(r"(\*\s*=\s*\"?)[^'\";*=]*(?=')")
+# "type/subtype", the first one in a Content-Type header.
+_MIME_TYPE = re.compile(r"(?<![\w.+-])([\w.+-]+)\s*/\s*([\w.+-]+)")
+
+
+def _without_comments(header: str) -> str:
+    """A header without its (comments). Brackets in "quotes" stay; a bracket or quote that is never closed goes alone."""
+    kept: list[str] = []
+    opened: list[int] = []  # how much was kept before each bracket that is still open
+    for piece in _PIECE.findall(header):
+        if piece == "(":
+            opened.append(len(kept))
+        elif piece == ")" and opened:
+            del kept[opened.pop() :]
+        elif piece != '"':
+            kept.append(piece)
+    return "".join(kept)
+
+
+def _cleaned(header: str) -> str:
+    """The same header without the parts that make the standard library fail."""
+    return _PARAMETER_CHARSET.sub(r"\1utf-8", _BROKEN_SECTION.sub("", _without_comments(header)))
+
+
+class _Policy(EmailPolicy):
+    """The library's own header parsing. A header it fails on is cleaned and parsed once more; a second failure stands.
+
+    The raw text would not do instead: "base64 ((((" is not "base64", so the body would go unread and score 0.
+    """
+
+    def header_fetch_parse(self, name, value):
+        try:
+            return super().header_fetch_parse(name, value)
+        except Exception:
+            return super().header_fetch_parse(name, _cleaned(value))
+
+
+_POLICY = _Policy()
+
 
 def parse(raw: bytes) -> ParsedEmail:
     sha256 = hashlib.sha256(raw).hexdigest()
-    msg = email.message_from_bytes(raw, policy=policy.default)
+    msg = email.message_from_bytes(raw, policy=_POLICY)
 
     if not any(name in msg for name in _MESSAGE_HEADERS):
         text = raw.decode("utf-8", errors="replace")
@@ -50,7 +94,7 @@ def parse(raw: bytes) -> ParsedEmail:
         from_address=address,
         from_domain=_domain_of(address),
         reply_to_domains=[d for d in (_domain_of(a) for _, a in _addresses(msg, "Reply-To")) if d],
-        return_path_domain=_domain_of(parseaddr(_header(msg, "Return-Path"))[1]),
+        return_path_domain=_domain_of(_parseaddr(_header(msg, "Return-Path"))[1]),
         auth_results=_topmost(msg, "Authentication-Results"),
         subject=_header(msg, "Subject"),
         to_addresses=sorted({a.lower() for name in _RECIPIENT_HEADERS for _, a in _addresses(msg, name)}),
@@ -65,7 +109,7 @@ def parse(raw: bytes) -> ParsedEmail:
         if filename is not None or part.get_content_disposition() == "attachment":
             parsed.attachments.append(_attachment(part, filename))
             continue
-        content_type = part.get_content_type()
+        content_type = _text_type(part)
         if content_type == "text/plain":
             body = _text_of(part)
             texts.append(body)
@@ -117,9 +161,20 @@ def _topmost(msg: Message, name: str) -> str | None:
 def _addresses(msg: Message, name: str) -> list[tuple[str, str]]:
     try:
         values = [str(v) for v in (msg.get_all(name) or [])]
-        return [(d, a) for d, a in getaddresses(values) if a]
+        try:
+            found = getaddresses(values)
+        except RecursionError:  # brackets nested too deeply
+            found = getaddresses([_without_comments(v) for v in values])
+        return [(d, a) for d, a in found if a]
     except Exception:
         return []
+
+
+def _parseaddr(text: str) -> tuple[str, str]:
+    try:
+        return parseaddr(text)
+    except RecursionError:  # brackets nested too deeply
+        return parseaddr(_without_comments(text))
 
 
 def _first_address(msg: Message, name: str) -> tuple[str, str]:
@@ -127,7 +182,7 @@ def _first_address(msg: Message, name: str) -> tuple[str, str]:
     if found:
         return found[0][0].strip(), found[0][1].strip()
     # Fall back to the raw header text when strict parsing rejects it.
-    display, address = parseaddr(_header(msg, name))
+    display, address = _parseaddr(_header(msg, name))
     return display.strip(), address.strip()
 
 
@@ -138,6 +193,16 @@ def _domain_of(address: str) -> str:
 
 
 # --- parts ---------------------------------------------------------------
+
+
+def _text_type(part: Message) -> str:
+    """The content type, with text/plain and text/html also found in "text/html (x)", "text/html x" or "text / html"."""
+    content_type = part.get_content_type()
+    if content_type not in ("text/plain", "text/html"):
+        first = _MIME_TYPE.search(_without_comments(str(part.get("Content-Type", ""))))
+        if first:
+            return "/".join(first.groups()).lower()
+    return content_type
 
 
 def _safe_filename(part: Message) -> str | None:
@@ -151,8 +216,11 @@ def _safe_filename(part: Message) -> str | None:
 def _attachment(part: Message, filename: str | None) -> Attachment:
     # decode=False returns the payload exactly as transmitted (e.g. base64 text):
     # we only measure it.
-    payload = part.get_payload(decode=False)
-    size = len(payload.encode("utf-8", errors="replace")) if isinstance(payload, str) else 0
+    try:
+        payload = part.get_payload(decode=False)
+        size = len(payload.encode("utf-8", errors="replace")) if isinstance(payload, str) else 0
+    except ValueError:  # bytes over 127 and a charset that can't decode them: the library keeps one character per byte
+        size = len(part._payload)
     return Attachment(filename=filename or "(no name)", content_type=part.get_content_type(), encoded_size=size)
 
 
@@ -172,6 +240,8 @@ def _links_in_text(text: str) -> list[Link]:
     links = []
     for match in _URL_RE.finditer(text):
         url = match.group(0).rstrip(_URL_TRAILING)
+        if "://[" in url and "]" not in url:  # http://[2001:db8::1] ends with a bracket of its own
+            url += "]"
         if url.lower().startswith("www."):
             url = "http://" + url
         links.append(Link(href=url, source="text"))

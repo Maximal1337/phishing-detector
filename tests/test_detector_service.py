@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from detector_service import MAX_BODY_BYTES, create_app
-from helpers import make_email
+from helpers import make_email, nested_email
 from phishing_detector.checks.history import TRUSTED_SIGNALS
 from phishing_detector.scoring import analyze_static, finish
 from phishing_detector.version import rules_version
@@ -85,11 +85,10 @@ def test_analysis_errors(client):
 
 
 def test_a_crash_in_the_rules_is_a_json_500_with_the_class_only(client, capsys):
-    raw = make_email(text="Please log in at http://[bad/login today.\n")  # urlsplit raises ValueError, kept for parity (README)
-    response = _analysis(client, raw)
-    assert (response.status_code, response.get_json()) == (500, {"error": "analysis_failed", "error_class": "ValueError"})
+    response = _analysis(client, nested_email())  # too deep for Python's email parser (README, known limitations)
+    assert (response.status_code, response.get_json()) == (500, {"error": "analysis_failed", "error_class": "RecursionError"})
     failed = [json.loads(line) for line in capsys.readouterr().out.splitlines() if '"analysis_failed"' in line]
-    assert failed and set(failed[0]) == {"event", "error", "request_id"} and failed[0]["error"] == "ValueError"
+    assert failed and set(failed[0]) == {"event", "error", "request_id"} and failed[0]["error"] == "RecursionError"
 
 
 def test_a_pasted_field_of_invalid_utf8_fits_once_decoded(client):

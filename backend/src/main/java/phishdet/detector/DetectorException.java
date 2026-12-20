@@ -37,7 +37,7 @@ public abstract sealed class DetectorException extends RuntimeException {
         }
     }
 
-    /** The rules raised on this input (500 analysis_failed, e.g. the bracketed-host ValueError): public 500. */
+    /** The rules raised on this input (500 analysis_failed, e.g. the RecursionError of mail nested too deeply): public 500. */
     public static final class AnalysisFailed extends DetectorException {
         @Serial
         private static final long serialVersionUID = 1L;

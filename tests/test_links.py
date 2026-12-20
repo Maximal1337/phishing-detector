@@ -3,7 +3,7 @@ from urllib.parse import quote
 import pytest
 from helpers import parsed_email
 
-from phishing_detector.checks import links
+from phishing_detector.checks import links, sender
 from phishing_detector.parser import parse
 
 # Test-only lists, so the tests use reserved names (RFC 2606) instead of real shorteners or TLDs.
@@ -203,3 +203,55 @@ def test_evidence_never_shows_an_address_but_the_signal_stays():
         assert "[address]" in evidence and "bob" not in evidence
     trick = _modern(text="Log in: http://examplebank.test@192.0.2.10/login")["links.userinfo"].evidence[0]
     assert "examplebank[.]test[@]192" in trick  # the userinfo trick itself stays visible
+
+
+# --- URLs that urlsplit refuses ---
+
+
+def _link(url, source):
+    return _found(text=f"See {url} today.") if source == "text" else _found(html=_anchor(url))
+
+
+@pytest.mark.parametrize(
+    ("source", "broken", "clean"),
+    [
+        ("text", "http://192.0.2.7[1]", "http://192.0.2.7"),
+        ("text", "http://192.0.2.7\uff1a", "http://192.0.2.7"),  # a full-width colon
+        ("text", "http://example.com\uff0fMail\uff1ainfo@example.org", "http://example.com"),  # punctuation, not a user name
+        ("text", "http://[2001:db8::1]", "http://[2001:db8::1]/"),
+        ("html", "http://a[b@192.0.2.7/", "http://a@192.0.2.7/"),
+        ("html", "http:/\n/a[b@192.0.2.7/", "http://a@192.0.2.7/"),  # browsers drop the line break
+        ("html", "http://a\uff1ab@[2001:db8::1]/", "http://a@[2001:db8::1]/"),
+        ("html", "http://192.0.2.7:8080\ufe55/x", "http://192.0.2.7:8080/x"),  # a small colon; the port stays
+        ("html", "javascript://[x", "javascript:alert(1)"),
+    ],
+)
+def test_a_broken_url_is_judged_like_the_clean_one(source, broken, clean):
+    expected = set(_link(clean, source))
+    assert set(_link(broken, source)) == expected
+    if source == "html" and broken.startswith("http://"):  # the same inside a link-protection wrapper
+        for wrap in (_safelinks, _proofpoint_v2):
+            assert set(_link(wrap(broken), source)) == expected
+    assert expected or "example.com" in clean
+
+
+@pytest.mark.parametrize("url", ["http://[bad/login", "http://[[url]]", "http://[UNSUB]"])
+@pytest.mark.parametrize("source", ["text", "html"])
+def test_a_url_without_a_usable_host_is_skipped(url, source):
+    assert _link(url, source) == {}
+    parsed = parse(b"From: a@example.com\n\n" + f"{url} http://192.0.2.7/".encode())
+    assert [f.id for f in links.check(parsed, [], **TEST_LISTS)] == ["links.ip_host"]  # the rest of the mail still counts
+
+
+def test_every_look_alike_of_a_delimiter_ends_the_host():
+    signs = [chr(c) for c in range(0x80, 0x110000) if links._splits_a_host(chr(c))]
+    assert len(signs) == 19
+    for sign in signs:
+        assert "links.ip_host" in _found(text=f"See http://192.0.2.7{sign} today."), hex(ord(sign))
+
+
+def test_punycode_with_numbers_too_big_to_decode():
+    host = "xn--999999999999999999a.test"
+    assert set(_found(text=f"See http://{host}/ today.")) == {"links.punycode"}
+    parsed = parsed_email(from_=f"Alice <alice@{host}>")
+    assert [f.id for f in sender.check(parsed, [])] == ["sender.punycode"]

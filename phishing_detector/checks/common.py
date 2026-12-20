@@ -147,7 +147,7 @@ def skeleton(label: str) -> str:
     if label.startswith("xn--"):
         try:
             label = label.encode("ascii").decode("idna")
-        except UnicodeError:
+        except (UnicodeError, OverflowError):  # not valid punycode, or numbers in it that are too big
             pass
     label = unicodedata.normalize("NFKC", label).lower().translate(_HOMOGLYPHS)
     for pair, letter in _LETTER_PAIRS:

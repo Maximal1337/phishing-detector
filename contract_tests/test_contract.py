@@ -17,7 +17,7 @@ import pytest
 
 from conftest import (AUTH, EMPTY_INPUT_ERROR, KIND, RULES_VERSION, SAMPLES, TARGET, assert_security_headers, basic,
                       multipart, raw_bytes, raw_request, record_fixture, request, scan_file, scan_text)  # fmt: skip
-from helpers import make_email
+from helpers import make_email, nested_email
 
 EXPECTED = {
     "phishing_lookalike_sender.eml": "phishing", "phishing_spoofed_bank.eml": "phishing",
@@ -34,8 +34,8 @@ UNAUTHORIZED = {"error": "authentication required"}
 WWW_AUTHENTICATE = 'Basic realm="phishing-detector", charset="UTF-8"'
 URLENCODED = {"Content-Type": "application/x-www-form-urlencoded"}
 MIB = 1024 * 1024
-# A crash in the rules today (a bracketed URL, kept for parity until the detector-hardening task).
-CRASHING_EMAIL = make_email(text="Please log in at http://[bad/login today.\n")
+# Mail nested too deeply for Python's email parser: the analysis fails, by design (README, "Known limitations").
+CRASHING_EMAIL = nested_email()
 
 
 def sha(data: bytes) -> str:

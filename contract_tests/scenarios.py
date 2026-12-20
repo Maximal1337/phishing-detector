@@ -3,7 +3,7 @@
 It covers the samples (as files, then repeats for cache hits), the domain-reputation sequences of
 tests/test_webapp.py (legitimate, forged and DMARC-proven phishing from one shop, so the history signal turns on and
 off), a sender domain with non-ASCII letters (the history key is the raw lower-cased domain), LF and CRLF pastes, a
-body-only paste, and an email that crashes the rules today (a bracketed URL, kept for parity until the hardening task).
+body-only paste, and an email nested too deeply for Python's email parser, which both apps answer with a 500.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from conftest import SAMPLES
-from helpers import make_email
+from helpers import make_email, nested_email
 
 SHOP = "shop.example.net"
 UNICODE_SHOP = "bücher.example"
@@ -64,7 +64,7 @@ def sequence() -> list[Step]:
         Step("paste CRLF", "text", b"From: Alice <alice@example.com>\r\nSubject: Notes\r\n\r\nHello,\r\nthe notes are below.\r\n"),
         Step("paste body only", "text", (SAMPLES / "plain_phishing.txt").read_bytes()),
         Step("paste non-ASCII", "text", "Grüße aus Köln: bitte bestätigen Sie Ihr Konto heute.\r\n".encode("utf-8")),
-        Step("bracketed URL", "email", make_email(text="Please log in at http://[bad/login today.\n")),
+        Step("nested too deeply", "email", nested_email()),
         Step("repeat legit_receipt.eml after all", "email", (SAMPLES / "legit_receipt.eml").read_bytes()),
     ]
     return steps

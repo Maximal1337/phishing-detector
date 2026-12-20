@@ -10,6 +10,8 @@ from __future__ import annotations
 import base64
 import binascii
 import re
+import unicodedata
+from itertools import takewhile
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from ..models import Finding, ParsedEmail
@@ -91,6 +93,40 @@ def _on_hosting(host: str, path: str, rules: list[tuple[str, str]]) -> bool:
     return False
 
 
+def _splits(href: str) -> bool:
+    try:
+        urlsplit(href)
+        return True
+    except ValueError:
+        return False
+
+
+def _splits_a_host(ch: str) -> bool:
+    """A look-alike of a URL delimiter, such as a full-width colon: urlsplit refuses a host with one in it."""
+    return not ch.isascii() and any(c in "/?#@:" for c in unicodedata.normalize("NFKC", ch))
+
+
+def _repaired(href: str, source: str = "html") -> str:
+    """href itself, or the closest URL that urlsplit accepts if it refuses this one.
+
+    The user name goes first (its "@" stays, so links.userinfo still counts), then the host ends at the first
+    character it can't hold. Nothing left of the host means that the link is skipped.
+    """
+    if _splits(href):
+        return href
+    start, _, rest = re.sub(r"[\t\r\n]", "", href).partition("//")
+    netloc = re.match(r"[^/?#]*", rest)[0]
+    tail = rest[len(netloc) :]
+    if source == "text":  # in running text such a sign is punctuation after the URL
+        netloc = "".join(takewhile(lambda ch: not _splits_a_host(ch), netloc))
+    _, at, host = netloc.rpartition("@")
+    for candidate in (netloc, at + host):
+        if _splits(url := f"{start}//{candidate}{tail}"):
+            return url
+    host = "".join(takewhile(lambda ch: ch not in "[]" and not _splits_a_host(ch), host))
+    return f"{start}//{at}{host}{tail}"
+
+
 def _carries_address(href: str, recipients: list[str]) -> bool:
     parts = urlsplit(href)
     tail = unquote(unquote(f"{parts.path}?{parts.query}#{parts.fragment}")).lower()
@@ -153,7 +189,7 @@ def _unwrap_once(href: str) -> str:
 def unwrap(href: str) -> str:
     """Peel link-protection wrappers (also nested ones); return href unchanged if there is none."""
     for _ in range(3):
-        inner = _unwrap_once(href).strip()
+        inner = _repaired(_unwrap_once(href).strip())
         if not inner.lower().startswith(("http://", "https://")):
             break
         href = inner
@@ -202,7 +238,7 @@ def check(
             items.append(evidence)
 
     for link in parsed.links:
-        href = unwrap(link.href.strip())
+        href = unwrap(_repaired(link.href.strip(), link.source))
         scheme = href.split(":", 1)[0].strip().lower() if ":" in href else ""
         if scheme in _SCRIPT_SCHEMES:
             add("links.script_scheme", defang(href, limit=60))

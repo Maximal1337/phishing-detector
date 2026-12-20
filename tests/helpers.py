@@ -50,3 +50,11 @@ def make_email(
 
 def parsed_email(**kwargs):
     return parse(make_email(**kwargs))
+
+
+def nested_email(depth: int = 3_000) -> bytes:
+    """Mail attached to mail, too deep for Python's email parser: a RecursionError, so the app answers 500.
+
+    Not "about 1,000": near the limit it depends on the caller's own stack depth whether the parser gives up.
+    """
+    return b"From: alice@example.com\nSubject: Nested\n" + b"Content-Type: message/rfc822\n\n" * depth + b"hi\n"
