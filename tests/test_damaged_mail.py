@@ -18,9 +18,9 @@ OPEN = "(" * 1_000
 CLOSED = "(" * 1_000 + "x" + ")" * 1_000
 
 
-def _mail(content_type="text/plain", *, encoding="base64", from_="Alice <alice@example.com>", extra=""):
+def _mail(content_type="text/plain", *, encoding="base64", from_="Alice <alice@example.com>", extra="", body=BODY):
     headers = f"From: {from_}\nTo: bob@example.org\nSubject: Notes\n{extra}"
-    return f"{headers}Content-Type: {content_type}\nContent-Transfer-Encoding: {encoding}\n\n".encode() + BODY
+    return f"{headers}Content-Type: {content_type}\nContent-Transfer-Encoding: {encoding}\n\n".encode() + body
 
 
 def _multipart(content_type="multipart/mixed; boundary=b", part="text/plain", boundary="b"):
@@ -57,7 +57,34 @@ DAMAGED = {
     "no semicolon before the boundary": (_multipart("multipart/mixed boundary=b"), _multipart()),
     "a new line instead of the semicolon": (_multipart("multipart/mixed\n boundary=b"), _multipart()),
     "a lone quote before the boundary": (_multipart('multipart/mixed; "; boundary=b'), _multipart()),
+    "capitals and a word after the type": (_mail("TEXT/HTML x"), _mail("text/html")),
+    "a slash and a semicolon in a comment": (_mail("(a/b;c) text/html"), _mail("text/html")),
+    "a slash in a comment after a multipart type": (_multipart("multipart/mixed (a/b); boundary=b"), _multipart()),
+    "a quote in a comment": (_multipart('multipart/mixed (5" x); boundary="b"; x*'), _multipart()),
+    "a comment in the boundary": (_multipart("multipart/mixed; boundary=b(c)x; y*"), _multipart()),
+    "an unusable charset of the quoted boundary": (_multipart("multipart/mixed; boundary*=\"undefined''b\""), _multipart()),
+    "a boundary in two sections": (_multipart("multipart/mixed; boundary*0=a; boundary*1=b; x*", boundary="ab"), _multipart()),
+    "a section number and open brackets": (_multipart(f"multipart/mixed; boundary*1111=b {OPEN}"), _multipart()),
+    "a parameter without a value and open brackets": (_mail(f"text/plain; charset*{OPEN}"), _mail()),
+    "the same with two stars": (_mail(f"text/plain; charset**{OPEN}"), _mail()),
+    "open brackets between two words": (_mail(encoding=f"base64{OPEN}x"), _mail()),
+    "a lone quote between two words": (_mail(encoding=f'{CLOSED}base64"x'), _mail()),
+    # One open bracket doesn't crash the library, but it takes all after it for a comment.
+    "one open bracket before the boundary": (_multipart("multipart/mixed (; boundary=b"), _multipart()),
+    "one open bracket before the sender": (_mail(from_="( Alice <alice@example.com>"), _mail()),
+    "one open bracket after the encoding": (_mail(encoding="base64(x"), _mail()),
+    "one open bracket after the boundary": (_multipart("multipart/mixed; boundary=b(x"), _multipart()),
+    "one open bracket before a name": (_mail("text/plain; (; name=x"), _mail()),  # with the name it would be an attachment
 }
+# A boundary without quotes, though it has a sign that needs them.
+for _boundary in ("----=_Part_1", "a/b", "a:b", "a?b", "a'b", "a*b", "a@b", "a,b", "a=="):
+    DAMAGED |= {
+        f"the boundary {_boundary}": (_multipart(f"multipart/mixed; boundary={_boundary}", boundary=_boundary), _multipart()),
+        f"the boundary {_boundary} after a quoted string": (
+            _multipart(f'multipart/related; type="text/html"; boundary={_boundary}; x=y', boundary=_boundary),
+            _multipart(),
+        ),
+    }
 for _name, _brackets in (("open", OPEN), ("closed", CLOSED)):
     DAMAGED |= {
         f"{_name} brackets after text/plain": (_mail(f"text/plain {_brackets}"), _mail()),
@@ -82,6 +109,54 @@ def test_an_unusual_header_the_library_reads_is_left_alone():
     # Written the usual way, the first would lose its boundary, and the second would turn the text into an attachment.
     assert _found(_multipart('multipart/mixed; ("); boundary="b"')) == _found(_multipart())
     assert _found(_mail('"name=x')) == _found(_mail())
+    assert _found(_mail("application/x/y")) == _found(_mail())  # two slashes are text/plain to the library
+    assert _found(_mail("multipart/mixed (a/b); boundary=none")) == _found(_mail())  # the same, and there are no parts
+    assert _found(_multipart("multipart/mixed; boundary=b,")) == _found(_multipart())
+    quoted = 'multipart/mixed; x="; boundary=a=b"; boundary=b'
+    assert _found(_multipart(quoted)) == _found(_multipart())
+
+
+@pytest.mark.parametrize(
+    "content_type", [f'multipart/mixed (5" x) {"(" * 600}; boundary="b"', 'multipart/mixed; boundary="a*12345"; x*']
+)
+def test_a_multipart_whose_parts_stay_hidden_is_an_error_not_a_verdict(content_type):
+    boundary = "b" if '"b"' in content_type else "a*12345"
+    with pytest.raises((RecursionError, IndexError)):
+        analyze(_multipart(content_type, boundary=boundary))
+
+
+def test_a_quote_between_two_comments_is_read_as_the_library_reads_it():
+    assert _found(_mail(encoding=f'{CLOSED}"{CLOSED} base64 (")')) == _found(_mail(encoding='(x)"(x) base64 (")'))
+
+
+def test_a_type_with_a_slash_in_a_comment_is_still_html():
+    form = encodebytes(b'<form><input type="password"></form>')
+    assert "links.password_form" in {f.id for f in _found(_mail("text/html", body=form))[1]}
+    assert _found(_mail("text/html (a/b)", body=form)) == _found(_mail("text/html", body=form))
+
+
+def test_an_unusual_type_keeps_its_charset():
+    body = encodebytes(TEXT.decode().encode("utf-16"))
+    assert _found(_mail("text / html; charset=utf-16", body=body)) == _found(_mail("text/html; charset=utf-16", body=body))
+    body = encodebytes("ver\u200bify\n".encode())
+    clean = _found(_mail("text/plain; charset=utf-8", body=body))
+    assert clean[1] and _found(_mail("text/plain charset=utf-8", body=body)) == clean
+
+
+@pytest.mark.parametrize("second", ["application/", "image/@"])
+def test_a_type_without_its_second_half_does_not_stop_the_scan(second):
+    part = f'--b\nContent-Type: {second}; x="text/plain"\n\nhi\n--b--\n'.encode()
+    assert analyze(_multipart().replace(b"--b--\n", part)).score == 80
+
+
+@pytest.mark.parametrize("disposition", ['attachment (; filename="invoice.exe"', "attachment; filename=invoice.exe(x"])
+def test_an_open_bracket_does_not_hide_the_name_of_an_attachment(disposition):
+    def mail(value):
+        part = f"--b\nContent-Type: application/octet-stream\nContent-Disposition: {value}\n\nMZ\n--b--\n"
+        return f"From: alice@example.com\nContent-Type: multipart/mixed; boundary=b\n\n{part}".encode()
+
+    clean = {f.id for f in _found(mail("attachment; filename=invoice.exe"))[1]}
+    assert clean and {f.id for f in _found(mail(disposition))[1]} == clean
 
 
 def test_brackets_in_return_path():
@@ -117,6 +192,11 @@ def test_brackets_do_not_hide_the_sender(sender, signal, brackets):
     assert _found(f"From: {brackets} {sender}\n\nhi\n".encode()) == clean
 
 
+def test_brackets_glued_to_the_sender_do_not_change_the_domain():
+    assert _found(b"From: a@examp1ebank.test" + b"(" * 600 + b" Bank\n\nhi\n")[0] == "examp1ebank.test"
+    assert _found(b"From: ( a@examp1ebank.test\n\nhi\n")[0] == "examp1ebank.test"
+
+
 @pytest.mark.parametrize("charset", ["undefined", "idna", "a\0b"])
 def test_an_attachment_in_a_charset_that_cannot_decode_it(charset):
     def mail(name):
@@ -132,15 +212,17 @@ def test_an_attachment_in_a_charset_that_cannot_decode_it(charset):
 @pytest.mark.parametrize(
     ("header", "expected"),
     [
-        ("a (b) c", "a  c"),
-        ("a (b (c) d) e", "a  e"),
-        ("a (b c", "a b c"),  # not closed: only the bracket goes
-        ("((((a (b)", "a "),
-        ('"a (b)" (c)', '"a (b)" '),  # a bracket in quotes is text
-        ('"a\\" (b)" (c)', '"a\\" (b)" '),  # an escaped quote doesn't end them
-        ('x (") y', "x  y"),  # a quote that isn't closed protects nothing
-        ('x "; y', "x ; y"),
-        ('x ((; boundary="b)"', 'x ; boundary="b)"'),
+        ("a (b) c", "a   c"),
+        ("a (b (c) d) e", "a   e"),
+        ("a(b)c", "a c"),  # the words on both sides don't grow together
+        ("a (b \\) c) d", "a   d"),  # an escaped bracket doesn't end a comment
+        ('a (5" b) c', "a   c"),  # a quote in a comment is text
+        ("a (b c", "a  b c"),  # not closed: only the bracket goes
+        ("((((a (b)", "    a  "),
+        ('"a (b)" (c)', '"a (b)"  '),  # a bracket in quotes is text
+        ('"a\\" (b)" (c)', '"a\\" (b)"  '),  # an escaped quote doesn't end them
+        ('x "; y', "x  ; y"),  # a quote that isn't closed protects nothing
+        ('x ((; boundary="b)"', 'x   ; boundary="b)"'),
         ("a) b", "a) b"),
     ],
 )

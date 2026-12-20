@@ -775,7 +775,8 @@ and an email crafted for the purpose.
   old ones on random text. The submitted version needed from 6 s to many minutes for most of these mails.
 - *Fixed.* A link, header or charset that Python's library can't parse no longer ends the scan with a 500, and an unusual
   header no longer hides the body or the sender: the mail gets the findings it has without the damaged piece
-  (`tests/test_damaged_mail.py`, `tests/test_links.py`).
+  (`tests/test_damaged_mail.py`, `tests/test_links.py`). Only if the repaired header still leads to no parts, the 500
+  stays: an error is better than a score of 0 for a mail that was not read.
 - *Two caps.* At most 200 links are checked, in mail and now in pasted text too, and at most 200 addresses in each
   recipient header (`To`, `Cc`, `Delivered-To`, `X-Original-To`). Text and headers are never cut: whatever follows the
   cut would be hidden.
@@ -795,7 +796,9 @@ and an email crafted for the purpose.
 
 **2. A text part with a file name is not read.** It counts as an attachment (`Content-Type: text/html; name=x.txt`), and
 attachments are described, never opened. A phishing mail of 95 points written this way scores 0. The same holds for a
-mail whose `Content-Type` is too damaged to be read even after the repair above: its parts go unread.
+mail whose `Content-Type` is too damaged to be read even after the repair above: its parts go unread. A sender in a
+`From` header that breaks the rules, and an attachment's name without quotes, may be read only in part. All this was the
+same in the submitted version.
 
 **3. What the history flag still allows.**
 

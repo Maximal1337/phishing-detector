@@ -9,7 +9,7 @@ import pytest
 
 from phishing_detector.checks import common, links, sender, wording
 from phishing_detector.checks.common import edit_distance, imitated_brand_domain, normalize_host
-from phishing_detector.parser import MAX_LINKS, MAX_RECIPIENTS, _HtmlScan, parse
+from phishing_detector.parser import _BARE_BOUNDARY, MAX_LINKS, MAX_RECIPIENTS, _HtmlScan, _usual_type, parse
 from phishing_detector.scoring import analyze_static
 
 SIZE = 200_000
@@ -39,7 +39,7 @@ SHAPES = {
     "a long host and many redirects": _mail("http://" + "a." * 40_000 + "example.com/?" + "url=http://example.com&" * 5_000),
     "recipients and tokens": _mail("http://example.com/" + "QUFBQUFBQUFBQUFB." * 7_000, headers=f"To: {ADDRESSES}\n"),
     "brackets in Content-Type": _mail(content_type="text/plain " + _fill("(")),
-    "brackets in a multipart's Content-Type": _mail(content_type="(x) multipart/mixed; boundary=b " + _fill("(")),
+    "brackets in a multipart's Content-Type": _mail("--b\n\nhi\n--b--", content_type="(x) multipart/mixed; boundary=b " + _fill("(")),
     "a Content-Type without a type name": _mail(content_type="/" + _fill("a")),
     "spaces after a parameter's charset": _mail(content_type="/; a*=" + _fill(" ") + "x"),
 }
@@ -50,6 +50,14 @@ def test_a_200_kb_mail_is_analyzed_in_seconds(shape):
     assert len(SHAPES[shape]) > 150_000
     started = time.process_time()
     analyze_static(SHAPES[shape])
+    assert time.process_time() - started < LIMIT
+
+
+@pytest.mark.parametrize("piece", ["(x)", '("', "(a", "(\\", '"', '"" ', "*= ", "*", ";boundary=", ' boundary="', "a,", "a/b "])
+def test_a_200_kb_header_is_cleaned_in_seconds(piece):
+    header = f"multipart/mixed (; boundary=a{_fill(piece)}#"
+    started = time.process_time()
+    _usual_type(_BARE_BOUNDARY.sub(r'\1"\2"', header))
     assert time.process_time() - started < LIMIT
 
 

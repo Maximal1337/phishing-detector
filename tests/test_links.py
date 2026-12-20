@@ -230,6 +230,11 @@ def _link(url, source):
         ("text", "http://example.com[http://192.0.2.7/login]", "http://192.0.2.7/login"),
         ("text", "[http://example.com](mailto:info@example.org)", "http://example.com"),
         ("html", "http://[2001:db8::1][1]", "http://[2001:db8::1]/"),
+        # The user name's "@", the path and the parameters survive the repair.
+        ("html", "http://a@192.0.2.7[1]/", "http://a@192.0.2.7/"),
+        ("html", "http://a[b@192.0.2.7/?url=http://portal.example.net/", "http://a@192.0.2.7/?url=http://portal.example.net/"),
+        ("text", "http://192.0.2.7[1]/?url=http://portal.example.net/", "http://192.0.2.7/?url=http://portal.example.net/"),
+        ("text", "http://192.0.2.7[1]?x=a@example.org", "http://192.0.2.7?x=a@example.org"),
         ("html", "http://a[b@192.0.2.7/", "http://a@192.0.2.7/"),
         ("html", "http:/\n/a[b@192.0.2.7/", "http://a@192.0.2.7/"),  # browsers drop the line break
         ("html", "http://a\uff1ab@[2001:db8::1]/", "http://a@[2001:db8::1]/"),
@@ -244,6 +249,19 @@ def test_a_broken_url_is_judged_like_the_clean_one(source, broken, clean):
         for wrap in (_safelinks, _proofpoint_v2):
             assert set(_link(wrap(broken), source)) == expected
     assert expected or "example.com" in clean
+
+
+@pytest.mark.parametrize(
+    ("source", "url", "signal", "shown"),
+    [
+        ("text", "http://192.0.2.7/x[1]", "links.ip_host", "hxxp://192[.]0[.]2[.]7/x[1"),
+        ("text", "http://[2001:db8::1]/x", "links.ip_host", "hxxp://[2001:db8::1]/x"),
+        ("text", "http://a@192.0.2.7\uff1a", "links.userinfo", "hxxp://a[@]192[.]0[.]2[.]7"),
+        ("html", "javascript:alert(1)", "links.script_scheme", "javascript:alert(1)"),
+    ],
+)
+def test_the_evidence_shows_the_link(source, url, signal, shown):
+    assert _link(url, source)[signal].evidence == (shown,)
 
 
 @pytest.mark.parametrize("broken", ["(http://examplebank.test)[1]", "http://examplebank[.]test/login"])

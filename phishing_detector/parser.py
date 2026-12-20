@@ -11,6 +11,8 @@ import email
 import hashlib
 import re
 from collections import Counter
+from contextlib import suppress
+from email.errors import NoBoundaryInMultipartDefect, StartBoundaryNotFoundDefect
 from email.message import Message
 from email.policy import EmailPolicy
 from email.utils import getaddresses, parseaddr
@@ -42,25 +44,36 @@ MAX_RECIPIENTS = 200
 
 # A header in pieces: a "quoted string", an escaped character, a run of ordinary text, or one character.
 _PIECE = re.compile(r'"(?:\\.|[^"\\])*+"|\\.|[^\\"()]+|.', re.DOTALL)
-# Parameter names the library fails on: "x*" with no value, and "x*" with a section number of over three digits.
-_BROKEN_SECTION = re.compile(r"(?<!\*)\*+\s*(?=;|$)|\*\d{4,}\*?")
+_COMMENT_PIECE = re.compile(r"\\.|[^\\()]+|.", re.DOTALL)  # inside a (comment) a quote is ordinary text
+# What the library fails on: a header that ends with "x*", and a section number it can't turn into an int ("x*111...").
+_BROKEN_SECTION = re.compile(r"(?<!\*)\*+$|\*\d{4,}")
 # The charset in name*=charset'language'value.
 _PARAMETER_CHARSET = re.compile(r"(\*\s*+=\s*+\"?+)[^'\";*=]*+(?=')")
 # A Content-Type up to its parameters; the groups are the first "type / subtype".
 _MIME_TYPE = re.compile(r"[^;]*?(?<![\w.+-])([\w.+-]+)\s*/\s*([\w.+-]+)[\s;]*")
+# boundary=----=_Part_1 without quotes: the library would stop at the "=". Only "quoted strings" may come before it.
+_BARE_BOUNDARY = re.compile(
+    r"""\A((?:[^"]|"[^"]*")*?[;\s]boundary=)([\w.+=/:?'*@,-]*[\w.+=/:?'*@-])(?=,*(?:[\s;]|$))""", re.IGNORECASE
+)
 
 
 def _without_comments(header: str) -> str:
-    """A header without its (comments). Brackets in "quotes" stay; a bracket or quote that is never closed goes alone."""
-    kept: list[str] = []
-    opened: list[int] = []  # how much was kept before each bracket that is still open
-    for piece in _PIECE.findall(header):
-        if piece == "(":
-            opened.append(len(kept))
-        elif piece == ")" and opened:
-            del kept[opened.pop() :]
-        elif piece != '"':
-            kept.append(piece)
+    """A header with a space for each (comment). "(quoted)" stays; a bracket or quote never closed is a space too."""
+    for inside in (_COMMENT_PIECE, _PIECE):  # if a bracket is never closed, quotes count after it as well
+        kept: list[str] = []
+        opened: list[int] = []  # how much was kept before each bracket that is still open
+        position = 0
+        while position < len(header):
+            piece = (inside if opened else _PIECE).match(header, position)[0]
+            position += len(piece)
+            if piece == ")" and opened:
+                del kept[opened.pop() :]
+                continue
+            kept.append(" " if piece in ("(", '"') else piece)
+            if piece == "(":
+                opened.append(len(kept))
+        if not opened:
+            break
     return "".join(kept)
 
 
@@ -70,12 +83,13 @@ def _cleaned(header: str) -> str:
 
 
 def _is_readable(content_type: str) -> bool:
-    """Whether the library sees a text we read, or a multipart and its boundary, in this Content-Type."""
+    """Whether this Content-Type says: a text that isn't an attachment, or a multipart with a boundary."""
     part = Message()
     part["Content-Type"] = content_type
-    return part.get_content_type() in ("text/plain", "text/html") or (
-        part.get_content_maintype() == "multipart" and part.get_boundary() is not None
-    )
+    written = content_type.partition(";")[0].strip().lower()  # the library calls all it can't read "text/plain"
+    if written in ("text/plain", "text/html"):
+        return not part.get_filename()
+    return written.startswith("multipart/") and written.count("/") == 1 and part.get_boundary() is not None
 
 
 def _usual_type(header: str) -> str:
@@ -89,19 +103,26 @@ class _Policy(EmailPolicy):
     """The library's own header parsing. A header it fails on is cleaned and parsed once more; a second failure stands.
 
     The raw text would not do instead: "base64 ((((" is not "base64", so the body would go unread and score 0.
-    A Content-Type in which the library sees nothing to read is parsed once more if there is something to read in it
-    when it is written the usual way.
+    A bracket that is never closed hides the rest of a header from the library, so such a header is cleaned too. A
+    Content-Type with one, or with nothing to read in it, is written the usual way, if that makes it readable.
     """
 
     def header_fetch_parse(self, name, value):
+        is_type = name.lower() == "content-type"
+        if is_type:
+            value = _BARE_BOUNDARY.sub(r'\1"\2"', value)
         try:
             header = super().header_fetch_parse(name, value)
         except Exception:
             header = super().header_fetch_parse(name, _cleaned(value))
-        if name.lower() == "content-type" and not _is_readable(str(header)):
-            usual = _usual_type(value)
-            if _is_readable(usual):
-                header = super().header_fetch_parse(name, usual)
+        better = None
+        if any("inside comment" in str(defect) for defect in header.defects):
+            better = _cleaned(value)
+        if is_type and (better or not _is_readable(str(header))):
+            better = usual if _is_readable(usual := _usual_type(value)) else None
+        if better:
+            with suppress(Exception):
+                return super().header_fetch_parse(name, better)
         return header
 
 
@@ -135,11 +156,11 @@ def parse(raw: bytes) -> ParsedEmail:
     for part in msg.walk():
         if part.is_multipart():
             continue
+        content_type = _type_of(part)
         filename = _safe_filename(part)
         if filename is not None or part.get_content_disposition() == "attachment":
             parsed.attachments.append(_attachment(part, filename))
             continue
-        content_type = part.get_content_type()
         if content_type == "text/plain":
             body = _text_of(part)
             texts.append(body)
@@ -212,7 +233,7 @@ def _first_address(msg: Message, name: str) -> tuple[str, str]:
     if found:
         return found[0][0].strip(), found[0][1].strip()
     # Fall back to the raw header text when strict parsing rejects it.
-    display, address = _parseaddr(_header(msg, name))
+    display, address = parseaddr(_header(msg, name))
     return display.strip(), address.strip()
 
 
@@ -223,6 +244,18 @@ def _domain_of(address: str) -> str:
 
 
 # --- parts ---------------------------------------------------------------
+
+
+def _type_of(part: Message) -> str:
+    """The type of a part. For a multipart in which no parts were found, what the library alone says of its header.
+
+    That may be the error that the header was cleaned for: an error is better than an unread mail with a score of 0.
+    """
+    if any(isinstance(d, (NoBoundaryInMultipartDefect, StartBoundaryNotFoundDefect)) for d in part.defects):
+        written = next(value for name, value in part.raw_items() if name.lower() == "content-type")
+        part = Message()
+        part["Content-Type"] = str(EmailPolicy().header_fetch_parse("Content-Type", written))
+    return part.get_content_type()
 
 
 def _safe_filename(part: Message) -> str | None:
