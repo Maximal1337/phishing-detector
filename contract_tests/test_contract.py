@@ -329,12 +329,6 @@ def test_an_anonymous_64_mib_form_is_refused_before_it_is_read(method, chunked):
 
 # --- chunked bodies (Transfer-Encoding: chunked, so no Content-Length to check first) --------------------------------
 
-# A chunked urlencoded body over 1 MiB is not refused by Flask: Werkzeug's LimitedStream hands the form parser only the
-# first 1,048,576 bytes. The Java API does the same for now. If it answers 413 instead, change "java" to "413" here
-# (the only place the suite expects it) and list the difference in allowed_differences.md.
-CHUNKED_URLENCODED_OVER_1_MIB = {"legacy": "first 1 MiB", "java": "first 1 MiB"}
-
-
 def urlencoded_of_size(total: int) -> bytes:
     return b"text=" + b"z" * (total - 5)
 
@@ -345,11 +339,12 @@ def test_chunked_urlencoded_bodies_up_to_1_mib():
         assert response.status == 200 and response.json()["email_sha256"] == sha(b"z" * (size - 5)), size
 
 
+# Flask doesn't refuse it: Werkzeug's LimitedStream hands the form parser only the first 1,048,576 bytes (difference 22).
 def test_chunked_urlencoded_bodies_over_1_mib():
     first_mib = sha(b"z" * (1_048_576 - 5))
     for size in (1_048_577, 2 * MIB):
         response = raw_request("POST", "/api/scan", urlencoded_of_size(size), URLENCODED, chunked=True)
-        if CHUNKED_URLENCODED_OVER_1_MIB[KIND] == "first 1 MiB":
+        if KIND == "legacy":
             assert response.status == 200 and response.json()["email_sha256"] == first_mib, size
         else:
             assert_too_large(response)

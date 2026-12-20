@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -95,9 +94,8 @@ public class ScanController {
                 // (werkzeug 3.1.9 wsgi.py:573-575, 499-515).
                 throw new ClientDisconnected(readError);
             }
-            if (body.length > RequestSizeLimitFilter.MAX_BODY_BYTES) {
-                // chunked body over 1 MiB: Flask parses the first 1 MiB only
-                body = Arrays.copyOf(body, RequestSizeLimitFilter.MAX_BODY_BYTES);
+            if (body.length > RequestSizeLimitFilter.MAX_BODY_BYTES) { // Flask scans the first 1 MiB (difference 22)
+                return error(HttpStatus.CONTENT_TOO_LARGE, Requests.UPLOAD_TOO_LARGE);
             }
             raw = ScanInput.urlencodedField(body, "text").orElse("").getBytes(StandardCharsets.UTF_8);
         } else {

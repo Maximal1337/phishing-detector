@@ -369,19 +369,19 @@ class ApiHttpTest {
         assertThat(refused.json().path("error").asString()).isEqualTo(Requests.TEXT_TOO_LARGE); // difference 4
     }
 
-    /** Flask (Werkzeug's LimitedStream) reads only the first 1,048,576 bytes of a chunked urlencoded body. */
+    /** Difference 22: Flask (Werkzeug's LimitedStream) scans the first 1,048,576 bytes of a longer body instead. */
     @Test
-    void aChunkedUrlencodedBodyIsReadUpTo1MiB() {
-        var whole = raw().send("POST", "/api/scan", authAnd(FORM), urlencoded(RawHttp.MIB), Framing.CHUNKED);
-        assertThat(whole.status()).isEqualTo(200);
-        var sha = whole.json().path("email_sha256").asString();
-        assertThat(sha).isEqualTo(ScanService.sha256Hex("z".repeat(1_048_576 - 5).getBytes(StandardCharsets.UTF_8)));
-        for (var length : List.of(RawHttp.MIB - 1, RawHttp.MIB + 1, 2 * RawHttp.MIB, 64 * RawHttp.MIB)) {
-            var answer = raw().send("POST", "/api/scan", authAnd(FORM), urlencoded(length), Framing.CHUNKED);
-            assertThat(answer.status()).as("%d", length).isEqualTo(200);
-            if (length > RawHttp.MIB) { // only the first 1 MiB counts
-                assertThat(answer.json().path("email_sha256").asString()).as("%d", length).isEqualTo(sha);
-            }
+    void aChunkedUrlencodedBodyOver1MiBIsRefused() {
+        for (int length : List.of(1_048_575, 1_048_576)) {
+            var whole = raw().send("POST", "/api/scan", authAnd(FORM), urlencoded(length), Framing.CHUNKED);
+            assertThat(whole.status()).as("%d", length).isEqualTo(200);
+            assertThat(whole.json().path("email_sha256").asString())
+                    .isEqualTo(ScanService.sha256Hex("z".repeat(length - 5).getBytes(StandardCharsets.UTF_8)));
+        }
+        for (var length : List.of(RawHttp.MIB + 1, 2 * RawHttp.MIB, 64 * RawHttp.MIB)) {
+            var refused = raw().send("POST", "/api/scan", authAnd(FORM), urlencoded(length), Framing.CHUNKED);
+            assertThat(refused.status()).as("%d", length).isEqualTo(413);
+            assertThat(refused.json().path("error").asString()).isEqualTo(Requests.UPLOAD_TOO_LARGE);
             assertThat(http().get("/healthz", Map.of()).status()).isEqualTo(200); // still up
         }
         // No Content-Type: no form, so empty input, as on Flask.

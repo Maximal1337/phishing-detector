@@ -19,8 +19,8 @@ import jakarta.servlet.http.HttpServletResponse;
  * whose body today's app reads: a large body sent anywhere else gets the same 404 or 405 as on Flask.
  *
  * <p>It runs after the security chain, so a request without credentials gets 401 first, as today. A chunked body has
- * no Content-Length: its multipart form is bounded by LimitedStream, its urlencoded form by ScanController's bounded
- * read.
+ * no Content-Length: ScanController refuses its form over the same limit while reading it (a multipart one through
+ * LimitedStream).
  */
 public final class RequestSizeLimitFilter extends OncePerRequestFilter {
 

@@ -858,7 +858,7 @@ locally; the code is left unchanged in this version.
 
 ### Phase 1: intended differences from the Flask app
 
-The triage service behaves like the Flask app, except for these 21 differences, approved as a set by the project
+The triage service behaves like the Flask app, except for these 22 differences, approved as a set by the project
 owner. The same table is in `contract_tests/allowed_differences.md`, and `tests/test_allowed_differences.py` checks
 that the two tables are identical. Any other difference the contract suite or the differential run finds is a bug.
 
@@ -885,6 +885,7 @@ that the two tables are identical. Any other difference the contract suite or th
 | 19 | A body shorter than its Content-Length (the client stops sending) gets 400 from Tomcat, where the Flask app parses the bytes that came. | `test_contract.py` (`test_a_body_shorter_than_its_content_length`, both apps) |
 | 20 | A `TRACE` request gets 405 from Tomcat before any filter runs, so before auth: without credentials the Flask app answers 401. TRACE stays off on the API, which is Tomcat's default; no client needs it. | `test_contract.py` (`test_trace_is_refused`, both apps) |
 | 21 | A request line with characters that must be percent-encoded, such as a raw `\|` in the query, gets 400 from Tomcat itself, before auth and without the app's JSON or headers; the Flask app answers it. | `test_contract.py` (`test_a_raw_pipe_in_the_query`, both apps) |
+| 22 | A urlencoded body over 1 MiB sent in chunks (no `Content-Length`) gets 413 `{"error": "upload is larger than 1024 KB"}`; the Flask app scans its first 1,048,576 bytes and ignores the rest. | `test_contract.py` (`test_chunked_urlencoded_bodies_over_1_mib`, both apps) |
 
 **Not differences** (the Flask app's behaviour, which the API copies; observed on the Flask app on 2026-12-18 and
 pinned by the contract suite):
