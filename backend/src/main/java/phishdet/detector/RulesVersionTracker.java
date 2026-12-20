@@ -34,7 +34,7 @@ public final class RulesVersionTracker {
         return known != null ? known : refresh(requestId).rulesVersion();
     }
 
-    /** The ids whose presence makes a scan a trusted flag (the poisoning rule), from the detector. */
+    /** A trusted flag (the poisoning rule) needs one of these ids, but that alone is not enough. From the detector. */
     public List<String> trustedSignals(String requestId) {
         var known = trustedSignals;
         return known != null ? known : refresh(requestId).trustedSignals();

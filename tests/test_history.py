@@ -4,7 +4,7 @@ import pytest
 from helpers import make_email
 
 from phishing_detector import analyze
-from phishing_detector.checks.history import FLAG_SCORE, InMemoryHistory
+from phishing_detector.checks.history import FLAG_SCORE, InMemoryHistory, is_trusted_flag
 from phishing_detector.scoring import HISTORY_UNAVAILABLE_NOTE, NO_HISTORY_NOTE, PHISHING_AT, SUSPICIOUS_AT, WEIGHTS
 
 PHISHING_TEXT = "Urgent: your account has been suspended. Verify your account at http://203.0.113.5/login now.\n"
@@ -25,6 +25,16 @@ def _scan_and_record(store, raw):
 
 def _flagged(result):
     return "history.domain_flagged" in {i.id for i in result.indicators}
+
+
+@pytest.mark.parametrize(
+    ("change", "flags"),
+    [({}, True), ({"verdict": "suspicious"}, False), ({"sender_domain": None}, False), ({"sender_domain": ""}, False)],
+)
+def test_only_a_phishing_scan_with_a_sender_domain_is_a_flag(change, flags):
+    signals = [{"id": "sender.lookalike_domain", "weight": 35}]
+    row = {"verdict": "phishing", "sender_domain": LOOKALIKE, "score": 80, "signals": signals}
+    assert is_trusted_flag(row | change) is flags
 
 
 def test_spoofed_flag_does_not_poison_the_real_domain():

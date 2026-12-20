@@ -14,7 +14,7 @@ public interface ScanStore extends AutoCloseable {
     int FLAG_SHAS = 5;
 
     /**
-     * SHA-256s of up to {@code limit} earlier phishing scans from this domain that carry a trusted signal, other than
+     * SHA-256s of up to {@code limit} earlier scans that flag this domain (the poisoning rule), other than
      * {@code excludeSha256}; one per row, so an email scanned twice can repeat.
      */
     List<String> trustedFlagShas(String senderDomain, String excludeSha256, int limit);
@@ -30,8 +30,10 @@ public interface ScanStore extends AutoCloseable {
     }
 
     /**
-     * webapp/storage.py is_trusted_flag, the poisoning rule both stores and ReputationHistory use: a phishing row with a
-     * sender domain and a trusted signal counts against that domain.
+     * The last step of the poisoning rule (phishing_detector/checks/history.py, is_trusted_flag), which both stores
+     * and ReputationHistory use: a phishing row with a sender domain counts against that domain if it is
+     * {@code trusted}. The store computes that value, and a trusted signal alone is not enough for it: the score and
+     * the history's own flag count too.
      */
     static boolean isTrustedFlag(String verdict, String senderDomain, boolean trusted) {
         return "phishing".equals(verdict) && senderDomain != null && !senderDomain.isEmpty() && trusted;
