@@ -9,7 +9,8 @@ import pytest
 
 from phishing_detector.checks import common, links, sender, wording
 from phishing_detector.checks.common import edit_distance, imitated_brand_domain, normalize_host
-from phishing_detector.parser import _BARE_BOUNDARY, MAX_LINKS, MAX_RECIPIENTS, _HtmlScan, _usual_type, parse
+from phishing_detector.headers import _BARE_BOUNDARY, _usual_type
+from phishing_detector.parser import MAX_LINKS, MAX_RECIPIENTS, _HtmlScan, parse
 from phishing_detector.scoring import analyze_static
 
 SIZE = 200_000

@@ -9,7 +9,8 @@ from base64 import encodebytes
 import pytest
 from helpers import nested_email
 
-from phishing_detector.parser import _without_comments, parse
+from phishing_detector.headers import without_comments
+from phishing_detector.parser import parse
 from phishing_detector.scoring import analyze, analyze_static
 
 TEXT = b"Your account is suspended. Verify your password at http://192.0.2.7/login immediately.\n"
@@ -112,6 +113,7 @@ def test_an_unusual_header_the_library_reads_is_left_alone():
     assert _found(_mail("application/x/y")) == _found(_mail())  # two slashes are text/plain to the library
     assert _found(_mail("multipart/mixed (a/b); boundary=none")) == _found(_mail())  # the same, and there are no parts
     assert _found(_multipart("multipart/mixed; boundary=b,")) == _found(_multipart())
+    assert _found(_multipart("multipart/mixed; boundary=a=b,", boundary="a=b")) == _found(_multipart())
     quoted = 'multipart/mixed; x="; boundary=a=b"; boundary=b'
     assert _found(_multipart(quoted)) == _found(_multipart())
 
@@ -123,6 +125,11 @@ def test_a_multipart_whose_parts_stay_hidden_is_an_error_not_a_verdict(content_t
     boundary = "b" if '"b"' in content_type else "a*12345"
     with pytest.raises((RecursionError, IndexError)):
         analyze(_multipart(content_type, boundary=boundary))
+
+
+def test_a_header_the_library_reads_never_becomes_an_error():
+    # The type stands in quotes. Written the usual way it would be text/html with brackets that crash the library.
+    analyze(_mail(f'"text/html {CLOSED}"'))
 
 
 def test_a_quote_between_two_comments_is_read_as_the_library_reads_it():
@@ -227,7 +234,7 @@ def test_an_attachment_in_a_charset_that_cannot_decode_it(charset):
     ],
 )
 def test_comments_are_removed(header, expected):
-    assert _without_comments(header) == expected
+    assert without_comments(header) == expected
 
 
 def test_mail_nested_too_deeply_is_an_error_not_a_verdict():
