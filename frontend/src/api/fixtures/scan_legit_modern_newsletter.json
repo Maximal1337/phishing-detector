@@ -18,7 +18,7 @@
     "example[.]org"
    ],
    "id": "auth.dmarc_pass",
-   "reason": "DMARC passed for the From domain (not suspicious; the history check trusts it)",
+   "reason": "DMARC passed for the From domain (not suspicious)",
    "weight": 0
   },
   {

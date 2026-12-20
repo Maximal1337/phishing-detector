@@ -33,7 +33,7 @@ SAMPLES = ROOT / "samples"
 TARGET = urlsplit(os.environ.get("TARGET_URL", "http://legacy:8000"))
 KIND = os.environ.get("TARGET_KIND", "legacy")
 RESULTS = Path(os.environ.get("RESULTS_DIR", "/results"))
-RULES_VERSION = "f4601aef8d98"  # main's detector: phase 1 changes no rule
+RULES_VERSION = "a39288cb01ce"  # rules_version() of phishing_detector: a change in any of its files changes it
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",

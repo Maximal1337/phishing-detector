@@ -91,7 +91,7 @@ describe("the scan page", () => {
     expect(within(result).getByRole("img", { name: `Score ${SPOOFED.score} of 100` })).toBeTruthy();
     expect(within(result).getByText("Highlighted signals")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("Scan finished.");
-    expect(await screen.findByText(/rules f4601aef8d98/)).toBeTruthy();
+    expect(await screen.findByText(/rules a39288cb01ce/)).toBeTruthy();
   });
 
   it("shows the outage banner from history_status and raised_from, not from the notes", async () => {

@@ -1,520 +1,464 @@
 {
  "scans": [
   {
-   "email_sha256": "13e369cc793455245b5e534888a2f40665c52f7ba55904d97e7129e5d6343478",
-   "scanned_at": "2026-12-18T12:08:38.128700+00:00",
+   "email_sha256": "993941b531e93a2ae16aba2a2f3cd1c941bc108450c4a6a8ba9222d8dfad20fd",
+   "scanned_at": "2026-12-20T14:04:44.954664+00:00",
    "score": 0,
    "sender_domain": "example.com",
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "58fbd0cfcdc72a80fb0d5f79946ea04fe6b62cf3885c1779fac8c75f58cb0a2a",
-   "scanned_at": "2026-12-18T12:08:38.086548+00:00",
+   "email_sha256": "e3f6bc5369566c821c2ec66c2bbde491961672fbb49b15af1babcb6c3f441d33",
+   "scanned_at": "2026-12-20T14:04:44.799544+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "a3e9f67bb2d12a327f5fb7b229aaca61687e013bc9268df7d73ce3fdef31c123",
-   "scanned_at": "2026-12-18T12:08:38.080039+00:00",
+   "email_sha256": "7509810b6027096ce5003747952259c3d6c84228c74abc2d6156a755285d05ea",
+   "scanned_at": "2026-12-20T14:04:44.776600+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "469eebd6a2df058a4afcc2b80ab731e59604898ed290ae302b7a48973d76d6f6",
-   "scanned_at": "2026-12-18T12:08:38.074160+00:00",
+   "email_sha256": "3216f58dc86599a536ca4b2876acab0e0fbcc28d23b244bbd12b5367205b885c",
+   "scanned_at": "2026-12-20T14:04:44.754159+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "671f7b6994dcf398c590be61e17d19e69608fb1c71f3637fef4ab13b603aeb81",
-   "scanned_at": "2026-12-18T12:08:38.067890+00:00",
+   "email_sha256": "637888a5d4cb5a5352eb28133c16a5c203321babd041fef5b68ccdd707325bac",
+   "scanned_at": "2026-12-20T14:04:44.732866+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "ba618a83ef5fc3eaac852eeac772ecec5df51ffbbde2e6cae657b9221464d5b1",
-   "scanned_at": "2026-12-18T12:08:38.062397+00:00",
+   "email_sha256": "fc877873b286608d98aa6f97ecefae4d5fb67c86c00c9bcf03c9b6155109996b",
+   "scanned_at": "2026-12-20T14:04:44.680864+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "68d319c972634e7d018c13c06684adaf8847d3ff4ce3b575d714b6a09277086f",
-   "scanned_at": "2026-12-18T12:08:38.055920+00:00",
+   "email_sha256": "0baa0dda5b4a518b148444e0034a42e96017a9b2e023c727a6c726b1fb06dd1b",
+   "scanned_at": "2026-12-20T14:04:44.643712+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "ee02f0357258ad6e421123810b47f3581e88b0a82846d8d7e123e1dbe688b1cb",
-   "scanned_at": "2026-12-18T12:08:38.049864+00:00",
+   "email_sha256": "6dc371f38221b8cfb8516bebc7ad1b22c6304cf2aa435e7537d949ec93e54a5b",
+   "scanned_at": "2026-12-20T14:04:44.556460+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "2ab6ed7c71263d509e0a74b47c2a15a327ea4ad91b4becff266dfdf84ac15537",
-   "scanned_at": "2026-12-18T12:08:38.044076+00:00",
+   "email_sha256": "faedaa251624d79031f24659bfeba5fd14deb82a2b8a9724ff8041edd52182a4",
+   "scanned_at": "2026-12-20T14:04:44.481914+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "ddba828535c1dd4d570acc16fa370434d97c1f026783581a0206c60e7fc98e81",
-   "scanned_at": "2026-12-18T12:08:38.037832+00:00",
+   "email_sha256": "dd3d763ebe718c7639deec69a8af4a022547f88aa3d45e656d707c060043bbc0",
+   "scanned_at": "2026-12-20T14:04:44.443390+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "c621f70582b0df71946192c7488eaf62d05f44a4d2022c0547ce94275ba12416",
-   "scanned_at": "2026-12-18T12:08:38.031939+00:00",
+   "email_sha256": "666ec880196595c389af2bb2ced16cbff99fa7df5847bded65d241a162343b98",
+   "scanned_at": "2026-12-20T14:04:44.407613+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "46fa21ca746dc713db198df63462565b308a0d78a07fa7d52bd804edd695397c",
-   "scanned_at": "2026-12-18T12:08:38.026179+00:00",
+   "email_sha256": "71751343b6ba768a39cb6762d8ef346f2aaa270ca042d85079c1c30bbbc908db",
+   "scanned_at": "2026-12-20T14:04:44.378834+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "7a1f0880420a4dd0ca1162e270949724baedf75c1809ba1e685bfa76f3d51f0d",
-   "scanned_at": "2026-12-18T12:08:38.020194+00:00",
+   "email_sha256": "0f1754733ed6b03fdfb20bdc7b17b99609f140fe40d64f919111e0227d9ca632",
+   "scanned_at": "2026-12-20T14:04:44.355165+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "6da69c47f9631b980c1588ecfeab0c65d0cd69c7440887f680c05c1a04467d31",
-   "scanned_at": "2026-12-18T12:08:38.013716+00:00",
+   "email_sha256": "423aefed90d3f9f6b1efde2c41eb4f456eca5911d373e10aae7157c6a40af143",
+   "scanned_at": "2026-12-20T14:04:44.331210+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "a20f07f3530dc15068efbd63522075b2a0aa976ee08a70e81ff35a65cae2ae58",
-   "scanned_at": "2026-12-18T12:08:38.007474+00:00",
+   "email_sha256": "aa074582ed734b23e8264c93b2b5e2b330d4d26d71361a50001a4f4933f4e7cd",
+   "scanned_at": "2026-12-20T14:04:44.274291+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "81f55cda6d59db33962404b7658d6e21d30e1d2cf4101557c1b5d03851c22a21",
-   "scanned_at": "2026-12-18T12:08:38.000564+00:00",
+   "email_sha256": "2bd2db80c35fbdd3eabd093f8921d7367b46aceeb2d0c387be240246a3c368ff",
+   "scanned_at": "2026-12-20T14:04:44.231567+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "45ab1ba221bc17137f2c3904a7e908dbc4597e9e42380303905b75740a952bc6",
-   "scanned_at": "2026-12-18T12:08:37.994632+00:00",
+   "email_sha256": "de060158a60a164d22ce1dc02158054cae98f706c0a92aa68c08d52c574c5730",
+   "scanned_at": "2026-12-20T14:04:44.210971+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "22c25fdc52791b114b4f60447a34bf07571b2a725265669321ce0cec4278fa99",
-   "scanned_at": "2026-12-18T12:08:37.988556+00:00",
+   "email_sha256": "d9c06cbd8e34013423d0835d3520540ada48d380511a3272e2317ba8ee9511e5",
+   "scanned_at": "2026-12-20T14:04:44.183799+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "6732aa2ead17e3de066f6e2a78e410e9f27d31f891f8f9a32dd0805c4c17e7cb",
-   "scanned_at": "2026-12-18T12:08:37.982819+00:00",
+   "email_sha256": "7df03f8bf4fcb2614833902b3555a68911b9aefd2d9c7b383229ab4bcbad430b",
+   "scanned_at": "2026-12-20T14:04:44.158748+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "1ba108906b7c97b832b61cabceeb6778649ae1ae92f04b87e75b4687a8414aa8",
-   "scanned_at": "2026-12-18T12:08:37.976735+00:00",
+   "email_sha256": "29c7e5f83bf25dc28b6b3fdf8c637306f01e6333eca32b1ae16c815484f4483f",
+   "scanned_at": "2026-12-20T14:04:44.109196+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "f5ec24baae8490659931b3b98815217fa264eb54c59d558011eefd10e76e815f",
-   "scanned_at": "2026-12-18T12:08:37.971122+00:00",
+   "email_sha256": "f655a7f656c06fd108dfdfd0cdf68e73e7829b585b079a6427cc3a75f4215f79",
+   "scanned_at": "2026-12-20T14:04:44.079048+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "0dec50b51e67918e11314c550e66cd6714750b207d80a2dd6fab477f980f9f84",
-   "scanned_at": "2026-12-18T12:08:37.964903+00:00",
+   "email_sha256": "66f74583671ca73274007caee07b99585463ca301a01e95a3e689673d853100c",
+   "scanned_at": "2026-12-20T14:04:44.059943+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "8a05937d9ef0b24270bd0de497655c78c554d19124446af4e3c0385743283093",
-   "scanned_at": "2026-12-18T12:08:37.957957+00:00",
+   "email_sha256": "3e5d5790cc800a05d3762d7c409b14ff6ed2447a18a86633c125a5fd376ef81c",
+   "scanned_at": "2026-12-20T14:04:44.025027+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "6122952d67315f8375efb8605f5f97199743825c68733bfc4b61a36afa34b8e7",
-   "scanned_at": "2026-12-18T12:08:37.952211+00:00",
+   "email_sha256": "53300ccdf302cd0bbfc3b55fefebb6d915b9b3066ecb366e1eaaf65b3619c71e",
+   "scanned_at": "2026-12-20T14:04:43.996357+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "c074b29a2d1778752ad81cab4254f3fc883c23984e4762c8fcfaa23e8338cfeb",
-   "scanned_at": "2026-12-18T12:08:37.946772+00:00",
+   "email_sha256": "38eb7bf09bb3793467e12b800ebc7e0d2613bbacb9a1c5e28549128e6af8843f",
+   "scanned_at": "2026-12-20T14:04:43.973904+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "66032fa543649ebbe62c421cd0a1d2e595d2da089d8b2732bb75dcd7623446fc",
-   "scanned_at": "2026-12-18T12:08:37.940677+00:00",
+   "email_sha256": "a9994b4a21472f06dc857fa4cab7d545b42963dd20f6af9dfe15287ac6103c57",
+   "scanned_at": "2026-12-20T14:04:43.954653+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "cb2bf1236c44745348dd3c7811afb8ed530835e038293f9b80552d55efdbfdea",
-   "scanned_at": "2026-12-18T12:08:37.934461+00:00",
+   "email_sha256": "db5bf53fbb362ee061117b7e8cf1ae1bd3be12310cbdef12ab20931539312251",
+   "scanned_at": "2026-12-20T14:04:43.912839+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "26d3358a9227fa15c33579be26ee27e7c3eb56ba408717554f8f9901962267c1",
-   "scanned_at": "2026-12-18T12:08:37.928193+00:00",
+   "email_sha256": "a6425cdd4b23415d1de5d6a09435c3da301a44784ad62fe196900b3079e81304",
+   "scanned_at": "2026-12-20T14:04:43.874873+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "599644ea46d3261950a5940239fa2e543255ec6b76f47505f8c42e52d1aee9cb",
-   "scanned_at": "2026-12-18T12:08:37.922279+00:00",
+   "email_sha256": "8e1ca9ffe27c578335c1912bf059c5b401d18745de9a0fced8f8cf49c928c53d",
+   "scanned_at": "2026-12-20T14:04:43.835994+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "f67cac43ecd901513fcb866bc3feb23a27c162cce1b804a97d9945697f75cc09",
-   "scanned_at": "2026-12-18T12:08:37.915964+00:00",
+   "email_sha256": "452858452e07908c38d5860c15413afbad1c08a3cd1813c99d861f247269a8b7",
+   "scanned_at": "2026-12-20T14:04:43.806924+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "8d46693526754250ae9d66500c8ea72111f77f1d5ac981db30ca36125f405260",
-   "scanned_at": "2026-12-18T12:08:37.909734+00:00",
+   "email_sha256": "ee31399de275a5c01392ea3f98f1f42ce368a2e6c3c71264d286b30259ef36a5",
+   "scanned_at": "2026-12-20T14:04:43.776140+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "ee00ddf01ebbdd99bb65b5f3687d978a63a29b5c645a66face7d0bb583acc9dc",
-   "scanned_at": "2026-12-18T12:08:37.900465+00:00",
+   "email_sha256": "7c7c63f8fb4ec5ae8d0d4b49e461bb231fb1f51c66005c4f10b316974d9cd900",
+   "scanned_at": "2026-12-20T14:04:43.755361+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "bd5f9b6430d029a1f720bcd64638975ae35006b3658364cc608ec253fb383047",
-   "scanned_at": "2026-12-18T12:08:37.893439+00:00",
+   "email_sha256": "27621942ca330a1ad463d69dc6e5ac525d10c5e29fe1c99faf688f5c03adc392",
+   "scanned_at": "2026-12-20T14:04:43.728696+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "46486a0d15acda324dd5615028a1caecf7d877fa1eb3887a4e06d3e0acb05781",
-   "scanned_at": "2026-12-18T12:08:37.887435+00:00",
+   "email_sha256": "d0b802be630ecdc55226cbb72ed86f23700d61e8f2c68ec2a7ef80255abbda17",
+   "scanned_at": "2026-12-20T14:04:43.692071+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "4e7144d7263060d3e20456f2d6fbdf331fa6b872805045a0f189198f0c7d299c",
-   "scanned_at": "2026-12-18T12:08:37.881041+00:00",
+   "email_sha256": "1691757855c9c40e2e2e915dc28a82b396602049730dff71adb6b771a1abeada",
+   "scanned_at": "2026-12-20T14:04:43.658991+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "b8adbe2f21a0a6be5159c59503b3da2685ec83350371fc0f45c17b0ad7233760",
-   "scanned_at": "2026-12-18T12:08:37.874469+00:00",
+   "email_sha256": "26fed30849fd9de2a137cebef6260ba6ddf8893ffb948c89eb67666be21d16a5",
+   "scanned_at": "2026-12-20T14:04:43.640041+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "04f74840337272ee34ab367f4f39d2f70a3f4db858c3fdfebcc404f3d2fa9539",
-   "scanned_at": "2026-12-18T12:08:37.868642+00:00",
+   "email_sha256": "2e40ede7e14211987549f2817a57775ef103f99f8549f206e79af700ca511abe",
+   "scanned_at": "2026-12-20T14:04:43.578991+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "996982eae425f881a1572abea58d8bd00aaf5b73f8e6445b1ae7e4383906fb0a",
-   "scanned_at": "2026-12-18T12:08:37.862839+00:00",
+   "email_sha256": "5e4f13d26dce172328c2bb8b5047045217bfb962542852987c647c060c8095ad",
+   "scanned_at": "2026-12-20T14:04:43.552002+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "2a85d80321a3e22752e7a8d326fec98e68f5f716c0918e3b86425d77f79421b0",
-   "scanned_at": "2026-12-18T12:08:37.856530+00:00",
+   "email_sha256": "8a1bd0295c930fc24a2e6c35adbc04419c89b7220cf7c831633ca6adee816600",
+   "scanned_at": "2026-12-20T14:04:43.527538+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "a2757d0c46a3a2933c42cae3abfbdbb6609e9ad30c389cbcca6e784151915124",
-   "scanned_at": "2026-12-18T12:08:37.850317+00:00",
+   "email_sha256": "62067c09dfa83f0ef828bbc022908ca6e9f02ea4805a9b2dd83a26c8b6137a36",
+   "scanned_at": "2026-12-20T14:04:43.478497+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "d543fb171d1d93f47d90d379e47d10dd020caa79a02c7578fff63101be937abb",
-   "scanned_at": "2026-12-18T12:08:37.844237+00:00",
+   "email_sha256": "0dd58e6120b936379a8d18dc222012247499d58827670f7fffe1e5f8500d2177",
+   "scanned_at": "2026-12-20T14:04:43.446968+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "4c73067049c69a41d3ea99dc4eb0dcd5fb09a1f5fff84d745f7590679c766ec6",
-   "scanned_at": "2026-12-18T12:08:37.838176+00:00",
+   "email_sha256": "8d04a6ae3938690bbb5ac2767e878d5c15bc4cde844eadabad54af2eb63e5dd1",
+   "scanned_at": "2026-12-20T14:04:43.357705+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "0ab01a078faa4819118cf699daa7cf418737d7c74da9a4c404fc04367df5f38e",
-   "scanned_at": "2026-12-18T12:08:37.831564+00:00",
+   "email_sha256": "8ed9a28b580c43c377c1665c4c3f3207d1d955e796e738e5c1c4b5a50e8967eb",
+   "scanned_at": "2026-12-20T14:04:43.323198+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "5308ce8050d1f7657ee8a1e6a36dcd938034b0a8f0e68be7e5d67de9c9d023c9",
-   "scanned_at": "2026-12-18T12:08:37.825175+00:00",
+   "email_sha256": "cbaafd5468d862b16a3830ed2738a6de1bccf1b52db6980d758c866e8525d8c7",
+   "scanned_at": "2026-12-20T14:04:43.286736+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "b4e0028d1b2833821a00e0042ab1d292972f06e06e51be52741d6ccb74d86bb6",
-   "scanned_at": "2026-12-18T12:08:37.817914+00:00",
+   "email_sha256": "bf4aa6bc0ebe11e3d209f8ace227035e6562f4b51f4987b777b544b0a5b1f427",
+   "scanned_at": "2026-12-20T14:04:43.256875+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "98bee472065e51652df583b890bdef11507f1eb656b96139b14ae7feb9bf005b",
-   "scanned_at": "2026-12-18T12:08:37.810353+00:00",
+   "email_sha256": "bf03d5a38c1392e6a8823e902bdc178aa039fe6051ab73d46f76ca8474ae2845",
+   "scanned_at": "2026-12-20T14:04:43.204017+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "abd1dd1e0e827af3d6e98b0c267be9dbd7223177b145bc6234a25856424b347b",
-   "scanned_at": "2026-12-18T12:08:37.803239+00:00",
+   "email_sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+   "scanned_at": "2026-12-20T14:04:42.421055+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "66ca509bdc4c9acdc121e8e857a3f685912d8d88abf49fc2df65434ffdc497a0",
-   "scanned_at": "2026-12-18T12:08:37.796192+00:00",
+   "email_sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+   "scanned_at": "2026-12-20T14:04:42.377722+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "16eff229ce1f25319514f678a964f40a43f7cd9a78606a7f788b9cf9cd978ab4",
-   "scanned_at": "2026-12-18T12:08:37.785860+00:00",
+   "email_sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+   "scanned_at": "2026-12-20T14:04:42.356783+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "def22e7baebef48ae935123c51579b79350710b6fe0ce4df42c7269c0c9b23c8",
-   "scanned_at": "2026-12-18T12:08:37.777954+00:00",
+   "email_sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+   "scanned_at": "2026-12-20T14:04:42.338199+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "bae27c0ffc5a8f6fc3151d64a9322381e6e5b078a3356cb49fc7ab34336afd6d",
-   "scanned_at": "2026-12-18T12:08:37.769834+00:00",
+   "email_sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+   "scanned_at": "2026-12-20T14:04:42.279849+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "62ab1f8fd4740c8a24ef9c2208c1d1fe62ea474e53bd67bdbf1746daed6a3b1a",
-   "scanned_at": "2026-12-18T12:08:37.763240+00:00",
+   "email_sha256": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+   "scanned_at": "2026-12-20T14:04:42.256904+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "b45d2b19f9630f7f62a5e8dd3d18397d21d87810a860fbb4e36e93fc7b57912e",
-   "scanned_at": "2026-12-18T12:08:37.753906+00:00",
+   "email_sha256": "0fbfcf1045e8f1ccaf8c13871012d22410f8b46274d2f4b11c257e4476848f7d",
+   "scanned_at": "2026-12-20T14:04:42.234749+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "56fdc62e40ced81730bdb57b71f71375358de287083255678ebfef7cf3fd005f",
-   "scanned_at": "2026-12-18T12:08:37.746340+00:00",
+   "email_sha256": "39ea2e22ae3574edafbe9760c691cb757192a98bde369884801dbf75ae23e208",
+   "scanned_at": "2026-12-20T14:04:42.209273+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "e663824fbe8fb881c85b643b339ccffde0343637ceabfdf84863f1306f07dc4c",
-   "scanned_at": "2026-12-18T12:08:37.739882+00:00",
+   "email_sha256": "082bcd2fef287622370b7626dc6ade8bd1caf24394a17316306cb07421421a2f",
+   "scanned_at": "2026-12-20T14:04:42.155164+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "9ca02d333025ef1c625527f2e4bc449595871cc29b95a46d4216c2a8f4096765",
-   "scanned_at": "2026-12-18T12:08:37.732241+00:00",
+   "email_sha256": "7c06cae138dbd8967aaab71bee84bcec21d1848d2c2467e99fcc500dba2beae5",
+   "scanned_at": "2026-12-20T14:04:42.137824+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "9601fc6cb41252094596c85e108612a976f5b24fa71832bc11b16a5089e800c4",
-   "scanned_at": "2026-12-18T12:08:37.724082+00:00",
+   "email_sha256": "082bcd2fef287622370b7626dc6ade8bd1caf24394a17316306cb07421421a2f",
+   "scanned_at": "2026-12-20T14:04:42.114912+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "51c6b6cc4d37a2a5ce4c398d858fcf79326f90930eb2449c5232e14be541741f",
-   "scanned_at": "2026-12-18T12:08:37.716969+00:00",
-   "score": 0,
-   "sender_domain": null,
-   "signals": [],
-   "verdict": "likely_legitimate"
-  },
-  {
-   "email_sha256": "498769b1cb16b7355101e9260fb772ff6ffe80bfe537535c9c0031664c7f3d8d",
-   "scanned_at": "2026-12-18T12:08:37.710581+00:00",
-   "score": 0,
-   "sender_domain": null,
-   "signals": [],
-   "verdict": "likely_legitimate"
-  },
-  {
-   "email_sha256": "62438a54895c8d8124dd7b5647e5e6b5923e56498e91122ed1303a258e17de56",
-   "scanned_at": "2026-12-18T12:08:37.704133+00:00",
-   "score": 0,
-   "sender_domain": null,
-   "signals": [],
-   "verdict": "likely_legitimate"
-  },
-  {
-   "email_sha256": "044b6962ff328dcfcd69f30f4d0b9df30adc7702e5c1fa744b2766c29e37839d",
-   "scanned_at": "2026-12-18T12:08:37.697564+00:00",
-   "score": 0,
-   "sender_domain": null,
-   "signals": [],
-   "verdict": "likely_legitimate"
-  },
-  {
-   "email_sha256": "0546df1287cd5998d39840d4f3271208b82c9fbec43820382c891dd8f74e1813",
-   "scanned_at": "2026-12-18T12:08:37.681416+00:00",
-   "score": 0,
-   "sender_domain": null,
-   "signals": [],
-   "verdict": "likely_legitimate"
-  },
-  {
-   "email_sha256": "6e72d7bdaf93d8945cb47e87b8341d1eaba373ee571c9428b23e214263e0649f",
-   "scanned_at": "2026-12-18T12:08:37.392632+00:00",
-   "score": 0,
-   "sender_domain": null,
-   "signals": [],
-   "verdict": "likely_legitimate"
-  },
-  {
-   "email_sha256": "cc462b6ebf0351f83789179341e916f8bf0e154ebccd045bd127cec2ee79e908",
-   "scanned_at": "2026-12-18T12:08:37.248899+00:00",
-   "score": 0,
-   "sender_domain": null,
-   "signals": [],
-   "verdict": "likely_legitimate"
-  },
-  {
-   "email_sha256": "1e46925b423b39e97aad94209789512b50b47b185557d97b0c6380a57267ef79",
-   "scanned_at": "2026-12-18T12:08:37.101242+00:00",
+   "email_sha256": "43c781823f147e1ef4c20167b22fb70885f65c282af2323843d767dbb6adcfc8",
+   "scanned_at": "2026-12-20T14:04:42.052968+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -522,15 +466,71 @@
   },
   {
    "email_sha256": "6a9a2febec2c81e329a65e778e81bfd383238ca87086dd8055fa4580039eaabd",
-   "scanned_at": "2026-12-18T12:08:36.997340+00:00",
+   "scanned_at": "2026-12-20T14:04:41.695064+00:00",
    "score": 0,
    "sender_domain": "example.com",
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "bdde50ef63db200b9f299f7e0a86c135a8b880653e748334b026b737b458b567",
-   "scanned_at": "2026-12-18T12:08:36.659341+00:00",
+   "email_sha256": "0546df1287cd5998d39840d4f3271208b82c9fbec43820382c891dd8f74e1813",
+   "scanned_at": "2026-12-20T14:04:40.154907+00:00",
+   "score": 0,
+   "sender_domain": null,
+   "signals": [],
+   "verdict": "likely_legitimate"
+  },
+  {
+   "email_sha256": "79aa7a38aa7b07fda19c07257c3ef2f8b78a3fbbc54b0732753593afa7eae0c6",
+   "scanned_at": "2026-12-20T14:04:40.115122+00:00",
+   "score": 0,
+   "sender_domain": null,
+   "signals": [],
+   "verdict": "likely_legitimate"
+  },
+  {
+   "email_sha256": "0546df1287cd5998d39840d4f3271208b82c9fbec43820382c891dd8f74e1813",
+   "scanned_at": "2026-12-20T14:04:36.957408+00:00",
+   "score": 0,
+   "sender_domain": null,
+   "signals": [],
+   "verdict": "likely_legitimate"
+  },
+  {
+   "email_sha256": "6e72d7bdaf93d8945cb47e87b8341d1eaba373ee571c9428b23e214263e0649f",
+   "scanned_at": "2026-12-20T14:04:36.360015+00:00",
+   "score": 0,
+   "sender_domain": null,
+   "signals": [],
+   "verdict": "likely_legitimate"
+  },
+  {
+   "email_sha256": "cc462b6ebf0351f83789179341e916f8bf0e154ebccd045bd127cec2ee79e908",
+   "scanned_at": "2026-12-20T14:04:36.008891+00:00",
+   "score": 0,
+   "sender_domain": null,
+   "signals": [],
+   "verdict": "likely_legitimate"
+  },
+  {
+   "email_sha256": "1e46925b423b39e97aad94209789512b50b47b185557d97b0c6380a57267ef79",
+   "scanned_at": "2026-12-20T14:04:35.679750+00:00",
+   "score": 0,
+   "sender_domain": null,
+   "signals": [],
+   "verdict": "likely_legitimate"
+  },
+  {
+   "email_sha256": "6a9a2febec2c81e329a65e778e81bfd383238ca87086dd8055fa4580039eaabd",
+   "scanned_at": "2026-12-20T14:04:35.404905+00:00",
+   "score": 0,
+   "sender_domain": "example.com",
+   "signals": [],
+   "verdict": "likely_legitimate"
+  },
+  {
+   "email_sha256": "1b866b7894d8ff66a006468e0f1b301213ee02547f8863caaadd4538f4654c37",
+   "scanned_at": "2026-12-20T14:04:34.648361+00:00",
    "score": 40,
    "sender_domain": "example.com",
    "signals": [
@@ -541,7 +541,7 @@
   },
   {
    "email_sha256": "2a8fd6bd8b4da6ad17dc3072e4db91e49217c088073e2506db956dceb26650f9",
-   "scanned_at": "2026-12-18T12:08:36.622451+00:00",
+   "scanned_at": "2026-12-20T14:04:34.437519+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -549,7 +549,7 @@
   },
   {
    "email_sha256": "d24581e03f3d1c683f327568ee09dde4ce7a60b0a41f02768bbdd02e06b636b4",
-   "scanned_at": "2026-12-18T12:08:36.613975+00:00",
+   "scanned_at": "2026-12-20T14:04:34.396726+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -557,7 +557,7 @@
   },
   {
    "email_sha256": "ae9b8b0e9f8e44fc8cb9ad56e4b6516242531409320a8caf797a97a82f319eff",
-   "scanned_at": "2026-12-18T12:08:36.604591+00:00",
+   "scanned_at": "2026-12-20T14:04:34.368859+00:00",
    "score": 55,
    "sender_domain": null,
    "signals": [
@@ -567,16 +567,16 @@
    "verdict": "phishing"
   },
   {
-   "email_sha256": "0d1b4db7d1ad4496e7d9b87e109f106bdf1dbfb99b3ce2155179e0b964a3a8de",
-   "scanned_at": "2026-12-18T12:08:36.588798+00:00",
+   "email_sha256": "25987e37f629e228bbe875c117f31d0217575919f8fed9937b3c35fcef33adb1",
+   "scanned_at": "2026-12-20T14:04:34.282469+00:00",
    "score": 0,
    "sender_domain": "example.com",
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "0d1b4db7d1ad4496e7d9b87e109f106bdf1dbfb99b3ce2155179e0b964a3a8de",
-   "scanned_at": "2026-12-18T12:08:36.582888+00:00",
+   "email_sha256": "25987e37f629e228bbe875c117f31d0217575919f8fed9937b3c35fcef33adb1",
+   "scanned_at": "2026-12-20T14:04:34.254981+00:00",
    "score": 0,
    "sender_domain": "example.com",
    "signals": [],
@@ -584,7 +584,7 @@
   },
   {
    "email_sha256": "42905fa1346e7196ece8be03c6f6f0cb074508f6fe02c19d08d5094a2b481bc2",
-   "scanned_at": "2026-12-18T12:08:36.569179+00:00",
+   "scanned_at": "2026-12-20T14:04:34.182350+00:00",
    "score": 25,
    "sender_domain": "promo.example.net",
    "signals": [
@@ -597,7 +597,7 @@
   },
   {
    "email_sha256": "fe9fbcac2e470628649228b5274360dcd31edfef34e0868657a3c877bb6a2e11",
-   "scanned_at": "2026-12-18T12:08:36.562781+00:00",
+   "scanned_at": "2026-12-20T14:04:34.161015+00:00",
    "score": 100,
    "sender_domain": null,
    "signals": [
@@ -611,7 +611,7 @@
   },
   {
    "email_sha256": "bfaef606e624ed8d045c17836947ba29ca467631cd09cb67b583d7d8565694ed",
-   "scanned_at": "2026-12-18T12:08:36.556149+00:00",
+   "scanned_at": "2026-12-20T14:04:34.141467+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -619,7 +619,7 @@
   },
   {
    "email_sha256": "42e6fa99a14d47cbdf7fa9b4832bff0cf61532068f4f44fb6207a6c7e25198af",
-   "scanned_at": "2026-12-18T12:08:36.549230+00:00",
+   "scanned_at": "2026-12-20T14:04:34.060169+00:00",
    "score": 100,
    "sender_domain": "examplebank.test",
    "signals": [
@@ -637,7 +637,7 @@
   },
   {
    "email_sha256": "7a2dacb8e4f9f5d9d24d070c907f5504ef68d903a1190d36d07361c4ea6d2c88",
-   "scanned_at": "2026-12-18T12:08:36.542193+00:00",
+   "scanned_at": "2026-12-20T14:04:33.760111+00:00",
    "score": 100,
    "sender_domain": "examp1ebank.test",
    "signals": [
@@ -654,7 +654,7 @@
   },
   {
    "email_sha256": "9eca96a27eb7c828a8aea0d4d2b8e7a27fd21ab505a02355a772d6d066235638",
-   "scanned_at": "2026-12-18T12:08:36.535339+00:00",
+   "scanned_at": "2026-12-20T14:04:33.724836+00:00",
    "score": 100,
    "sender_domain": "billing.example.net",
    "signals": [
@@ -668,7 +668,7 @@
   },
   {
    "email_sha256": "14ac3a6f8b664a6ad466361c1685dace112013db5ad7e093dd5a884ee0c55e0e",
-   "scanned_at": "2026-12-18T12:08:36.528277+00:00",
+   "scanned_at": "2026-12-20T14:04:33.664879+00:00",
    "score": 80,
    "sender_domain": "news.example.net",
    "signals": [
@@ -683,7 +683,7 @@
   },
   {
    "email_sha256": "54422b63a8b14d61c61d38e6a615d32bb86d66bc82f1da08b1615d068b572a66",
-   "scanned_at": "2026-12-18T12:08:36.520836+00:00",
+   "scanned_at": "2026-12-20T14:04:33.643106+00:00",
    "score": 100,
    "sender_domain": "helpdesk.example.net",
    "signals": [
@@ -696,7 +696,7 @@
   },
   {
    "email_sha256": "3692455c63df0930a4fc21968e83d205ad4704e11e9ba21cca756944d2ce9c5c",
-   "scanned_at": "2026-12-18T12:08:36.513668+00:00",
+   "scanned_at": "2026-12-20T14:04:33.618909+00:00",
    "score": 65,
    "sender_domain": "staff-portal.example.net",
    "signals": [
@@ -709,7 +709,7 @@
   },
   {
    "email_sha256": "726a9a4fbb59764531700c7435b81d4e3ff61cee57983268e25d9a2979637daf",
-   "scanned_at": "2026-12-18T12:08:36.506874+00:00",
+   "scanned_at": "2026-12-20T14:04:33.590512+00:00",
    "score": 10,
    "sender_domain": "docs.example.com",
    "signals": [
@@ -720,7 +720,7 @@
   },
   {
    "email_sha256": "7c7f0b0ebe3e946a46d5a9e087fd2b20b3d54b52c9864b912ee6471b0ab6d895",
-   "scanned_at": "2026-12-18T12:08:36.500234+00:00",
+   "scanned_at": "2026-12-20T14:04:33.534134+00:00",
    "score": 0,
    "sender_domain": "examplebank.test",
    "signals": [
@@ -730,7 +730,7 @@
   },
   {
    "email_sha256": "0fd0d589f22eb01627372bf0fae7bcc4cc1fc03f238e1e1723694dcbce5e69f6",
-   "scanned_at": "2026-12-18T12:08:36.493992+00:00",
+   "scanned_at": "2026-12-20T14:04:33.463138+00:00",
    "score": 0,
    "sender_domain": "example.org",
    "signals": [
@@ -740,7 +740,7 @@
   },
   {
    "email_sha256": "7bd9978da19d83c538ef20d53b3c19bc242e403d45a26788375ff27688a2e71c",
-   "scanned_at": "2026-12-18T12:08:36.487607+00:00",
+   "scanned_at": "2026-12-20T14:04:33.380210+00:00",
    "score": 10,
    "sender_domain": "example.org",
    "signals": [
@@ -752,7 +752,7 @@
   },
   {
    "email_sha256": "5bc409ddea04f96dfa4b76bca3a0dff61237e92cc869273caa8b7e25e96ede56",
-   "scanned_at": "2026-12-18T12:08:36.481110+00:00",
+   "scanned_at": "2026-12-20T14:04:33.333522+00:00",
    "score": 0,
    "sender_domain": "accounts.example.com",
    "signals": [
@@ -762,7 +762,7 @@
   },
   {
    "email_sha256": "b55c90c983668a9c4e8a825c3fa96a3751143618b46d7e5e3cc3a9023fbcfaf5",
-   "scanned_at": "2026-12-18T12:08:36.474897+00:00",
+   "scanned_at": "2026-12-20T14:04:33.272985+00:00",
    "score": 0,
    "sender_domain": "example.com",
    "signals": [
@@ -772,7 +772,7 @@
   },
   {
    "email_sha256": "42905fa1346e7196ece8be03c6f6f0cb074508f6fe02c19d08d5094a2b481bc2",
-   "scanned_at": "2026-12-18T12:08:36.467346+00:00",
+   "scanned_at": "2026-12-20T14:04:33.198421+00:00",
    "score": 25,
    "sender_domain": "promo.example.net",
    "signals": [
@@ -785,7 +785,7 @@
   },
   {
    "email_sha256": "fe9fbcac2e470628649228b5274360dcd31edfef34e0868657a3c877bb6a2e11",
-   "scanned_at": "2026-12-18T12:08:36.457123+00:00",
+   "scanned_at": "2026-12-20T14:04:33.145833+00:00",
    "score": 100,
    "sender_domain": null,
    "signals": [
@@ -799,7 +799,7 @@
   },
   {
    "email_sha256": "bfaef606e624ed8d045c17836947ba29ca467631cd09cb67b583d7d8565694ed",
-   "scanned_at": "2026-12-18T12:08:36.448024+00:00",
+   "scanned_at": "2026-12-20T14:04:33.111573+00:00",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -807,7 +807,7 @@
   },
   {
    "email_sha256": "42e6fa99a14d47cbdf7fa9b4832bff0cf61532068f4f44fb6207a6c7e25198af",
-   "scanned_at": "2026-12-18T12:08:36.435143+00:00",
+   "scanned_at": "2026-12-20T14:04:33.061557+00:00",
    "score": 100,
    "sender_domain": "examplebank.test",
    "signals": [
@@ -825,7 +825,7 @@
   },
   {
    "email_sha256": "7a2dacb8e4f9f5d9d24d070c907f5504ef68d903a1190d36d07361c4ea6d2c88",
-   "scanned_at": "2026-12-18T12:08:36.423059+00:00",
+   "scanned_at": "2026-12-20T14:04:33.002092+00:00",
    "score": 100,
    "sender_domain": "examp1ebank.test",
    "signals": [
@@ -842,7 +842,7 @@
   },
   {
    "email_sha256": "9eca96a27eb7c828a8aea0d4d2b8e7a27fd21ab505a02355a772d6d066235638",
-   "scanned_at": "2026-12-18T12:08:36.395026+00:00",
+   "scanned_at": "2026-12-20T14:04:32.967053+00:00",
    "score": 100,
    "sender_domain": "billing.example.net",
    "signals": [
@@ -856,7 +856,7 @@
   },
   {
    "email_sha256": "14ac3a6f8b664a6ad466361c1685dace112013db5ad7e093dd5a884ee0c55e0e",
-   "scanned_at": "2026-12-18T12:08:36.378726+00:00",
+   "scanned_at": "2026-12-20T14:04:32.934679+00:00",
    "score": 80,
    "sender_domain": "news.example.net",
    "signals": [
@@ -871,7 +871,7 @@
   },
   {
    "email_sha256": "54422b63a8b14d61c61d38e6a615d32bb86d66bc82f1da08b1615d068b572a66",
-   "scanned_at": "2026-12-18T12:08:36.365050+00:00",
+   "scanned_at": "2026-12-20T14:04:32.881295+00:00",
    "score": 100,
    "sender_domain": "helpdesk.example.net",
    "signals": [
@@ -884,7 +884,7 @@
   },
   {
    "email_sha256": "3692455c63df0930a4fc21968e83d205ad4704e11e9ba21cca756944d2ce9c5c",
-   "scanned_at": "2026-12-18T12:08:36.353059+00:00",
+   "scanned_at": "2026-12-20T14:04:32.841428+00:00",
    "score": 65,
    "sender_domain": "staff-portal.example.net",
    "signals": [
@@ -897,7 +897,7 @@
   },
   {
    "email_sha256": "726a9a4fbb59764531700c7435b81d4e3ff61cee57983268e25d9a2979637daf",
-   "scanned_at": "2026-12-18T12:08:36.340239+00:00",
+   "scanned_at": "2026-12-20T14:04:32.787703+00:00",
    "score": 10,
    "sender_domain": "docs.example.com",
    "signals": [
@@ -908,7 +908,7 @@
   },
   {
    "email_sha256": "7c7f0b0ebe3e946a46d5a9e087fd2b20b3d54b52c9864b912ee6471b0ab6d895",
-   "scanned_at": "2026-12-18T12:08:36.308961+00:00",
+   "scanned_at": "2026-12-20T14:04:32.737325+00:00",
    "score": 0,
    "sender_domain": "examplebank.test",
    "signals": [
@@ -918,7 +918,7 @@
   },
   {
    "email_sha256": "0fd0d589f22eb01627372bf0fae7bcc4cc1fc03f238e1e1723694dcbce5e69f6",
-   "scanned_at": "2026-12-18T12:08:36.294598+00:00",
+   "scanned_at": "2026-12-20T14:04:32.647118+00:00",
    "score": 0,
    "sender_domain": "example.org",
    "signals": [
@@ -928,7 +928,7 @@
   },
   {
    "email_sha256": "7bd9978da19d83c538ef20d53b3c19bc242e403d45a26788375ff27688a2e71c",
-   "scanned_at": "2026-12-18T12:08:36.272755+00:00",
+   "scanned_at": "2026-12-20T14:04:32.558845+00:00",
    "score": 10,
    "sender_domain": "example.org",
    "signals": [
