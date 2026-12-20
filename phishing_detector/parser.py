@@ -45,7 +45,7 @@ _PIECE = re.compile(r'"(?:\\.|[^"\\])*+"|\\.|[^\\"()]+|.', re.DOTALL)
 # Parameter names the library fails on: "x*" with no value, and "x*" with a section number of over three digits.
 _BROKEN_SECTION = re.compile(r"(?<!\*)\*+\s*(?=;|$)|\*\d{4,}\*?")
 # The charset in name*=charset'language'value.
-_PARAMETER_CHARSET = re.compile(r"(\*\s*=\s*\"?)[^'\";*=]*(?=')")
+_PARAMETER_CHARSET = re.compile(r"(\*\s*+=\s*+\"?+)[^'\";*=]*+(?=')")
 # A Content-Type up to its parameters; the groups are the first "type / subtype".
 _MIME_TYPE = re.compile(r"[^;]*?(?<![\w.+-])([\w.+-]+)\s*/\s*([\w.+-]+)[\s;]*")
 

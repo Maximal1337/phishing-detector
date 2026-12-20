@@ -771,8 +771,8 @@ and an email crafted for the purpose.
 
 - *Fixed.* The patterns and loops whose time grew with the square of the input (addresses in links and names, the
   greeting, wrapped links, HTML nesting, long host names) now read it once and find the same as before.
-  `tests/test_speed.py` allows 5 s of CPU time for each of 15 mails of about 200 KB, and compares the new patterns with
-  the old ones on random text. The submitted version needed from 6 s to many minutes for most of these mails.
+  `tests/test_speed.py` allows each of its mails of about 200 KB 5 s of CPU time, and compares the new patterns with the
+  old ones on random text. The submitted version needed from 6 s to many minutes for most of these mails.
 - *Fixed.* A link, header or charset that Python's library can't parse no longer ends the scan with a 500, and an unusual
   header no longer hides the body or the sender: the mail gets the findings it has without the damaged piece
   (`tests/test_damaged_mail.py`, `tests/test_links.py`).

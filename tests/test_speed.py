@@ -41,6 +41,7 @@ SHAPES = {
     "brackets in Content-Type": _mail(content_type="text/plain " + _fill("(")),
     "brackets in a multipart's Content-Type": _mail(content_type="(x) multipart/mixed; boundary=b " + _fill("(")),
     "a Content-Type without a type name": _mail(content_type="/" + _fill("a")),
+    "spaces after a parameter's charset": _mail(content_type="/; a*=" + _fill(" ") + "x"),
 }
 
 
