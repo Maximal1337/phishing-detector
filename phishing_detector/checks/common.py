@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import unicodedata
+from encodings.idna import nameprep
 from functools import lru_cache
 from importlib import resources
 from urllib.parse import urlsplit
@@ -42,6 +43,8 @@ _HOMOGLYPHS = str.maketrans(
     }
 )  # fmt: skip
 _LETTER_PAIRS = (("rn", "m"), ("vv", "w"))
+_IDNA_DOTS = re.compile("[.\u3002\uff0e\uff61]")  # the four characters IDNA splits a name at
+MAX_LABEL = 63  # characters, the DNS limit
 
 
 # --- hosts and domains ---------------------------------------------------
@@ -53,7 +56,9 @@ def normalize_host(host: str) -> str:
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
     try:
-        host = host.encode("idna").decode("ascii")
+        # IDNA refuses a longer label too, but only after encoding all of it, in quadratic time.
+        if host.isascii() or all(len(nameprep(label)) <= MAX_LABEL for label in _IDNA_DOTS.split(host)):
+            host = host.encode("idna").decode("ascii")
     except UnicodeError:
         pass
     return host
@@ -92,7 +97,8 @@ _SCHEME = re.compile(r"^(?i:http)")
 
 
 # An email address, also percent-encoded (bob%40example.org), as kits put it into links.
-_ADDRESS = re.compile(r"[\w.+-]+(?:@|%40)[\w-]+(?:\.[\w-]+)+", re.IGNORECASE)
+# The first group takes a whole run of characters, with or without an address: no run is scanned twice.
+_ADDRESS = re.compile(r"([\w.+-]++)((?:@|%40)[\w-]+(?:\.[\w-]+)+)?", re.IGNORECASE)
 # scheme://host part of a URL; addresses are removed only after it, so a userinfo trick stays visible.
 _URL_HEAD = re.compile(r"^([a-z][a-z0-9+.-]*://[^/?#]*)(.*)$", re.IGNORECASE | re.DOTALL)
 
@@ -101,7 +107,7 @@ def redact_addresses(url: str) -> str:
     """Replace email addresses in a URL's path, query and fragment with [address]."""
     match = _URL_HEAD.match(url)
     head, tail = match.groups() if match else ("", url)
-    return head + _ADDRESS.sub("[address]", tail)
+    return head + _ADDRESS.sub(lambda m: "[address]" if m[2] else m[0], tail)
 
 
 def defang(url: str, limit: int = 100) -> str:
@@ -193,7 +199,9 @@ def imitated_brand_domain(host: str, brand_map: dict[str, tuple[str, ...]] | Non
                 continue
             max_distance = 2 if len(brand) >= LONG_BRAND_LENGTH else 1
             contained = brand in parts or (len(brand) >= MIN_CONTAINED_LENGTH and brand in candidate)
-            if candidate == brand or contained or edit_distance(candidate, brand) <= max_distance:
+            if candidate == brand or contained:
+                return domain
+            if abs(len(candidate) - len(brand)) <= max_distance and edit_distance(candidate, brand) <= max_distance:
                 return domain
     return None
 

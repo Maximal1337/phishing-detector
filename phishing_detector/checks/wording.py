@@ -77,7 +77,7 @@ CATEGORIES: dict[str, tuple[str, tuple[str, ...]]] = {
         "Generic greeting instead of the recipient's name",
         (
             r"\bdear (?:customer|user|client|member|account ?holder|valued (?:customer|member|user)|sir(?: or |/)madam|beneficiary)\b",
-            r"^\s*hello (?:user|customer)\b",
+            r"^[^\S\n]*hello (?:user|customer)\b",
         ),
     ),
 }

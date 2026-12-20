@@ -53,7 +53,7 @@ MAX_EVIDENCE = 3
 _SCRIPT_SCHEMES = ("javascript", "data", "vbscript")
 # Anchor text that itself reads like an address, e.g. "examplebank.test/login".
 _LOOKS_LIKE_URL = re.compile(r"^(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$", re.IGNORECASE)
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _BASE64_TOKEN = re.compile(r"[A-Za-z0-9+/_-]{16,}={0,2}")
 # Links people are meant to follow with their address in them: unsubscribe and preference pages.
 # Recognised only by what the reader sees (the link text) or by the List-Unsubscribe header;
@@ -138,7 +138,8 @@ def _carries_address(href: str, recipients: list[str]) -> bool:
             decoded = base64.b64decode(token + "=" * (-len(token) % 4), validate=True).decode("utf-8")
         except (binascii.Error, UnicodeDecodeError, ValueError):
             continue
-        if _EMAIL.search(decoded) or any(r in decoded.lower() for r in recipients):
+        lowered = decoded.lower()
+        if _EMAIL.search(decoded) or any(r in lowered for r in recipients):
             return True
     return False
 
@@ -147,17 +148,20 @@ def _carries_address(href: str, recipients: list[str]) -> bool:
 # The real target is inside the wrapper, so it is unwrapped statically (nothing is fetched)
 # and every link check runs on the inner URL. Mimecast uses an opaque token: not unwrappable.
 _SAFELINKS = "safelinks.protection.outlook.com"
-_PROOFPOINT_V3 = re.compile(r"/v3/__(?P<url>.+?)__;(?P<bytes>[^!]*)!")
-# Proofpoint v3 replaces characters in the URL with "*" (one) or "**" plus a length code (a run).
+# Proofpoint v3 is /v3/__<url>__;<bytes>!, with characters of the URL replaced by "*" (one) or "**" plus a length
+# code (a run); the bytes are what was replaced, in base64.
 _PROOFPOINT_RUNS = {c: n for n, c in enumerate("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", start=2)}
 
 
 def _proofpoint_v3(href: str) -> str:
-    match = _PROOFPOINT_V3.search(href)
-    if not match:
+    _, found, rest = href.partition("/v3/__")
+    end = rest.find("__;", 1)  # at least one character of URL
+    stop = rest.find("!", end + 3)
+    if not found or end < 0 or stop < 0:
         return ""
+    encoded = rest[end + 3 : stop]
     try:
-        replaced = base64.urlsafe_b64decode(match["bytes"] + "=" * (-len(match["bytes"]) % 4)).decode("utf-8")
+        replaced = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode("utf-8")
     except (binascii.Error, UnicodeDecodeError, ValueError):
         return ""
     position = 0
@@ -169,7 +173,7 @@ def _proofpoint_v3(href: str) -> str:
         position += length
         return chunk
 
-    return re.sub(r"\*\*.|\*", fill, match["url"])
+    return re.sub(r"\*\*.|\*", fill, rest[:end])
 
 
 def _unwrap_once(href: str) -> str:
@@ -196,10 +200,10 @@ def unwrap(href: str) -> str:
     return href
 
 
-def _redirect_target(href: str, host: str) -> str:
+def _redirect_target(href: str, host: str, registrable: str) -> str:
     """The host a link forwards to through a redirect parameter or an AMP cache, or ""."""
     parts = urlsplit(href)
-    if host.endswith(".cdn.ampproject.org") or (registrable_domain(host).startswith("google.") and parts.path.startswith("/amp/")):
+    if host.endswith(".cdn.ampproject.org") or (registrable.startswith("google.") and parts.path.startswith("/amp/")):
         return "an AMP page"
     for key, value in parse_qsl(parts.query, keep_blank_values=False):
         key = key.lower()
@@ -209,7 +213,7 @@ def _redirect_target(href: str, host: str) -> str:
                 value = "http:" + value
             if value.lower().startswith(("http://", "https://")):
                 target = url_host(value)
-                if target and registrable_domain(target) != registrable_domain(host):
+                if target and registrable_domain(target) != registrable:
                     return target
     return ""
 
@@ -267,7 +271,7 @@ def check(
         subscription = bool(link.text and _SUBSCRIPTION_TEXT.search(link.text)) or link.href.strip() in parsed.list_unsubscribe
         if not subscription and _carries_address(href, parsed.to_addresses):
             add("links.recipient_in_url", f"link to {defang_domain(host)}")
-        if target := _redirect_target(href, host):
+        if target := _redirect_target(href, host, registrable):
             add("links.redirect_param", f"{defang_domain(host)} forwards to {defang_domain(target)}")
         if "@" in parts.netloc:
             add("links.userinfo", shown)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import email
 import hashlib
 import re
+from collections import Counter
 from email.message import Message
 from email.policy import EmailPolicy
 from email.utils import getaddresses, parseaddr
@@ -32,6 +33,8 @@ _HIDDEN_STYLE = re.compile(
 _VOID_TAGS = frozenset("area base br col embed hr img input link meta param source track wbr".split())
 
 MAX_LINKS = 200
+# From each recipient header on its own: 200 made-up addresses in a forged Delivered-To must not push out the To.
+MAX_RECIPIENTS = 200
 
 # A header in pieces: a "quoted string", an escaped character, a run of ordinary text, or one character.
 _PIECE = re.compile(r'"(?:\\.|[^"\\])*+"|\\.|[^\\"()]+|.', re.DOTALL)
@@ -84,7 +87,7 @@ def parse(raw: bytes) -> ParsedEmail:
 
     if not any(name in msg for name in _MESSAGE_HEADERS):
         text = raw.decode("utf-8", errors="replace")
-        return ParsedEmail(input_type="body_only", sha256=sha256, text=text, links=_links_in_text(text))
+        return ParsedEmail(input_type="body_only", sha256=sha256, text=text, links=_dedupe(_links_in_text(text))[:MAX_LINKS])
 
     display, address = _first_address(msg, "From")
     parsed = ParsedEmail(
@@ -97,8 +100,8 @@ def parse(raw: bytes) -> ParsedEmail:
         return_path_domain=_domain_of(_parseaddr(_header(msg, "Return-Path"))[1]),
         auth_results=_topmost(msg, "Authentication-Results"),
         subject=_header(msg, "Subject"),
-        to_addresses=sorted({a.lower() for name in _RECIPIENT_HEADERS for _, a in _addresses(msg, name)}),
-        list_unsubscribe=re.findall(r"<(https?://[^>\s]+)>", _header(msg, "List-Unsubscribe")),
+        to_addresses=sorted({a.lower() for name in _RECIPIENT_HEADERS for _, a in _addresses(msg, name)[:MAX_RECIPIENTS]}),
+        list_unsubscribe=re.findall(r"<(https?://[^<>\s]+)>", _header(msg, "List-Unsubscribe")),
     )
 
     texts: list[str] = []
@@ -274,6 +277,8 @@ class _HtmlScan(HTMLParser):
         self._anchor_text: list[str] = []
         self._skip = 0  # inside <script> or <style>
         self._open: list[tuple[str, bool]] = []  # open elements and whether each one hides its content
+        self._open_by_tag: Counter[str] = Counter()  # the same elements, counted
+        self._hiding = 0  # how many of them hide their content
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = {k.lower(): (v or "") for k, v in attrs}
@@ -289,6 +294,8 @@ class _HtmlScan(HTMLParser):
         if tag not in _VOID_TAGS:
             hides = "hidden" in attributes or bool(_HIDDEN_STYLE.search(attributes.get("style", "")))
             self._open.append((tag, hides))
+            self._open_by_tag[tag] += 1
+            self._hiding += hides
 
     def handle_endtag(self, tag: str) -> None:
         if tag in ("script", "style") and self._skip:
@@ -297,10 +304,12 @@ class _HtmlScan(HTMLParser):
             text = " ".join("".join(self._anchor_text).split())
             self.links.append(Link(href=self._anchor_href, text=text, source="html"))
             self._anchor_href = None
-        for i in range(len(self._open) - 1, -1, -1):  # close up to the matching open element, if any
-            if self._open[i][0] == tag:
-                del self._open[i:]
-                break
+        closing = self._open_by_tag[tag] > 0
+        while closing:  # close up to the matching open element, if any
+            name, hides = self._open.pop()
+            self._open_by_tag[name] -= 1
+            self._hiding -= hides
+            closing = name != tag
 
     def handle_data(self, data: str) -> None:
         if self._skip:
@@ -309,7 +318,7 @@ class _HtmlScan(HTMLParser):
         if self._anchor_href is not None:
             self._anchor_text.append(data)
         chars = len("".join(data.split()))
-        if any(hides for _, hides in self._open):
+        if self._hiding:
             self.hidden_chars += chars
         else:
             self.visible_chars += chars

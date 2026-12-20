@@ -21,7 +21,7 @@ SIGNALS = (
 
 NO_SENDER_NOTE = "No readable From address: sender checks were skipped."
 
-_ADDRESS_IN_NAME = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
+_ADDRESS_IN_NAME = re.compile(r"(?<![\w.+-])[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
 
 
 def check(parsed: ParsedEmail, notes: list[str]) -> list[Finding]:

@@ -10,7 +10,7 @@ compose pause/stop), runs one phase here with FAULT set, and repairs it; no test
                      on Java, timed on legacy                                                       (both apps)
     cache_stopped    the same                                                                       (both apps)
     detector_stopped 503 JSON for a scan, /healthz still 200                                        (Java)
-    slow_input       a quadratic-regex input is cut off with 503 at about 10 s; others keep answering (Java)
+    slow_input       a header the library reads for minutes is cut off with 503 at about 10 s; others keep answering (Java)
     graceful_stop    scans in flight while the API stops all complete                               (Java)
 
 Every request carries its own X-Request-Id. A phase writes RESULTS_DIR/events-<FAULT>.json: the failure events its
@@ -170,11 +170,11 @@ def test_detector_stopped_gives_503_json_and_health_stays_up():
     expect("detector_unavailable", request_id)
 
 
-def _quadratic_input() -> bytes:
-    """README "Known limitations before production": a link followed by a long run of letters (time grows with the
-    square of the run; 20,000 letters took 1.5 s in the runner image on 2026-12-18, so 80,000 would take about 24 s
-    without the 10 s cut)."""
-    return make_email(text="See http://example.com/" + "a" * 80_000 + "\n")
+def _slow_input() -> bytes:
+    """README "Known limitations before production": Python's own email package reads a long Content-Type in time that
+    grows with the square of its length. Not shorter than this: a header of 200 to 300 KB fills the detector's memory
+    before the 10 s are over, so its worker dies without the WORKER TIMEOUT line this phase looks for."""
+    return b"From: alice@example.com\nContent-Type: text/plain" + b"; a=b" * 180_000 + b"\n\nhi\n"
 
 
 @JAVA_ONLY
@@ -191,7 +191,7 @@ def test_a_slow_input_is_cut_off_while_other_scans_keep_answering():
     for w in workers:
         w.start()
     request_id = new_id()
-    slow = scan_file(_quadratic_input(), headers={"X-Request-Id": request_id})
+    slow = scan_file(_slow_input(), headers={"X-Request-Id": request_id})
     done.set()
     for w in workers:
         w.join()
