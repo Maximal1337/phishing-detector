@@ -1,10 +1,11 @@
 # Intended differences between today's Flask app and the Spring Boot API (phase 1)
 
-These are the only differences the contract suite and the differential run accept between `legacy` (the Flask app of the
-submitted version, tag `submission`) and `java` (the Spring Boot API). Any other difference is a bug, or a question for
-the project owner. The same table is in the README, under "Phase 1: intended differences from the Flask app" (in
-"Assumptions"), and `tests/test_allowed_differences.py` checks that the two tables are identical. Approved as a set by
-the project owner.
+These are the only differences the contract suite and the differential run accept between `legacy` and `java` (the
+Spring Boot API). `legacy` is the Flask app of the submitted version (tag `submission`) with the corrected detector and
+the new rule for domain flags; its HTTP part hasn't changed. Any other difference is a bug, or a question for the
+project owner. The same table is in the README, under "Phase 1: intended differences from the Flask app" (in
+"Assumptions"), and `tests/test_allowed_differences.py` checks that the two tables are identical. Approved by the
+project owner.
 
 | # | Difference | Where the suite checks it |
 |---|---|---|
@@ -48,15 +49,16 @@ Observed on the Flask app on 2026-12-18 and pinned by the contract suite:
 - A malformed multipart body (no boundary parameter, no closing boundary, or a part without
   `Content-Disposition`) is read as an empty form, so the scan gets the same 400 JSON as an empty request.
 
-## Kept for parity, named as known issues in the README
+## No longer kept for parity
 
-Fixed in the detector-hardening task right after phase 1:
+Phase 1 left the detector's known errors in both apps, so that their answers could be compared. They are fixed in the
+detector and in the database's rule, so in both apps at once (README, "Known limitations before production"):
 
-- the bracketed-URL crash (`phishing_detector/checks/links.py`): a 500 on both apps;
-- the quadratic regular expressions (README, "Known limitations before production"): in the Java stack bounded to one
-  detector process and 10 s;
-- forged `Authentication-Results` headers being trusted;
-- an outage-raised verdict stored as a trusted flag;
-- a chunked urlencoded text larger than 1 MiB is not refused, and only its first 1,048,576 bytes are checked
-  (Werkzeug's LimitedStream on the Flask app, a bounded read on the API; `test_contract.py`,
-  `test_chunked_urlencoded_bodies_over_1_mib`).
+- the crash on a bracketed URL: the step that checks a crash is now a mail nested too deeply for Python's parser, which
+  is a 500 on purpose;
+- the slow patterns; the slow input of the fault run is now a long Content-Type header, slow in Python's own library;
+- a DMARC pass in an uploaded file, forged or real, flagging its sender domain;
+- a verdict raised during a history outage stored as a flag.
+
+A chunked urlencoded text over 1 MiB became difference 22: the API refuses it, and the Flask app still scans only its
+first 1,048,576 bytes.

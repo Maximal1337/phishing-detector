@@ -42,20 +42,21 @@ HTML is never rendered, and attachment payloads are never decoded (a test assert
 Evidence shows domains, defanged URLs (`hxxp://evil[.]example/login`), matched phrases and attachment names,
 never full email addresses or the subject.
 
-**History without poisoning.** An earlier phishing verdict counts against a sender domain only if that email
-passed DMARC for the domain or the domain was itself a lookalike. Otherwise anyone could put a bank's address
-in the From line of a phishing mail and make the bank's real mail look suspicious afterwards. The DMARC result
-comes from the email's own Authentication-Results header, which an uploaded file can forge; see "Known
-limitations before production" under Security.
+**History without poisoning.** An earlier phishing verdict counts against a sender domain only if the domain is
+itself a lookalike of a brand's. An ordinary domain is never flagged: an uploaded file doesn't prove who sent it, also
+when it says that DMARC passed, so anyone could put a bank's address in the From line of a phishing mail and make the
+bank's real mail look suspicious afterwards. The scan must also reach the phishing score (50) by itself: a verdict
+raised because the history was unavailable makes no flag, and neither does a scan that the history itself flagged.
+What this still allows is under "Known limitations before production" in Security.
 
 **When the history is unavailable** (for example the database is down), the scan still runs (fail-open),
 but carefully: the result says `history_status: unavailable`, the CLI and the UI show a warning, and if an earlier
 flag on the sender domain (+20) could have pushed the score over the next threshold, the verdict is raised one level
 with the reason `history unavailable`. The score itself still counts only what is in the email.
-An outage can therefore produce extra `suspicious` results, but never a phishing mail rated lower than with the history up;
-a test checks this for every sample. Failing closed (refusing to scan, or rating everything phishing)
-would turn a database outage into an outage of the whole service, and failing open without the raise
-would quietly miss mail that the history would have caught.
+An outage can therefore produce extra `suspicious` results and, from 30 points on, extra `phishing` ones, but never a
+phishing mail rated lower than with the history up; a test checks this for every sample. Failing closed (refusing to
+scan, or rating everything phishing) would turn a database outage into an outage of the whole service, and failing open
+without the raise would quietly miss mail that the history would have caught.
 
 Example:
 
@@ -220,9 +221,9 @@ flowchart LR
   failure a scan skips the cache for the rest of its steps. A database outage gives the cautious verdict in about
   6 s; the Flask app waited more than 30 s with the database paused (measured; there it has no statement timeout).
   Both are intended differences (15 and 16 under Assumptions).
-- **The schema belongs to the migrate job** (Flyway, V1-V3), which runs as the owner before the API starts; the API
-  never runs DDL and logs in as `phishdet_app`. The `trusted` column is computed by PostgreSQL, so the poisoning rule
-  has no copy in Java.
+- **The schema belongs to the migrate job** (Flyway, V1-V4), which runs as the owner before the API starts; the API
+  never runs DDL and logs in as `phishdet_app`. The `trusted` column is computed by PostgreSQL, so the API needs no
+  poisoning rule of its own. The one copy in Java is in `MemoryScanStore`, the history for runs without a database.
 - **Forms are read as Werkzeug reads them.** The API has its own multipart parser
   (`backend/src/main/java/phishdet/web/multipart/`), ported from Werkzeug 3.1.9 under its BSD-3-Clause licence
   (`THIRD_PARTY.md` holds the notice, the licence text and the list of ported files), instead of Tomcat's: the bytes a
@@ -338,9 +339,12 @@ curl -s -u "$BASIC_AUTH_USER:$BASIC_AUTH_PASSWORD" -F "email=@samples/phishing_s
 **Migrations (runbook).** The `migrate` service runs Flyway once as the owner before the API starts
 (`docker compose ... up` does it). Each migration is idempotent. On a database made by the Flask app's own `migrate()`,
 Flyway baselines at version 0: V1 and V2 change nothing; V3 adds the API's role and grants, and takes the right to
-create temporary tables in the database away from PUBLIC. If a run is interrupted while building the index (V2),
-Flyway records it as failed. Remove the failed entry, then run `migrate` again, which drops the invalid index and
-builds it anew:
+create temporary tables in the database away from PUBLIC; V4 gives the `trusted` column its current rule, for the old
+rows too. V4 rewrites the table under an exclusive lock: about 1 s for 200,000 rows and 5 s for a million (PostgreSQL
+18.4 in Docker). Until it ends nothing can read or write the history. If it can't get the lock
+within 5 s it fails, changes nothing, and can be run again. The version of the app before it keeps working on the new
+schema. If a run is interrupted while building the index (V2), Flyway records it as failed. Remove the failed entry,
+then run `migrate` again, which drops the invalid index and builds it anew:
 
 ```bash
 docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" exec db sh -c 'psql -U "$POSTGRES_USER" phishdet -c "DELETE FROM flyway_schema_history WHERE NOT success"'
@@ -758,85 +762,54 @@ Each finding below is skipped in the code with an inline comment, for the reason
 
 ### Known limitations before production
 
-Two weaknesses found in a review on 2026-11-08 and confirmed locally. Neither shows up with ordinary mail: each needs
-a user who has the Basic-auth password and an email crafted for the purpose. Both fixes are known and were tried
-locally; the code is left unchanged in this version.
+The submitted version had two weaknesses, found in a review on 2026-11-08: a crafted email of a few dozen KB stopped a
+worker for minutes, and one uploaded mail with a forged `Authentication-Results` header made a real domain's later mail
+look suspicious. Both are fixed. This is what was done and what remains; using any of it takes the Basic-auth password
+and an email crafted for the purpose.
 
-**1. A crafted email of a few dozen KB stops a worker.**
+**1. A crafted email can still take seconds, or fail.**
 
-- *What.* Three patterns of the form `[\w.+-]+@…` take time that grows with the square of a run of letters or
-  digits without an `@`: `_ADDRESS` in `checks/common.py` (it hides addresses in every URL shown as evidence),
-  `_EMAIL` in `checks/links.py` (an address in a link's query, fragment or base64 token) and `_ADDRESS_IN_NAME` in
-  `checks/sender.py` (an address in the From display name). So does the greeting pattern
-  `^\s*hello (?:user|customer)\b` in `checks/wording.py` on many blank lines, because `\s` also matches line breaks.
-- *Not with ordinary mail.* 1 MB of ordinary text takes 0.6 s to analyse, and a 1 MB base64 attachment 0.03 s.
-- *Conditions.* An authenticated user (the Basic-auth password) and a crafted email within the upload limit, which is
-  the app's own 1 MB (`413` above it; pasted text: 500 KB, the Werkzeug form-field default). CloudFront, the ALB and
-  gunicorn set no body limit here.
-- *Measured* (full analysis on a Windows PC, Python 3.13): a link followed by 10 000 / 40 000 letters, 0.6 / 9.6 s.
-  Four times the length takes sixteen times as long, so 1 MB would take hours. The same holds for a link with an IP
-  host (0.4 / 6.2 s), a long base64 path (0.4 / 6.3 s), a Proofpoint-wrapped link (0.4 / 6.4 s), a long From display
-  name (0.3 / 3.7 s) and 5 000 / 20 000 blank lines (0.16 / 2.1 s). Linear, but over a second at 1 MB: a 1 MB
-  Authentication-Results header (5.6 s, in the standard library's header parsing), a host name with 500 000 labels
-  (1.8 s), a 1 MB link text (1.2 s).
-- *Effect on the service.* Python's `re` keeps the interpreter lock for a whole call: during one 3.95 s search, another
-  thread of the same process didn't run at all. A slow scan therefore stops all four threads of its gunicorn worker,
-  while the other worker keeps serving. In the app container (2 workers × 4 threads, as on EC2):
-  - one or two slow 50 KB scans: `/healthz` and normal scans stayed at 0.0 s (both slow scans ran in one worker);
-  - four at once: `/healthz` waited 15.6 s and a normal scan 10.1 s, and gunicorn killed a worker after its 30 s
-    timeout (`WORKER TIMEOUT`), cutting off the requests it held;
-  - one 100 KB scan: its worker was killed after about 32 s.
+- *Fixed.* The patterns and loops whose time grew with the square of the input (addresses in links and names, the
+  greeting, wrapped links, HTML nesting, long host names) now read it once and find the same as before.
+  `tests/test_speed.py` allows 5 s of CPU time for each of 15 mails of about 200 KB, and compares the new patterns with
+  the old ones on random text. The submitted version needed from 6 s to many minutes for most of these mails.
+- *Fixed.* A link, header or charset that Python's library can't parse no longer ends the scan with a 500, and an unusual
+  header no longer hides the body or the sender: the mail gets the findings it has without the damaged piece
+  (`tests/test_damaged_mail.py`, `tests/test_links.py`).
+- *Two caps.* At most 200 links are checked, in mail and now in pasted text too, and at most 200 addresses in each
+  recipient header (`To`, `Cc`, `Delivered-To`, `X-Original-To`). Text and headers are never cut: whatever follows the
+  cut would be hidden.
+- *What remains is in Python's own `email` package.* Measured in the detector's container on a busy 8-core server, each
+  mail sent once:
+  - a `Content-Type` header of thousands of parameters: 25 KB takes 4 s, 75 KB 9 s, and from 100 KB on the answer is a 503;
+  - a `Subject` of thousands of encoded words costs memory, not time: 60 KB is fine, 90 KB and more is a 503;
+  - tens of thousands of tiny parts: 100 KB takes 3 s, 250 KB is a 503.
+- *A mail with about 970 or more parts nested in each other* is too deep for the parser: the scan ends with a 500 and
+  the mail is not scored. That is deliberate: judging its raw text instead would call real phishing "likely legitimate".
+- *What limits it.* The detector answers one request per process. gunicorn kills a process that is busy for 10 s, and
+  when the container (256 MB, no swap) runs out of memory, only the process with the big mail dies. That mail gets a
+  503, and the scans in the other processes are answered (measured: 240 of 240 after 30 such mails). The upload limit is
+  1 MB (pasted text: 500 KB). The Flask app has only gunicorn's 30 s timeout, and a slow scan stops all four threads of
+  its worker.
+- *A next step:* a request-size limit and a rate limit at the edge.
 
-  The ALB health check waits 5 s and needs 2 failures 15 s apart. A handful of such requests per instance, repeated,
-  would therefore take targets out of service; with two instances, about eight at once would hold every worker. Both
-  of these follow from the settings and weren't tried in AWS.
-- *What already limits it.* Only holders of the Basic-auth password can send scans. The upload limit is 1 MB
-  (500 KB for pasted text) and the link list is capped at 200. gunicorn's 30 s timeout kills a stuck worker, and a
-  new one starts by itself; one stuck worker leaves the other one serving.
-- *How to fix.*
-  - Cap the length of the analysed text, of each URL, header and display name before the rules run.
-  - Anchor the address patterns so a run is tried only from its start, `(?<![\w.+-])[\w.+-]+(?:@|%40)…`, and match the
-    greeting with `^[^\S\n]*`. Tried locally, not committed: 1 MB of letters in 0.018 s (the lookbehind) and 1 MB of
-    line breaks in 0.013 s (the greeting), with the same matches as before on ordinary addresses.
-  - Add a regex test with hostile inputs and a time budget to CI.
-  - Run the analysis in a separate process with a hard timeout, so a slow scan fails alone instead of stopping its
-    worker; and set a request-size limit at the edge.
+**2. A text part with a file name is not read.** It counts as an attachment (`Content-Type: text/html; name=x.txt`), and
+attachments are described, never opened. A phishing mail of 95 points written this way scores 0. The same holds for a
+mail whose `Content-Type` is too damaged to be read even after the repair above: its parts go unread.
 
-**2. A forged Authentication-Results header turns a real domain's mail suspicious.**
+**3. What the history flag still allows.**
 
-- *What.* `auth.dmarc_pass` comes from the topmost Authentication-Results header of the uploaded email, and its
-  authserv-id (which server wrote the header) is skipped, not checked. "Topmost" protects against headers added by a
-  sender in transit, but here the whole file comes from the uploader, so any header can be forged. A phishing
-  verdict with `auth.dmarc_pass` is one of the "trusted" flags that the history check counts against the domain.
-- *Not with ordinary mail.* Real mail carries the receiving server's own header, and legitimate mail doesn't score
-  phishing, so it never flags its domain.
-- *Conditions.* An authenticated user (the Basic-auth password) and one crafted upload: From the target domain, a
-  forged `dmarc=pass header.from=<domain>` and phishing content (a score of at least 50).
-- *Measured* (the app's `/api/scan` through Flask's test client, in-memory history, synthetic domain
-  `news.shop.example`). The forged mail, its header written by `mx.attacker.example`, got phishing, score 100, with
-  `auth.dmarc_pass`. After it, every other mail from that domain got `history.domain_flagged` (+20). Samples
-  re-addressed to the domain went from 0 to 20 (still likely legitimate) and from 10 to 30 (likely legitimate to
-  suspicious). One re-addressed sample scored 30 to begin with and went to 50 (suspicious to phishing).
-- *How long it lasts.* One mail is enough: any count of trusted flags gives the full +20. The Valkey mark lasts 7 days
-  and is rebuilt from PostgreSQL on a miss. The rows in PostgreSQL are never deleted (no retention), so the flag stays
-  until someone removes them.
-- *What already limits it.*
-  - Uploading needs the Basic-auth password.
-  - The effect is one fixed +20, so a clean mail scored 0 stays likely legitimate; only mail already at 5-49 changes
-    verdict.
-  - The forged mail itself has to score phishing, and it affects one domain per mail.
-  - The evidence says "N earlier phishing scan(s) from <domain>", so the reason is visible. The cap of 5 SHA-256s
-    only bounds the cache entry, not the effect.
-- *How to fix.*
-  - Trust only the topmost Authentication-Results whose authserv-id is our own receiving server, and treat any other
-    as absent ([RFC 8601, section 5](https://www.rfc-editor.org/rfc/rfc8601#section-5)). That needs mail to arrive
-    through a server we run, or through the Gmail add-on, where the receiving server's header is on top. Tried locally,
-    not committed (the same check wrapped to drop a header whose authserv-id isn't the samples' `mx.example.com`): the
-    forged mail still scored phishing but without `auth.dmarc_pass`, so it flagged nothing, and the four re-addressed
-    samples kept their scores (0, 10, 10, 30).
-  - Alternatively, check SPF, DKIM and DMARC ourselves when the mail is received.
-  - Don't let uploaded files count toward a domain's reputation at all. Flag a domain only on reports from several
-    independent senders, with an expiry.
+- *Fixed.* Only a lookalike domain is flagged now (see "History without poisoning"), so a forged or a real DMARC pass in
+  an uploaded file changes nothing for an ordinary domain.
+- *What remains.*
+  - A real domain that the detector takes for a brand's lookalike by mistake can still be flagged by one upload. The flag
+    adds 20 points to its later mail and has no expiry: the mark in Valkey lasts 7 days, but it is rebuilt from
+    PostgreSQL, where rows are never deleted. Deleting the domain's phishing rows there and its mark clears it.
+  - An ordinary domain that really sends phishing, such as a hacked mailbox's, is not remembered.
+  - While the history is unavailable, the verdict is raised for every sender domain, also for those that can't be flagged.
+- *How to go further.* Receive the mail through a server we run and trust only the `Authentication-Results` header that this
+  server writes ([RFC 8601, section 5](https://www.rfc-editor.org/rfc/rfc8601#section-5)), or check SPF, DKIM and DMARC
+  ourselves; then flag any domain on reports from several independent senders, with an expiry.
 
 ## Assumptions
 
@@ -858,9 +831,10 @@ locally; the code is left unchanged in this version.
 
 ### Phase 1: intended differences from the Flask app
 
-The triage service behaves like the Flask app, except for these 22 differences, approved as a set by the project
-owner. The same table is in `contract_tests/allowed_differences.md`, and `tests/test_allowed_differences.py` checks
-that the two tables are identical. Any other difference the contract suite or the differential run finds is a bug.
+The triage service behaves like the Flask app, except for these 22 differences, approved by the project owner. The Flask
+app here is the submitted version with the corrected detector and the new flag rule; its HTTP part hasn't changed. The
+same table is in `contract_tests/allowed_differences.md`, and `tests/test_allowed_differences.py` checks that the two
+tables are identical. Any other difference the contract suite or the differential run finds is a bug.
 
 | # | Difference | Where the suite checks it |
 |---|---|---|
@@ -902,11 +876,10 @@ pinned by the contract suite):
 - A malformed multipart body (no boundary parameter, no closing boundary, or a part without
   `Content-Disposition`) is read as an empty form, so the scan gets the same 400 JSON as an empty request.
 
-**Kept for parity, fixed in the detector-hardening task after phase 1:** the bracketed-URL crash (a 500 on both apps);
-the slow patterns of "Known limitations before production" (in the new stack bounded to one detector process and 10 s);
-forged `Authentication-Results` headers being trusted; a verdict raised during a history outage stored as a trusted flag;
-a chunked urlencoded text larger than 1 MiB is not refused, and only its first 1,048,576 bytes are checked (Werkzeug's
-LimitedStream on the Flask app, a bounded read on the API; `test_contract.py`, `test_chunked_urlencoded_bodies_over_1_mib`).
+**No longer kept for parity.** Phase 1 left the detector's known errors in both apps so that their answers could be
+compared: the crash on a bracketed URL, the slow patterns, the trust in a forged `Authentication-Results` header, and a
+verdict raised during a history outage stored as a trusted flag. They are fixed in the detector and the database's rule,
+so in both apps at once. A chunked urlencoded text over 1 MiB is refused by the API only (difference 22).
 
 ## Limitations
 
@@ -936,8 +909,8 @@ LimitedStream on the Flask app, a bounded read on the API; `test_contract.py`, `
   two-label suffixes such as `co.uk` and `co.il`.
 - Lookalike detection only protects the brands listed in `phishing_detector/data/brands.txt`; the TLD and shortener lists are hand-picked.
 - Links are judged from their text only (never fetched or resolved), so a clean-looking URL that redirects somewhere bad is not caught.
-- `Authentication-Results` is trusted as written by the receiving server; the detector can't tell which server that was
-  (see "Known limitations before production" under Security).
+- The `auth.*` signals read `Authentication-Results` as it stands in the file; the detector can't tell which server wrote
+  it. They count for that mail only, never for the sender domain's later mail.
 - The Flask app's UI has no button to clear a chosen file. With a file chosen, the server scans the file and ignores
   the pasted text, as the note under the file field says. The phase 1 UI sends only the open tab's input (Paste or
   Upload) and can clear a chosen file.
@@ -1000,6 +973,8 @@ When it says phishing it is nearly always right; "suspicious" catches more than 
 is the high-confidence verdict. **Overfitting check:** one tuning parameter, picked on dev only, and dev and test agree
 (at ≥ 25 without era signals, recall 0.560 on dev and 0.559 on test; ham-2002 false positives 1.8 % and 1.5 %).
 Two anti-evasion changes made after test run 2 moved the dev metrics by at most 0.4 points, so the test split was not run again.
+The later fixes for damaged and crafted mail were not measured on the corpora. On 6,000 generated ordinary mails and the
+samples they changed no finding.
 The tuning ham is from 2002 and the phishing from 2023-2025, so signals that depend on the era (all `auth.*`, punycode,
 new TLDs, URL shorteners, free hosting, redirects, buttons, HTML tricks) were left out of the tuning and of the headline
 numbers and keep small hand-set weights. On modern legitimate mail (ham-2024) none of the `auth.*` failures fired.
@@ -1180,9 +1155,10 @@ sender domain, and `EXPLAIN` showed the count reading every phishing row of that
 table grew.
 
 **What changed.**
-- The poisoning rule is a column PostgreSQL computes itself:
-  `trusted boolean GENERATED ALWAYS AS (signals @> '[{"id":"auth.dmarc_pass"}]' OR signals @> '[{"id":"sender.lookalike_domain"}]') STORED`.
-  Every writer fills it, also the previous app version during a rollout.
+- The poisoning rule is a column PostgreSQL computes itself, today
+  `trusted boolean GENERATED ALWAYS AS (signals @> '[{"id":"sender.lookalike_domain"}]' AND score >= 50 AND NOT signals @> '[{"id":"history.domain_flagged"}]') STORED`.
+  Every writer fills it, also the previous app version during a rollout. All measurements in this section were made with the
+  first rule, where a DMARC pass was trusted too (`signals @> '[{"id":"auth.dmarc_pass"}]' OR signals @> '[{"id":"sender.lookalike_domain"}]'`).
 - One partial index holds only the rows the check can count.
 - The check reads at most 5 of them and never the table (an index-only scan). It only needs to know that some exist,
   and the cache mark already held 5.
@@ -1216,8 +1192,8 @@ server execution time, median of 25):
 A quiet domain takes about 0.01 ms both ways.
 
 **On RDS** (`EXPLAIN (ANALYZE, BUFFERS)` run read-only in the app container through SSM, about 258 000 rows):
-- an index-only scan of `scans_trusted_flag_shas` for a hot, a trusted (legitimate, DMARC pass), a spoofed and a
-  never-seen domain;
+- an index-only scan of `scans_trusted_flag_shas` for a hot, a legitimate (DMARC pass, so trusted under the first
+  rule), a spoofed and a never-seen domain;
 - 0.02-0.13 ms, 3-8 pages each;
 - that held with no page marked all-visible yet (`relallvisible` 0 of 12 274 pages).
 
@@ -1225,7 +1201,7 @@ A quiet domain takes about 0.01 ms both ways.
 `(sender_domain) INCLUDE (email_sha256)`) passed its local plan test and was 0.01 ms in the benchmark. On RDS it made
 things worse: 71-82 requests/s at 98 % RDS CPU.
 - **On RDS it ran as a sequential scan.** The planner treats the domain, the verdict and `trusted` as independent.
-  Legitimate mail passes DMARC, so `trusted` is common, and phishing is common in the load test, so it expected about
+  Legitimate mail passes DMARC, so `trusted` was common, and phishing is common in the load test, so it expected about
   9000 matches for a domain that had none. With `LIMIT 5`, a sequential scan that stops after 5 rows looked cheap. For a
   domain with no flags it read the whole table, 16-17 ms each time.
 - **Why the local test missed it.** Its data was unrepresentative: the quiet domains' mail didn't pass DMARC. It also
@@ -1238,15 +1214,18 @@ things worse: 71-82 requests/s at 98 % RDS CPU.
   returns rows in that order, so it is the only plan that can stop after 5 rows. Any other plan has to read and sort
   every match. This holds whatever the statistics say: it was checked with and without `ANALYZE`, with an empty
   visibility map and for the generic plan of a prepared statement.
-- **The plan test now** uses rows shaped like production (legitimate mail passes DMARC, the campaign comes last) and
-  doesn't VACUUM. On the first version of the query it fails (sequential scan); on the current one it passes.
+- **The plan test now** makes `trusted` common under today's rule (20,000 rows of a lookalike campaign after 20,000
+  others) and doesn't VACUUM. On the first version of the query it fails (sequential scan); on the current one it passes.
 
 **The migration** runs at every start of every instance (`webapp/storage.py`, `migrate`):
 - Each step runs only when needed.
 - The instances take turns under an advisory lock. The lock is polled with `pg_try_advisory_lock`: a session blocked in
   `pg_advisory_lock` made a concurrent `CREATE INDEX CONCURRENTLY` fail with "deadlock detected" in a local test.
 - An index left invalid by an interrupted build is dropped and built again.
-- After building the index it runs `ANALYZE scans`, so the new column has statistics at once.
+- After a change to the column or the index it runs `ANALYZE scans`, so the column has statistics at once.
+- **A table with the first rule gets the new expression** (`ALTER COLUMN trusted SET EXPRESSION`), which rewrites the
+  table, its old rows included. The step runs only while the column's expression still names `auth.dmarc_pass`: run at
+  every start, it would rewrite the table every time.
 - **Adding the generated column rewrites the table under an exclusive lock.** On RDS, with about 250 000 rows, the
   whole first migration took 5.5 s. The slowest request in those seconds waited 1.9 s, and none failed. The migration
   gives up after 5 s of waiting for the lock rather than queue the app behind it. On a large table you'd instead add a

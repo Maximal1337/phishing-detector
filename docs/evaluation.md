@@ -30,6 +30,8 @@ the ham-2024 column is the share of that set flagged.
   (one legitimate mail of 2118) but catches only a fifth to two fifths.
 - **Where it still misses.** On dev, 73 of the 768 phishing mails missed at ≥ 50 have no indicator at all (run 1: 292 of 748);
   most others carry one or two weak signals. URL reputation and domain age would be the next step (README, "Next steps").
+- **Not measured since.** The detector was changed later to survive damaged and crafted mail (headers, links and charsets
+  that Python's library can't parse, slow patterns). These changes were checked on generated mail only, not on the corpora.
 
 ## Data
 
