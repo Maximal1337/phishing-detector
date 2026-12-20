@@ -39,6 +39,8 @@ SHAPES = {
     "a long host and many redirects": _mail("http://" + "a." * 40_000 + "example.com/?" + "url=http://example.com&" * 5_000),
     "recipients and tokens": _mail("http://example.com/" + "QUFBQUFBQUFBQUFB." * 7_000, headers=f"To: {ADDRESSES}\n"),
     "brackets in Content-Type": _mail(content_type="text/plain " + _fill("(")),
+    "brackets in a multipart's Content-Type": _mail(content_type="(x) multipart/mixed; boundary=b " + _fill("(")),
+    "a Content-Type without a type name": _mail(content_type="/" + _fill("a")),
 }
 
 

@@ -52,6 +52,11 @@ DAMAGED = {
     "spaces around the slash": (_mail("text / html"), _mail("text/html")),
     "open brackets before a boundary with a bracket": (_multipart(f'multipart/mixed {OPEN}; boundary="b)"', boundary="b)"), _multipart()),
     "no semicolon": (_mail("text/plain charset=utf-8"), _mail()),
+    "a comment before a multipart type": (_multipart("(x) multipart/mixed; boundary=b"), _multipart()),
+    "spaces around a multipart's slash": (_multipart("multipart / mixed; boundary=b"), _multipart()),
+    "no semicolon before the boundary": (_multipart("multipart/mixed boundary=b"), _multipart()),
+    "a new line instead of the semicolon": (_multipart("multipart/mixed\n boundary=b"), _multipart()),
+    "a lone quote before the boundary": (_multipart('multipart/mixed; "; boundary=b'), _multipart()),
 }
 for _name, _brackets in (("open", OPEN), ("closed", CLOSED)):
     DAMAGED |= {
@@ -71,6 +76,12 @@ for _name, _brackets in (("open", OPEN), ("closed", CLOSED)):
 def test_a_damaged_header_changes_nothing(damaged):
     raw, clean = DAMAGED[damaged]
     assert _found(raw) == _found(clean)
+
+
+def test_an_unusual_header_the_library_reads_is_left_alone():
+    # Written the usual way, the first would lose its boundary, and the second would turn the text into an attachment.
+    assert _found(_multipart('multipart/mixed; ("); boundary="b"')) == _found(_multipart())
+    assert _found(_mail('"name=x')) == _found(_mail())
 
 
 def test_brackets_in_return_path():

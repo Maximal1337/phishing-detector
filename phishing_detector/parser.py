@@ -42,8 +42,8 @@ _PIECE = re.compile(r'"(?:\\.|[^"\\])*+"|\\.|[^\\"()]+|.', re.DOTALL)
 _BROKEN_SECTION = re.compile(r"(?<!\*)\*+\s*(?=;|$)|\*\d{4,}\*?")
 # The charset in name*=charset'language'value.
 _PARAMETER_CHARSET = re.compile(r"(\*\s*=\s*\"?)[^'\";*=]*(?=')")
-# "type/subtype", the first one in a Content-Type header.
-_MIME_TYPE = re.compile(r"(?<![\w.+-])([\w.+-]+)\s*/\s*([\w.+-]+)")
+# A Content-Type up to its parameters; the groups are the first "type / subtype".
+_MIME_TYPE = re.compile(r"[^;]*?(?<![\w.+-])([\w.+-]+)\s*/\s*([\w.+-]+)[\s;]*")
 
 
 def _without_comments(header: str) -> str:
@@ -65,17 +65,40 @@ def _cleaned(header: str) -> str:
     return _PARAMETER_CHARSET.sub(r"\1utf-8", _BROKEN_SECTION.sub("", _without_comments(header)))
 
 
+def _is_readable(content_type: str) -> bool:
+    """Whether the library sees a text we read, or a multipart and its boundary, in this Content-Type."""
+    part = Message()
+    part["Content-Type"] = content_type
+    return part.get_content_type() in ("text/plain", "text/html") or (
+        part.get_content_maintype() == "multipart" and part.get_boundary() is not None
+    )
+
+
+def _usual_type(header: str) -> str:
+    """"(x) text / html charset=a" written the usual way: "text/html; charset=a"."""
+    header = _cleaned(header)
+    first = _MIME_TYPE.match(header)
+    return f"{first[1]}/{first[2]}; {header[first.end():]}" if first else header
+
+
 class _Policy(EmailPolicy):
     """The library's own header parsing. A header it fails on is cleaned and parsed once more; a second failure stands.
 
     The raw text would not do instead: "base64 ((((" is not "base64", so the body would go unread and score 0.
+    A Content-Type in which the library sees nothing to read is parsed once more if there is something to read in it
+    when it is written the usual way.
     """
 
     def header_fetch_parse(self, name, value):
         try:
-            return super().header_fetch_parse(name, value)
+            header = super().header_fetch_parse(name, value)
         except Exception:
-            return super().header_fetch_parse(name, _cleaned(value))
+            header = super().header_fetch_parse(name, _cleaned(value))
+        if name.lower() == "content-type" and not _is_readable(str(header)):
+            usual = _usual_type(value)
+            if _is_readable(usual):
+                header = super().header_fetch_parse(name, usual)
+        return header
 
 
 _POLICY = _Policy()
@@ -112,7 +135,7 @@ def parse(raw: bytes) -> ParsedEmail:
         if filename is not None or part.get_content_disposition() == "attachment":
             parsed.attachments.append(_attachment(part, filename))
             continue
-        content_type = _text_type(part)
+        content_type = part.get_content_type()
         if content_type == "text/plain":
             body = _text_of(part)
             texts.append(body)
@@ -196,16 +219,6 @@ def _domain_of(address: str) -> str:
 
 
 # --- parts ---------------------------------------------------------------
-
-
-def _text_type(part: Message) -> str:
-    """The content type, with text/plain and text/html also found in "text/html (x)", "text/html x" or "text / html"."""
-    content_type = part.get_content_type()
-    if content_type not in ("text/plain", "text/html"):
-        first = _MIME_TYPE.search(_without_comments(str(part.get("Content-Type", ""))))
-        if first:
-            return "/".join(first.groups()).lower()
-    return content_type
 
 
 def _safe_filename(part: Message) -> str | None:
