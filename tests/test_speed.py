@@ -76,6 +76,14 @@ def test_a_200_kb_header_is_cleaned_in_seconds(piece):
     assert time.process_time() - started < LIMIT
 
 
+def test_a_host_that_stays_as_written_is_tried_once():
+    # IDNA refuses the empty label at the end, after about 1 ms for the rest. The checks ask for each host twice in a row.
+    hosts = [f"{chr(0x4E00 + i)}.{'\ufdfa.' * 12}.example.com" for i in range(100)]
+    normalize_host.cache_clear()
+    analyze_static(_mail("http://example.com/?" + "".join(f"url=http://{host}&" for host in hosts)))
+    assert normalize_host.cache_info().misses < len(hosts) + 10
+
+
 def test_headers_are_not_kept_in_memory():
     read = POLICY.header_fetch_parse
     assert read("Subject", "hi")._parse_tree is None  # the biggest part of a header

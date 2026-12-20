@@ -788,14 +788,15 @@ for a user to upload it.
   that is new. Text and headers are never cut: whatever follows the cut would be hidden.
 - *What remains* is mostly in Python's own library. Measured in the detector's container on an 8-core server, each mail
   sent to a detector that had just started:
+  - an address header (`From`, `To`, `Cc`, `Reply-To`) of thousands of commas is the slowest: 35 KB takes 5 to 6 s, 50
+    KB 10 s, 60 KB is a 503. Of thousands of words, 50 KB takes 5 s, and 60 KB runs out of memory;
   - a `Content-Type` header of thousands of parameters costs memory first: 100 KB takes 1.5 s, 150 KB 2.5 s, and 200 KB
     is a 503. If the type in it is written unusually too, the header is repaired and read again: 75 KB takes 2 s, and
     100 KB is a 503;
   - a `Subject` of thousands of encoded words costs memory too: 70 KB is fine, 80 KB and more is a 503;
   - tens of thousands of tiny parts cost time: 250 KB takes 1 s, 900 KB 4 s;
-  - three shapes take 3 to 9 s at 200 KB, depending on the load: 800 to 950 parts nested in each other with many short
-    lines, 800 recipients that almost match the long links of the mail (this one is in our code), and a body in
-    `charset=punycode`.
+  - about 900 parts nested in each other with many short lines: 200 KB takes 4 to 9 s, depending on the load;
+  - 800 recipients that almost match the long links of the mail: 200 KB takes 4 to 7 s. This loop is our own.
   A process keeps part of the memory after such a mail, so the next big one can fail at a smaller size (seen: a
   `Subject` of 60 KB, a `Content-Type` of 100 KB).
 - *A mail with about 970 or more parts nested in each other* is too deep for the parser: the scan ends with a 500 and

@@ -206,9 +206,9 @@ Not in it: the domain, traffic to visitors, log files in S3, the dashboard. The 
 
 - One shared password until there are user accounts. Whoever has it sees the whole history.
 - Inside the VPC the mail crosses two hops unencrypted, and the shared password one of them.
-- A crafted mail of about 150 KB keeps a detector process busy until it is killed after 10 s (README, "Known limitations
-  before production"; measured locally with half a CPU and 1 GB, the size the task has here). Enough of them to hold all
-  four processes of a task for about 30 s fail its health check; ECS replaces it.
+- A mail with a crafted address header of about 30 KB keeps a detector process busy until it is killed after 10 s
+  (README, "Known limitations before production"; measured locally with half a CPU and 1 GB, the size the task has
+  here). Enough of them to hold all four processes of a task for about 30 s fail its health check; ECS replaces it.
 - `ci-plan` runs code from a pull request and can read the state, all settings and the images, but no secret values, logs
   or other files. Only people who can push to the repository can start it.
 - `ci-apply` may do anything within the services it manages. It can't read a secret directly, but it could let others read

@@ -54,6 +54,7 @@ _IDNA_FORM = unicodedata.ucd_3_2_0
 # --- hosts and domains ---------------------------------------------------
 
 
+@lru_cache(maxsize=4)  # the checks ask for a host twice in a row; no more, these are hosts from people's mail
 def normalize_host(host: str) -> str:
     """Lower-case, no trailing dot, internationalised names in their xn-- (punycode) form."""
     host = host.strip().strip(".").lower()
