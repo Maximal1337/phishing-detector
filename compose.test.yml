@@ -199,6 +199,7 @@ services:
       dockerfile: detector_service/Dockerfile
     image: phishdet-test-detector
     mem_limit: 256m
+    memswap_limit: 256m  # no swap: see docker-compose.yml
     environment:
       DETECTOR_WORKERS: "4"
 

@@ -80,6 +80,9 @@ services:
     environment:
       DETECTOR_WORKERS: "4"
     mem_limit: 256m
+    # No swap on top: a mail that fills the memory then loses only its own worker. With swap, the other workers are
+    # pushed out to disk first and the next scans time out. Fargate has no swap either.
+    memswap_limit: 256m
     networks:
       - backend
 
