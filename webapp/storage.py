@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timezone
 from typing import Callable
 
-from phishing_detector.checks.history import TRUSTED_SIGNALS
+from phishing_detector.checks.history import is_trusted_flag
 
 SCANS_COLUMNS = ("id", "scanned_at", "email_sha256", "sender_domain", "verdict", "score", "signals")
 
@@ -27,15 +27,21 @@ CREATE TABLE IF NOT EXISTS scans (
 )
 """
 
-# The poisoning rule (README, "History without poisoning") as a stored column, computed by PostgreSQL from `signals`: true when the scan passed
-# DMARC for its domain or the domain was a lookalike. Same rule as phishing_detector's InMemoryHistory. Any writer
-# fills it, also an older app version during a rollout. Changing TRUSTED_SIGNALS needs a new column (a migration).
-TRUSTED_EXPRESSION = " OR ".join(f"signals @> '{json.dumps([{'id': s}], separators=(',', ':'))}'" for s in TRUSTED_SIGNALS)
-HAS_TRUSTED_SQL = (
-    "SELECT 1 FROM information_schema.columns"
+# The poisoning rule (README, "History without poisoning") as a stored column that PostgreSQL computes: is_trusted_flag
+# without the verdict and the domain, which the index and the query check. Any writer fills it, also an older app
+# version during a rollout. Changing the rule needs a migration, as the step from the first rule below.
+TRUSTED_EXPRESSION = (
+    """signals @> '[{"id":"sender.lookalike_domain"}]' AND score >= 50"""
+    """ AND NOT signals @> '[{"id":"history.domain_flagged"}]'"""
+)
+# No row: no such column yet. True: a column with the first rule, where a DMARC pass was trusted too. Only that id is
+# looked for: PostgreSQL prints an expression in its own words, so comparing it with TRUSTED_EXPRESSION always fails.
+FIRST_RULE_SQL = (
+    "SELECT generation_expression LIKE '%auth.dmarc_pass%' FROM information_schema.columns"
     " WHERE table_schema = current_schema() AND table_name = 'scans' AND column_name = 'trusted'"
 )
 ADD_TRUSTED = f"ALTER TABLE scans ADD COLUMN trusted boolean GENERATED ALWAYS AS ({TRUSTED_EXPRESSION}) STORED"
+CHANGE_TRUSTED = f"ALTER TABLE scans ALTER COLUMN trusted SET EXPRESSION AS ({TRUSTED_EXPRESSION})"
 
 # One partial index, for the history check only: it holds just the trusted phishing rows, with the SHA-256 in the
 # index, so the check reads at most FLAG_SHAS index entries and never the table (an index-only scan), however big
@@ -68,11 +74,6 @@ MIGRATION_LOCK_WAIT = 120.0  # seconds
 STATIC_TTL_SECONDS = 3600  # the email's own analysis
 FLAG_TTL_SECONDS = 7 * 24 * 3600  # a positive domain mark
 FLAG_SHAS = 5  # flagging emails kept per mark
-
-
-def is_trusted_flag(row: dict) -> bool:
-    """A scan row that counts against its sender domain under the poisoning rule."""
-    return row["verdict"] == "phishing" and bool(row["sender_domain"]) and any(s["id"] in TRUSTED_SIGNALS for s in row["signals"])
 
 
 def scan_row(result: dict) -> dict:
@@ -161,15 +162,17 @@ def migrate(conn, lock_wait: float = MIGRATION_LOCK_WAIT) -> list[str]:
         _take_migration_lock(conn, lock_wait)
         try:
             conn.execute(CREATE_TABLE)
-            if not conn.execute(HAS_TRUSTED_SQL).fetchone():
-                # Rewrites the table under an exclusive lock (seconds for 10^5-10^6 rows). Give up after 5 s
-                # rather than queue the app's queries behind a long wait; create_schema retries.
+            column = conn.execute(FIRST_RULE_SQL).fetchone()
+            if not column or column[0]:
+                # Both rewrite the table under an exclusive lock (seconds for 10^5-10^6 rows), so never when the
+                # rule is already the new one. Give up after 5 s rather than queue the app's queries behind a long
+                # wait; create_schema retries.
                 conn.execute("SET lock_timeout = '5s'")
                 try:
-                    conn.execute(ADD_TRUSTED)
+                    conn.execute(CHANGE_TRUSTED if column else ADD_TRUSTED)
                 finally:
                     conn.execute("RESET lock_timeout")
-                changes.append("added column trusted")
+                changes.append("changed column trusted" if column else "added column trusted")
             valid = conn.execute(INDEX_VALID_SQL, (FLAGS_INDEX,)).fetchone()
             if valid and not valid[0]:  # left behind by an interrupted CREATE INDEX CONCURRENTLY
                 conn.execute(f"DROP INDEX CONCURRENTLY {FLAGS_INDEX}")
@@ -177,6 +180,7 @@ def migrate(conn, lock_wait: float = MIGRATION_LOCK_WAIT) -> list[str]:
             if not valid or not valid[0]:
                 conn.execute(CREATE_FLAGS_INDEX)  # doesn't block writes
                 changes.append(f"created {FLAGS_INDEX}")
+            if changes:
                 conn.execute("ANALYZE scans")  # statistics for the new column; autovacuum would only come later
                 changes.append("analyzed scans")
             for old in OLD_INDEXES:

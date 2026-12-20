@@ -21,9 +21,10 @@ import phishdet.migrate.migrations.V2__TrustedFlagIndex;
  *
  * <ul>
  * <li>baselineOnMigrate with baseline 0: a database made by today's Python migrate() has no Flyway history, so it is
- * baselined below V1. V1 and V2 then change nothing (each is idempotent); V3 adds the API's role and its rights.</li>
+ * baselined below V1. V1 and V2 then change nothing (each is idempotent); V3 adds the API's role and its rights, and V4
+ * gives the {@code trusted} column the current rule (on such a database the same one, so only a rewrite).</li>
  * <li>flyway.postgresql.transactional.lock=false: Flyway takes a session-level advisory lock by polling
- * pg_try_advisory_lock, the same fix as webapp/storage.py:193-201, so a waiting job holds no snapshot that
+ * pg_try_advisory_lock, the same fix as webapp/storage.py _take_migration_lock, so a waiting job holds no snapshot that
  * CREATE INDEX CONCURRENTLY in the running job would wait for.</li>
  * </ul>
  */
@@ -61,10 +62,10 @@ public class MigrationRunner implements ApplicationRunner {
         return Flyway.configure()
                 .configuration(Map.of("flyway.postgresql.transactional.lock", "false")) // first: later settings win
                 .dataSource(url, env.get("DB_MIGRATION_USER", ""), env.get("DB_MIGRATION_PASSWORD", ""))
-                .locations("classpath:db/migration") // V1__scans.sql, V3__app_role.sql
+                .locations("classpath:db/migration") // V1, V3 and V4
                 .javaMigrations(new V2__TrustedFlagIndex()) // registered here, not scanned
                 .baselineOnMigrate(true) // a database made by Python's migrate() has no Flyway history yet
-                .baselineVersion("0") // below V1, so V1-V3 all run on such a database
+                .baselineVersion("0") // below V1, so V1-V4 all run on such a database
                 .connectRetries(10) // the database may still be starting (as webapp/storage.py create_schema retries)
                 .lockRetryCount(120) // polls once a second: another migrate job may hold the lock for a while
                 .cleanDisabled(true) // "flyway clean" drops everything: this job can never do it

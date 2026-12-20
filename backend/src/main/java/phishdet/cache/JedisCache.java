@@ -19,7 +19,7 @@ import redis.clients.jedis.util.JedisURIHelper;
 
 /**
  * Valkey through Jedis, from CACHE_URL ({@code redis://} or {@code rediss://}, with an optional user, password and
- * database number). Connect and socket timeouts are 1 s each, as redis-py's today (webapp/storage.py:223), and there
+ * database number). Connect and socket timeouts are 1 s each, as redis-py's today (webapp/storage.py ValkeyCache), and there
  * are no retries: a cache that doesn't answer costs a scan about a second per call, never more.
  */
 public final class JedisCache implements Cache {

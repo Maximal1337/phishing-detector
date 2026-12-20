@@ -27,16 +27,16 @@ import tools.jackson.databind.node.ObjectNode;
  * bodies, with a handful of toy rules instead of phishing_detector. The pipeline's own behaviour (cache, history fact,
  * redo, failure mapping) is what the Java tests check; the real rules are checked by the differential run.
  *
- * <p>Toy rules, by text in the input: "dmarc=pass" auth.dmarc_pass (0, a trusted signal), "lookalike" sender.lookalike_domain
- * (40, trusted), "verify your account" content.credential_request (45), "24 hours" content.urgency (10),
+ * <p>Toy rules, by text in the input: "dmarc=pass" auth.dmarc_pass (0), "lookalike" sender.lookalike_domain
+ * (35, the trusted signal), "verify your account" content.credential_request (45), "24 hours" content.urgency (10),
  * "http://192.0.2." links.ip_host (30); history.domain_flagged is 30. Verdicts: 50+ phishing, 25+ suspicious. Triggers:
  * "FAIL-RULES" answers 500 analysis_failed, "SLOW" waits {@link #slowMillis}, "RESET" closes without an answer.
  */
 public final class FakeDetector implements AutoCloseable {
 
-    public static final List<String> TRUSTED = List.of("auth.dmarc_pass", "sender.lookalike_domain");
+    public static final List<String> TRUSTED = List.of("sender.lookalike_domain");
     private static final Map<String, Integer> WEIGHTS = Map.of(
-            "auth.dmarc_pass", 0, "sender.lookalike_domain", 40, "content.credential_request", 45,
+            "auth.dmarc_pass", 0, "sender.lookalike_domain", 35, "content.credential_request", 45,
             "content.urgency", 10, "links.ip_host", 30, "history.domain_flagged", 30);
     private static final Pattern FROM = Pattern.compile("(?im)^From:[^\\r\\n]*@([^>\\s]+)");
     private static final JsonMapper JSON = JsonMapper.shared();

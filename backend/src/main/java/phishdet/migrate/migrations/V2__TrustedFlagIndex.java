@@ -7,7 +7,7 @@ import org.flywaydb.core.api.migration.BaseJavaMigration;
 import org.flywaydb.core.api.migration.Context;
 
 /**
- * The index steps of webapp/storage.py migrate() (:173-185), outside a transaction because CREATE INDEX CONCURRENTLY
+ * The index steps of webapp/storage.py migrate(), outside a transaction because CREATE INDEX CONCURRENTLY
  * can't run inside one:
  * <ol>
  * <li>an invalid {@code scans_trusted_flag_shas} (left by an interrupted concurrent build) is dropped;</li>

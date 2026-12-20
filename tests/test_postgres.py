@@ -12,7 +12,7 @@ import uuid
 
 import pytest
 
-from webapp.storage import FLAG_SHAS, FLAGS_INDEX, LATEST_SQL, SCANS_COLUMNS, TRUSTED_FLAGS_SQL, PostgresHistory, migrate
+from webapp.storage import CREATE_FLAGS_INDEX, FLAG_SHAS, FLAGS_INDEX, LATEST_SQL, SCANS_COLUMNS, TRUSTED_FLAGS_SQL, PostgresHistory, migrate
 
 URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
@@ -37,9 +37,15 @@ OLD_COUNT = (
 )
 OLD_COUNT_PARAMS = [json.dumps([{"id": "auth.dmarc_pass"}]), json.dumps([{"id": "sender.lookalike_domain"}])]
 
+# The first rule of the `trusted` column, where a DMARC pass counted too.
+FIRST_RULE = (
+    """ALTER TABLE scans ADD COLUMN trusted boolean GENERATED ALWAYS AS"""
+    """ (signals @> '[{"id":"auth.dmarc_pass"}]' OR signals @> '[{"id":"sender.lookalike_domain"}]') STORED"""
+)
+
 # Rows made by the database itself, shaped like the load test that exposed a bad plan on RDS: legitimate
-# mail from a few domains passes DMARC (trusted, but not phishing), a spoofed domain sends phishing that is never
-# trusted, and a lookalike campaign (phishing, every row trusted) arrives last, at the end of the table.
+# mail from a few domains, a spoofed domain that sends phishing that is never trusted, and a lookalike campaign
+# (phishing, every row trusted), as big as the rest, that arrives last, at the end of the table.
 FILL = """
 INSERT INTO scans (email_sha256, sender_domain, verdict, score, signals)
 SELECT md5(g::text) || md5((g + 1)::text),
@@ -55,7 +61,7 @@ INSERT INTO scans (email_sha256, sender_domain, verdict, score, signals)
 SELECT md5((-g)::text) || md5(g::text), 'hot.test', 'phishing', 70, '[{"id": "sender.lookalike_domain", "weight": 35}]'::jsonb
 FROM generate_series(1, %s) g
 """
-FIRST_D112_INDEX = (  # as 65fd4ab built it: no id in the key
+FIRST_INDEX = (  # as 65fd4ab built it: no id in the key
     "CREATE INDEX scans_trusted_flags ON scans (sender_domain) INCLUDE (email_sha256) WHERE verdict = 'phishing' AND trusted"
 )
 
@@ -98,7 +104,7 @@ def fill(connect, rows):
     with connect() as conn:
         conn.autocommit = True
         conn.execute(FILL, (rows,))
-        conn.execute(FILL_CAMPAIGN, (rows // 10,))
+        conn.execute(FILL_CAMPAIGN, (rows,))
         conn.execute("ANALYZE scans")
 
 
@@ -113,14 +119,18 @@ def test_table_has_the_scans_columns_and_the_generated_trusted_column(store):
 
 def test_record_recent_and_the_poisoning_rule(store):
     row = {"email_sha256": "a" * 64, "sender_domain": "examplebank.test", "verdict": "phishing", "score": 80}
-    store.record({**row, "signals": [{"id": "links.ip_host", "weight": 30}]})
-    assert store.count_trusted_flags("examplebank.test", "b" * 64) == 0  # forged From: doesn't count
-    store.record({**row, "signals": [{"id": "sender.lookalike_domain", "weight": 35}]})
+    lookalike = [{"id": "sender.lookalike_domain", "weight": 35}]
+    store.record({**row, "signals": [{"id": "links.ip_host", "weight": 30}]})  # forged From: doesn't count
+    store.record({**row, "signals": [{"id": "auth.dmarc_pass", "weight": 0}]})  # nor does a DMARC pass in the file
+    store.record({**row, "score": 49, "signals": lookalike})  # raised to phishing while the history was down
+    store.record({**row, "signals": [*lookalike, {"id": "history.domain_flagged", "weight": 20}]})
+    assert store.count_trusted_flags("examplebank.test", "b" * 64) == 0
+    store.record({**row, "signals": lookalike})
     assert store.count_trusted_flags("examplebank.test", "b" * 64) == 1
-    store.record({**row, "email_sha256": "c" * 64, "signals": [{"id": "auth.dmarc_pass", "weight": 0}]})
+    store.record({**row, "score": 50, "email_sha256": "c" * 64, "signals": lookalike})
     assert store.count_trusted_flags("examplebank.test", "b" * 64) == 2
     assert store.count_trusted_flags("examplebank.test", "a" * 64) == 1  # the same email doesn't flag itself
-    store.record({**row, "verdict": "suspicious", "email_sha256": "d" * 64, "signals": [{"id": "auth.dmarc_pass", "weight": 0}]})
+    store.record({**row, "verdict": "suspicious", "email_sha256": "d" * 64, "signals": lookalike})
     assert store.count_trusted_flags("examplebank.test", "b" * 64) == 2  # only phishing verdicts count
     assert sorted(store.trusted_flag_shas("examplebank.test", "b" * 64, 5)) == ["a" * 64, "c" * 64]  # trusted only
     assert store.trusted_flag_shas("examplebank.test", "c" * 64, 5) == ["a" * 64]
@@ -156,7 +166,7 @@ def test_history_query_uses_the_partial_index_whatever_the_statistics(store):
 def test_migration_upgrades_an_old_table_once(schema):
     with schema() as conn:
         conn.execute(OLD_SCHEMA)
-        conn.execute(OLD_INSERT, ("a" * 64, "bank.test", "phishing", 80, json.dumps([{"id": "auth.dmarc_pass", "weight": 0}])))
+        conn.execute(OLD_INSERT, ("a" * 64, "bank.test", "phishing", 80, json.dumps([{"id": "sender.lookalike_domain", "weight": 35}])))
         conn.execute(OLD_INSERT, ("b" * 64, "bank.test", "phishing", 80, json.dumps([{"id": "links.ip_host", "weight": 30}])))
     store = PostgresHistory(schema)
     assert store.create_schema(attempts=1) == ["added column trusted", f"created {FLAGS_INDEX}", "analyzed scans", "dropped scans_domain_verdict"]
@@ -166,6 +176,37 @@ def test_migration_upgrades_an_old_table_once(schema):
         assert conn.execute("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(%s)", (FLAGS_INDEX,)).fetchone() == (True,)
         assert conn.execute("SELECT to_regclass('scans_domain_verdict')").fetchone() == (None,)
     assert store.trusted_flag_shas("bank.test", "c" * 64, 5) == ["a" * 64]
+
+
+def test_migration_changes_the_first_rule_once(schema):
+    rows = {  # email_sha256: score, signals; only the last one is a flag under the new rule
+        "a" * 64: (100, ["auth.dmarc_pass"]),
+        "b" * 64: (35, ["sender.lookalike_domain"]),  # raised to phishing while the history was down
+        "c" * 64: (55, ["sender.lookalike_domain", "history.domain_flagged"]),
+        "d" * 64: (50, ["sender.lookalike_domain"]),
+    }
+    with schema() as conn:
+        conn.autocommit = True
+        conn.execute(OLD_SCHEMA)
+        conn.execute(FIRST_RULE)
+        conn.execute(CREATE_FLAGS_INDEX)
+        conn.execute("DROP INDEX scans_domain_verdict")
+        for sha, (score, ids) in rows.items():
+            conn.execute(OLD_INSERT, (sha, "bank.test", "phishing", score, json.dumps([{"id": i, "weight": 0} for i in ids])))
+        assert conn.execute("SELECT count(*) FROM scans WHERE trusted").fetchone() == (4,)
+    store = PostgresHistory(schema)
+
+    def table_file():  # a new one after every rewrite of the table
+        with schema() as conn:
+            return conn.execute("SELECT pg_relation_filenode('scans')").fetchone()
+
+    assert store.create_schema(attempts=1) == ["changed column trusted", "analyzed scans"]
+    assert store.trusted_flag_shas("bank.test", "e" * 64, 5) == ["d" * 64]
+    before = table_file()
+    assert store.create_schema(attempts=1) == [] and table_file() == before
+    with schema() as conn:
+        assert conn.execute("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(%s)", (FLAGS_INDEX,)).fetchone() == (True,)
+        assert conn.execute("SELECT count(*) FROM pg_stats WHERE schemaname = current_schema() AND attname = 'trusted'").fetchone() == (1,)
 
 
 def test_instances_starting_together_migrate_once(schema):
@@ -192,14 +233,14 @@ def test_migration_replaces_the_first_partial_index(store):
     with store._connect() as conn:
         conn.autocommit = True
         conn.execute(f"DROP INDEX {FLAGS_INDEX}")
-        conn.execute(FIRST_D112_INDEX)  # the schema 65fd4ab left on RDS
+        conn.execute(FIRST_INDEX)  # the schema 65fd4ab left on RDS
     assert store.create_schema(attempts=1) == [f"created {FLAGS_INDEX}", "analyzed scans", "dropped scans_trusted_flags"]
     assert store.create_schema(attempts=1) == []
 
 
 def test_the_previous_version_works_on_the_new_schema(store):
     with store._connect() as conn:
-        conn.execute(OLD_INSERT, ("a" * 64, "bank.test", "phishing", 80, json.dumps([{"id": "auth.dmarc_pass", "weight": 0}])))
+        conn.execute(OLD_INSERT, ("a" * 64, "bank.test", "phishing", 80, json.dumps([{"id": "sender.lookalike_domain", "weight": 35}])))
         assert conn.execute(OLD_COUNT, ["bank.test", "b" * 64, *OLD_COUNT_PARAMS]).fetchone() == (1,)
         assert conn.execute(f"SELECT {', '.join(SCANS_COLUMNS)} FROM scans ORDER BY id DESC LIMIT %s", (5,)).fetchone()[2] == "a" * 64
     assert store.trusted_flag_shas("bank.test", "b" * 64, 5) == ["a" * 64]  # its row is trusted for the new version

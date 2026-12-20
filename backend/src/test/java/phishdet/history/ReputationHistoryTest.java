@@ -17,7 +17,7 @@ import phishdet.testing.Fakes.BrokenCache;
 import phishdet.testing.Fakes.BrokenStore;
 import phishdet.testing.Fakes.DictCache;
 
-/** The truth table of ReputationHistory (webapp/storage.py:233-286) and the memory store's poisoning rule. */
+/** The truth table of ReputationHistory (webapp/storage.py) and the memory store's poisoning rule. */
 class ReputationHistoryTest {
 
     private static final String DOMAIN = "shop.example.net";
@@ -30,6 +30,10 @@ class ReputationHistoryTest {
 
     private static ScanRow row(char sha, String verdict, String... signals) {
         return new ScanRow(sha(sha), DOMAIN, verdict, 80, List.of(signals).stream().map(s -> new Signal(s, 0)).toList());
+    }
+
+    private static ScanRow scored(char sha, int score) {
+        return new ScanRow(sha(sha), DOMAIN, "phishing", score, List.of(new Signal("sender.lookalike_domain", 35)));
     }
 
     private ReputationHistory history(ScanStore store, Cache cache) {
@@ -45,8 +49,11 @@ class ReputationHistoryTest {
     void thePoisoningRuleInTheMemoryStore() {
         var store = memory();
         assertThat(store.insert(row('a', "phishing", "links.ip_host"))).isFalse(); // a forged From: doesn't count
+        assertThat(store.insert(row('a', "phishing", "auth.dmarc_pass"))).isFalse(); // nor does a DMARC pass in the file
+        assertThat(store.insert(row('a', "phishing", "sender.lookalike_domain", "history.domain_flagged"))).isFalse();
+        assertThat(store.insert(scored('a', 49))).isFalse(); // raised to phishing while the history was down
         assertThat(store.trustedFlagShas(DOMAIN, sha('b'), 5)).isEmpty();
-        assertThat(store.insert(row('a', "phishing", "auth.dmarc_pass"))).isTrue();
+        assertThat(store.insert(scored('a', 50))).isTrue();
         assertThat(store.trustedFlagShas(DOMAIN, sha('b'), 5)).containsExactly(sha('a'));
         assertThat(store.trustedFlagShas(DOMAIN, sha('a'), 5)).isEmpty(); // the same email doesn't flag itself
         assertThat(store.insert(row('c', "suspicious", "sender.lookalike_domain"))).isTrue(); // trusted, but not phishing
@@ -57,7 +64,7 @@ class ReputationHistoryTest {
     void theMemoryStoreCapsAndOrdersLikeTheDatabase() {
         var store = memory();
         for (char c = 'a'; c <= 'g'; c++) {
-            store.insert(row(c, "phishing", "auth.dmarc_pass"));
+            store.insert(row(c, "phishing", "sender.lookalike_domain"));
         }
         assertThat(store.trustedFlagShas(DOMAIN, sha('z'), ScanStore.FLAG_SHAS)).containsExactly(sha('g'), sha('f'), sha('e'),
                 sha('d'), sha('c'));
@@ -86,7 +93,7 @@ class ReputationHistoryTest {
         var cache = new DictCache();
         assertThat(history(store, cache).countTrustedFlags(DOMAIN, sha('z'))).isZero();
         assertThat(cache.items).isEmpty(); // "not flagged" is never cached
-        store.insert(row('a', "phishing", "auth.dmarc_pass"));
+        store.insert(row('a', "phishing", "sender.lookalike_domain"));
         assertThat(history(store, cache).countTrustedFlags(DOMAIN, sha('z'))).isEqualTo(1);
         assertThat(cache.items.get(KEY)).isEqualTo("[\"" + sha('a') + "\"]");
     }
@@ -96,13 +103,13 @@ class ReputationHistoryTest {
         var cache = new DictCache();
         var history = history(memory(), cache);
         history.remember(row('a', "phishing", "links.ip_host"), false);
-        history.remember(row('a', "suspicious", "auth.dmarc_pass"), true);
+        history.remember(row('a', "suspicious", "sender.lookalike_domain"), true);
         history.remember(new ScanRow(sha('a'), null, "phishing", 90, List.of()), true);
         assertThat(cache.items).isEmpty();
         for (char c = 'a'; c <= 'f'; c++) {
-            history.remember(row(c, "phishing", "auth.dmarc_pass"), true);
+            history.remember(row(c, "phishing", "sender.lookalike_domain"), true);
         }
-        history.remember(row('b', "phishing", "auth.dmarc_pass"), true); // already there: moves to the front
+        history.remember(row('b', "phishing", "sender.lookalike_domain"), true); // already there: moves to the front
         assertThat(cache.items.get(KEY)).isEqualTo("[\"" + sha('b') + "\",\"" + sha('f') + "\",\"" + sha('e') + "\",\""
                 + sha('d') + "\",\"" + sha('c') + "\"]");
     }
@@ -129,7 +136,7 @@ class ReputationHistoryTest {
         assertThat(history(new BrokenStore(true, true), cache).countTrustedFlags(DOMAIN, sha('z'))).isEqualTo(7);
         assertThat(history(new BrokenStore(true, true), cache).countTrustedFlags(DOMAIN, sha('a'))).isEqualTo(6);
         assertThat(cacheErrors).isEmpty();
-        history(memory(), cache).remember(row('h', "phishing", "auth.dmarc_pass"), true); // writes still keep five
+        history(memory(), cache).remember(row('h', "phishing", "sender.lookalike_domain"), true); // writes still keep five
         assertThat(cache.items.get(KEY)).isEqualTo("[\"" + sha('h') + "\",\"" + sha('a') + "\",\"" + sha('b') + "\",\""
                 + sha('c') + "\",\"" + sha('d') + "\"]");
     }
@@ -148,7 +155,7 @@ class ReputationHistoryTest {
     @Test
     void aCacheThatFailsGoesToTheDatabase() {
         var store = memory();
-        store.insert(row('a', "phishing", "auth.dmarc_pass"));
+        store.insert(row('a', "phishing", "sender.lookalike_domain"));
         assertThat(history(store, new BrokenCache()).countTrustedFlags(DOMAIN, sha('z'))).isEqualTo(1);
         // The read, then the restore: its own read of the mark and its write (as webapp/storage.py _add does).
         assertThat(cacheErrors).hasSize(3).allMatch(IllegalStateException.class::isInstance);
@@ -172,10 +179,10 @@ class ReputationHistoryTest {
             }
         };
         var store = memory();
-        store.insert(row('a', "phishing", "auth.dmarc_pass"));
+        store.insert(row('a', "phishing", "sender.lookalike_domain"));
         var history = history(store, new OneScanCache(cache));
         assertThat(history.countTrustedFlags(DOMAIN, sha('z'))).isEqualTo(1);
-        history.remember(row('b', "phishing", "auth.dmarc_pass"), true);
+        history.remember(row('b', "phishing", "sender.lookalike_domain"), true);
         assertThat(calls[0]).isEqualTo(1);
         assertThat(cacheErrors.stream().filter(e -> !(e instanceof OneScanCache.Skipped))).hasSize(1);
     }

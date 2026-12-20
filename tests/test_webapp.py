@@ -208,8 +208,12 @@ def test_poisoning_rule_in_the_memory_store():
     history = MemoryHistory()
     row = {"email_sha256": "a" * 64, "sender_domain": "examplebank.test", "verdict": "phishing", "score": 80}
     history.record({**row, "signals": [{"id": "links.ip_host", "weight": 30}]})  # forged From: doesn't count
+    history.record({**row, "signals": [{"id": "auth.dmarc_pass", "weight": 0}]})  # nor does a DMARC pass in the file
+    lookalike = [{"id": "sender.lookalike_domain", "weight": 35}]
+    history.record({**row, "score": 49, "signals": lookalike})  # raised to phishing while the history was down
+    history.record({**row, "signals": [*lookalike, {"id": "history.domain_flagged", "weight": 20}]})
     assert history.count_trusted_flags("examplebank.test", "b" * 64) == 0
-    history.record({**row, "signals": [{"id": "auth.dmarc_pass", "weight": 0}]})
+    history.record({**row, "score": 50, "signals": lookalike})
     assert history.count_trusted_flags("examplebank.test", "b" * 64) == 1
     assert history.count_trusted_flags("examplebank.test", "a" * 64) == 0  # the same email doesn't flag itself
 
@@ -217,16 +221,10 @@ def test_poisoning_rule_in_the_memory_store():
 def test_cached_email_still_gets_a_fresh_history_check():
     history, cache = MemoryHistory(), DictCache()
     client = _client(history=history, cache=cache)
-    shop = "shop.example.net"
-    a = make_email(from_=f"Shop <news@{shop}>", subject="Your order", text="Hello, your order has shipped.\n")
-    b = make_email(
-        from_=f"Shop <billing@{shop}>",
-        auth=[f"mx.example.org; spf=pass; dmarc=pass header.from={shop}"],
-        text="Dear customer, verify your account within 24 hours or it will be suspended: http://192.0.2.10/login\n",
-    )
+    a, b = _shop_mail("legit"), _shop_mail("phishing")
     first = _scan(client, a).get_json()
     assert first["cached"] is False and "history.domain_flagged" not in [i["id"] for i in first["indicators"]]
-    assert _scan(client, b).get_json()["verdict"] == "phishing"  # B proves it came from the domain (DMARC pass)
+    assert _scan(client, b).get_json()["verdict"] == "phishing"
     again = _scan(client, a).get_json()
     assert again["cached"] is True
     assert "history.domain_flagged" in [i["id"] for i in again["indicators"]]
@@ -286,15 +284,20 @@ def test_no_address_in_the_api_response_or_the_cache():
 # --- domain reputation marks (flag:<rules version>:<domain>) ---------------
 
 SHOP = "shop.example.net"
+LOOKALIKE = "shop.examp1ebank.test"  # phishing from it flags the domain; a plain mail from it scores 35
 
 
-def _shop_mail(kind: str, n: int = 0) -> bytes:
-    """legit: a plain mail from the shop; flag: phishing that passed DMARC for it (a trusted flag); forged: phishing without proof."""
+def _shop_mail(kind: str, n: int = 0, domain: str = LOOKALIKE, dmarc: bool = False) -> bytes:
+    """legit: a plain mail from the shop; phishing: 100 points, with a DMARC pass for the domain if asked."""
     if kind == "legit":
-        return make_email(from_=f"Shop <news{n}@{SHOP}>", subject=f"Order {n}", text=f"Hello, order {n} has shipped.\n")
-    auth = [f"mx.example.org; spf=pass; dmarc=pass header.from={SHOP}"] if kind == "flag" else None
+        return make_email(from_=f"Shop <news{n}@{domain}>", subject=f"Order {n}", text=f"Hello, order {n} has shipped.\n")
+    auth = [f"mx.example.org; spf=pass; dmarc=pass header.from={domain}"] if dmarc else None
     text = f"Dear customer, verify your account within 24 hours or it will be suspended: http://192.0.2.{10 + n}/login\n"
-    return make_email(from_=f"Shop <billing{n}@{SHOP}>", auth=auth, text=text)
+    return make_email(from_=f"Shop <billing{n}@{domain}>", auth=auth, text=text)
+
+
+def _marks(cache):
+    return [key for key in cache.items if key.startswith("flag:")]
 
 
 def _flagged(body):
@@ -305,23 +308,49 @@ def test_a_mark_is_written_after_the_commit_and_seen_by_another_instance():
     history, cache = MemoryHistory(), DictCache()
     first, second = _client(history=history, cache=cache), _client(history=history, cache=cache)
     assert not _flagged(_scan(first, _shop_mail("legit")).get_json())
-    assert not [k for k in cache.items if k.startswith("flag:")]  # "not flagged" is never cached
-    _scan(first, _shop_mail("flag"))
-    assert [k for k in cache.items if k.startswith("flag:")] == [f"flag:{_rules_version(first)}:{SHOP}"]
+    assert not _marks(cache)  # "not flagged" is never cached
+    _scan(first, _shop_mail("phishing"))
+    assert _marks(cache) == [f"flag:{_rules_version(first)}:{LOOKALIKE}"]
     assert _flagged(_scan(second, _shop_mail("legit", 1)).get_json())
 
 
-def test_forged_phishing_writes_no_mark():
-    cache = DictCache()
-    client = _client(cache=cache)
-    assert _scan(client, _shop_mail("forged")).get_json()["verdict"] == "phishing"
-    assert not [k for k in cache.items if k.startswith("flag:")]
-    assert not _flagged(_scan(client, _shop_mail("legit")).get_json())
+@pytest.mark.parametrize("dmarc", [False, True])
+@pytest.mark.parametrize("domain", [SHOP, "freemail.example"])
+def test_phishing_from_an_ordinary_domain_writes_no_flag(domain, dmarc):
+    # A DMARC pass in an uploaded file changes nothing: it can be typed in, or prove only a shared mail service.
+    history, cache = MemoryHistory(), DictCache()
+    client = _client(history=history, cache=cache)
+    before = _scan(client, _shop_mail("legit", domain=domain)).get_json()
+    phishing = _scan(client, _shop_mail("phishing", domain=domain, dmarc=dmarc)).get_json()
+    assert (phishing["verdict"], phishing["score"]) == ("phishing", 100)
+    assert history.count_trusted_flags(domain, "b" * 64) == 0 and not _marks(cache)
+    assert _scan(client, _shop_mail("legit", domain=domain)).get_json() == {**before, "cached": True}
+
+
+@pytest.mark.parametrize(("kind", "score", "flags"), [("legit", 35, 0), ("phishing", 100, 1)])
+def test_a_verdict_raised_by_an_outage_writes_no_flag(kind, score, flags):
+    # The read fails and the write works: the pool closes itself after a failed wait, and the write opens a new one.
+    history, cache = BrokenHistory(fail_read=True), DictCache()
+    body = _scan(_client(history=history, cache=cache), _shop_mail(kind)).get_json()
+    assert (body["verdict"], body["score"], body["history_status"]) == ("phishing", score, "unavailable")
+    history.fail_read = False
+    assert history.count_trusted_flags(LOOKALIKE, "b" * 64) == len(_marks(cache)) == flags
+
+
+def test_a_domain_is_clean_once_its_first_flag_is_deleted():
+    history, cache = MemoryHistory(), DictCache()
+    client = _client(history=history, cache=cache)
+    _scan(client, _shop_mail("phishing"))
+    flagged = _scan(client, _shop_mail("legit")).get_json()
+    assert _flagged(flagged) and (flagged["verdict"], flagged["score"]) == ("phishing", 55)  # yet it makes no flag itself
+    del history.rows[0]
+    cache.items = {key: value for key, value in cache.items.items() if not key.startswith("flag:")}
+    assert not _flagged(_scan(client, _shop_mail("legit", 1)).get_json())
 
 
 def test_database_down_with_a_mark_still_flags_without_a_raise():
     cache = DictCache()
-    _scan(_client(cache=cache), _shop_mail("flag"))  # instance 1 writes the mark
+    _scan(_client(cache=cache), _shop_mail("phishing"))  # instance 1 writes the mark
     broken = BrokenHistory(fail_read=True, fail_write=True)
     body = _scan(_client(history=broken, cache=cache), _shop_mail("legit")).get_json()
     assert _flagged(body) and body["history_status"] == "ok" and body["raised_from"] is None
@@ -335,7 +364,7 @@ def test_database_down_without_a_mark_stays_cautious():
 def test_cache_down_goes_to_the_database(capsys):
     history = MemoryHistory()
     client = _client(history=history, cache=BrokenCache())
-    _scan(client, _shop_mail("flag"))
+    _scan(client, _shop_mail("phishing"))
     body = _scan(client, _shop_mail("legit")).get_json()
     assert _flagged(body) and body["history_status"] == "ok"
     assert '"event": "cache_failed"' in capsys.readouterr().out
@@ -343,24 +372,26 @@ def test_cache_down_goes_to_the_database(capsys):
 
 def test_an_email_never_flags_itself_through_its_mark():
     client = _client(cache=DictCache())
-    raw = _shop_mail("flag")
+    raw = _shop_mail("phishing")
     assert not _flagged(_scan(client, raw).get_json())
     assert not _flagged(_scan(client, raw).get_json())  # its own SHA-256 is in the mark
+    assert _flagged(_scan(client, _shop_mail("legit")).get_json())  # there is a mark, and it flags another email
 
 
 def test_a_new_rules_version_restores_the_mark_from_the_database():
     history, cache = MemoryHistory(), DictCache()
     old = create_app(history=history, cache=cache, auth=lambda: CREDS, rules_version="aaaaaaaaaaaa").test_client()
     new = create_app(history=history, cache=cache, auth=lambda: CREDS, rules_version="bbbbbbbbbbbb").test_client()
-    _scan(old, _shop_mail("flag"))
+    _scan(old, _shop_mail("phishing"))
     assert _flagged(_scan(new, _shop_mail("legit")).get_json())  # from the database
-    assert cache.items[f"flag:bbbbbbbbbbbb:{SHOP}"]  # and the mark is back for the new version
+    assert cache.items[f"flag:bbbbbbbbbbbb:{LOOKALIKE}"]  # and the mark is back for the new version
 
 
 def test_same_scans_give_the_same_verdicts_through_valkey_and_through_the_database_only():
     sequence = [
-        _shop_mail("legit"), _shop_mail("forged"), _shop_mail("legit", 1), _shop_mail("flag"), _shop_mail("legit", 2),
-        _shop_mail("flag"), _shop_mail("flag", 3), _shop_mail("legit"), make_email(text="Please reply within 24 hours.\n"),
+        _shop_mail("phishing", domain=SHOP), _shop_mail("phishing", domain=SHOP, dmarc=True), _shop_mail("legit", domain=SHOP),
+        _shop_mail("legit"), _shop_mail("phishing"), _shop_mail("legit", 2), _shop_mail("phishing"),
+        _shop_mail("phishing", 3, dmarc=True), _shop_mail("legit"), make_email(text="Please reply within 24 hours.\n"),
         *[(SAMPLES / name).read_bytes() for name in ("phishing_lookalike_sender.eml", "legit_receipt.eml", "phishing_lookalike_sender.eml")],
     ]  # fmt: skip
 
@@ -387,7 +418,7 @@ def test_an_entry_this_version_cannot_read_is_a_miss(capsys):
     body = _scan(client, raw).get_json()
     assert body["cached"] is False and body["verdict"] == "phishing" and body["indicators"]
     assert "static:" in json.dumps(list(cache.items)) and cache.items[key].get("findings")  # rewritten in the current format
-    cache.items[f"flag:{_rules_version(client)}:{SHOP}"] = {"not": "a list"}
+    cache.items[f"flag:{_rules_version(client)}:{LOOKALIKE}"] = {"not": "a list"}
     assert not _flagged(_scan(client, _shop_mail("legit")).get_json())
     events = [json.loads(line)["event"] for line in capsys.readouterr().out.splitlines()]
     assert events.count("cache_decode_failed") >= 2 and "cache_failed" not in events

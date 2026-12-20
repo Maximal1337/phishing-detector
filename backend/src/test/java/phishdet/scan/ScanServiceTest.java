@@ -73,7 +73,7 @@ class ScanServiceTest {
     @Test
     void scanReturnsTheResultAndRecordsOnlyTheAllowedColumns() {
         var store = memory();
-        var body = scan(service(store, new DictCache()), Emails.shop("flag"));
+        var body = scan(service(store, new DictCache()), Emails.shop("dmarc"));
         assertThat(body.path("verdict").asString()).isEqualTo("phishing");
         assertThat(body.path("cached").asBoolean()).isFalse();
         var row = store.latest(1).getFirst();
@@ -189,14 +189,50 @@ class ScanServiceTest {
         assertThat(cache.keys("flag:")).isEmpty(); // a mark never runs ahead of the database
     }
 
-    // test_forged_phishing_writes_no_mark
+    // test_phishing_from_an_ordinary_domain_writes_no_flag
     @Test
-    void forgedPhishingWritesNoMark() {
+    void phishingFromAnOrdinaryDomainWritesNoFlag() {
+        for (var kind : List.of("forged", "dmarc")) { // a DMARC pass in an uploaded file changes nothing
+            var store = memory();
+            var cache = new DictCache();
+            var service = service(store, cache);
+            var before = scan(service, Emails.shop("legit"));
+            assertThat(scan(service, Emails.shop(kind)).path("verdict").asString()).as(kind).isEqualTo("phishing");
+            assertThat(store.trustedFlagShas(Emails.SHOP, "b".repeat(64), 5)).as(kind).isEmpty();
+            assertThat(cache.keys("flag:")).as(kind).isEmpty();
+            var later = scan(service, Emails.shop("legit"));
+            assertThat(later.path("indicators")).as(kind).isEqualTo(before.path("indicators"));
+            assertThat(later.path("score")).as(kind).isEqualTo(before.path("score"));
+        }
+    }
+
+    // test_a_verdict_raised_by_an_outage_writes_no_flag: the history can't be read, but the row is recorded
+    @Test
+    void aVerdictRaisedByAnOutageWritesNoFlag() {
+        var store = new BrokenStore(true, false);
         var cache = new DictCache();
-        var service = service(memory(), cache);
-        assertThat(scan(service, Emails.shop("forged")).path("verdict").asString()).isEqualTo("phishing");
+        var service = service(store, cache);
+        var raised = scan(service, Emails.make("Shop <news@" + Emails.SHOP + ">", "lookalike", List.of(), "Hello.\n"));
+        assertThat(List.of(raised.path("verdict").asString(), raised.path("score").asInt(), raised.path("history_status").asString()))
+                .containsExactly("phishing", 35, "unavailable");
+        assertThat(store.delegate.trustedFlagShas(Emails.SHOP, "b".repeat(64), 5)).isEmpty();
         assertThat(cache.keys("flag:")).isEmpty();
-        assertThat(flagged(scan(service, Emails.shop("legit")))).isFalse();
+        assertThat(scan(service, Emails.shop("flag")).path("score").asInt()).isEqualTo(100); // phishing by its own score
+        assertThat(store.delegate.trustedFlagShas(Emails.SHOP, "b".repeat(64), 5)).hasSize(1);
+        assertThat(cache.keys("flag:")).hasSize(1);
+    }
+
+    // test_a_domain_is_clean_once_its_first_flag_is_deleted: a flagged scan is no flag itself
+    @Test
+    void aFlaggedScanMakesNoNewFlag() {
+        var store = memory();
+        var service = service(store, new DictCache());
+        var first = Emails.shop("flag");
+        scan(service, first);
+        var later = scan(service, Emails.make("Shop <news@" + Emails.SHOP + ">", "lookalike", List.of(), "Hello.\n"));
+        assertThat(flagged(later)).isTrue();
+        assertThat(later.path("verdict").asString()).isEqualTo("phishing"); // 35, and 30 for the flag
+        assertThat(store.trustedFlagShas(Emails.SHOP, "b".repeat(64), 5)).containsExactly(ScanService.sha256Hex(first));
     }
 
     // test_database_down_with_a_mark_still_flags_without_a_raise
@@ -250,6 +286,7 @@ class ScanServiceTest {
         var raw = Emails.shop("flag");
         assertThat(flagged(scan(service, raw))).isFalse();
         assertThat(flagged(scan(service, raw))).isFalse(); // its own SHA-256 is in the mark
+        assertThat(flagged(scan(service, Emails.shop("legit")))).isTrue(); // and the mark flags another email
     }
 
     // test_a_new_rules_version_restores_the_mark_from_the_database
@@ -266,7 +303,7 @@ class ScanServiceTest {
     // test_same_scans_give_the_same_verdicts_through_valkey_and_through_the_database_only
     @Test
     void sameScansGiveTheSameVerdictsThroughTheCacheAndThroughTheDatabaseOnly() {
-        var sequence = List.of(Emails.shop("legit"), Emails.shop("forged"), Emails.shop("legit", 1), Emails.shop("flag"),
+        var sequence = List.of(Emails.shop("legit"), Emails.shop("dmarc"), Emails.shop("legit", 1), Emails.shop("flag"),
                 Emails.shop("legit", 2), Emails.shop("flag"), Emails.shop("flag", 3), Emails.shop("legit"),
                 Emails.plain("Please reply within 24 hours.\n"));
         var withCache = verdicts(sequence, new DictCache());

@@ -31,7 +31,7 @@ import pytest
 
 from conftest import AUTH, KIND, RESULTS, SAMPLES, TARGET, assert_security_headers, request, scan_file, scan_text
 from helpers import make_email
-from scenarios import shop_mail
+from scenarios import LOOKALIKE, shop_mail
 
 FAULT = os.environ.get("FAULT")
 pytestmark = pytest.mark.skipif(not FAULT, reason="run by scripts/contract.sh with FAULT set")
@@ -151,7 +151,7 @@ def test_cache_down_gives_the_same_verdicts_quickly(name, verdict):
 @CACHE_PHASES
 def test_cache_down_the_history_still_flags_a_domain():
     # With no reputation mark to read, the flag must come from the database.
-    domain = f"shop-{FAULT.replace('_', '-')}-{RUN}.example"
+    domain = f"{FAULT.replace('_', '-')}-{RUN}.{LOOKALIKE}"
     assert not flagged(scan_with_the_cache_down(shop_mail("legit", 0, domain), "shop legit 0"))
     assert scan_with_the_cache_down(shop_mail("flag", 0, domain), "shop flag 0")["verdict"] == "phishing"
     later = scan_with_the_cache_down(shop_mail("legit", 1, domain), "shop legit 1")

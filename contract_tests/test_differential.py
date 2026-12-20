@@ -10,7 +10,7 @@ Allowed differences (allowed_differences.md) are applied only between a legacy a
 error page against the Java API's JSON error (1; the sequence meets one, the crash in the rules: 500 and
 {"error": "the analysis failed"}), and scanned_at, which is the time of each run.
 
-The record phase also checks every answer's security headers, and the cache: a run whose label ends in "nocache"
+The record phase also checks every answer's security headers, which steps the history flags, and the cache: a run whose label ends in "nocache"
 must never be served from the cache, and in a run with the cache the "repeat" steps must be.
 """
 
@@ -23,7 +23,7 @@ from datetime import datetime
 import pytest
 
 from conftest import KIND, RESULTS, SECURITY_HEADERS, request
-from scenarios import sequence
+from scenarios import FLAGGED_STEPS, sequence
 
 PHASE = os.environ.get("DIFF_PHASE")
 pytestmark = pytest.mark.skipif(not PHASE, reason="run by scripts/contract.sh with DIFF_PHASE set")
@@ -58,6 +58,7 @@ def test_record():
     print(f"recorded {len(steps)} steps for {label} ({KIND}); statuses {statuses}; {len(hits)} from the cache")
     assert history.status == 200 and len(history.json()["scans"]) == len(answered)
     assert not [s["step"] for s in steps if not s["security_headers"]], "answers without the security headers"
+    assert {s["step"] for s in answered if _flagged(s["json"])} == FLAGGED_STEPS
     if label.endswith("nocache"):
         assert not hits, "a run without CACHE_URL was served from a cache"
     else:

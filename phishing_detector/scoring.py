@@ -23,7 +23,7 @@ WEIGHTS: dict[str, int] = {
     "auth.spf_softfail": 5,
     "auth.dkim_fail": 10,
     "auth.dmarc_fail": 25,
-    "auth.dmarc_pass": 0,  # not suspicious; recorded because the history check trusts it
+    "auth.dmarc_pass": 0,  # not suspicious; shown in the result
     # Sender
     "sender.display_name_address": 15,  # tuned
     "sender.brand_mismatch": 30,  # tuned
@@ -122,7 +122,9 @@ def cautious_verdict(score: int) -> str:
 
     When the history can't be read, the scan still completes (fail-open), but
     the verdict is raised wherever the missing flag could have changed it. An
-    outage can then add extra "suspicious" results, never a new miss.
+    outage can then add extra "suspicious" and "phishing" results, also for a
+    domain that can't be flagged, never a new miss. A raised verdict makes no
+    flag (history.is_trusted_flag checks the score).
     """
     return verdict_for(min(MAX_SCORE, score + WEIGHTS["history.domain_flagged"]))
 

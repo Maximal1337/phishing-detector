@@ -25,7 +25,7 @@ import pytest
 
 import conftest
 from conftest import RULES_VERSION, multipart
-from scenarios import shop_mail
+from scenarios import LOOKALIKE, shop_mail
 
 pytestmark = pytest.mark.skipif(not os.environ.get("SHARED"), reason="run by scripts/contract.sh with SHARED set")
 
@@ -68,7 +68,7 @@ def drop_the_mark(domain: str) -> None:
 @pytest.mark.parametrize("through", ["the mark", "the database"])
 @pytest.mark.parametrize(("writer", "reader"), [(LEGACY, JAVA), (JAVA, LEGACY)], ids=["flask flags, java reads", "java flags, flask reads"])
 def test_a_trusted_flag_from_one_app_flags_the_domain_in_the_other(writer, reader, through):
-    domain = f"shop-{writer.hostname}-{through.split()[1]}-{RUN}.example"
+    domain = f"{writer.hostname}-{through.split()[1]}-{RUN}.{LOOKALIKE}"
     assert not flagged(scan(reader, shop_mail("legit", 1, domain)))
     assert scan(writer, shop_mail("flag", 0, domain))["verdict"] == "phishing"
     if through == "the database":

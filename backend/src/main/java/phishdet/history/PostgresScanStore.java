@@ -18,8 +18,8 @@ import tools.jackson.databind.json.JsonMapper;
  * <ul>
  * <li>the flags query repeats the partial index's predicate as literals, so the planner can use
  * {@code scans_trusted_flag_shas} also under generic plans (pgJDBC prepares on the server from the 5th execution);</li>
- * <li>{@code trusted} is a generated column (V1__scans.sql): the insert never writes it and reads it back, so the API
- * holds no copy of the poisoning rule;</li>
+ * <li>{@code trusted} is a generated column (V4__lookalike_flags_only.sql): the insert never writes it and reads it
+ * back, so no copy of the poisoning rule is needed here;</li>
  * <li>every statement autocommits; there is no transaction around a scan.</li>
  * </ul>
  * The API's login (phishdet_app) may only SELECT and INSERT here (V3__app_role.sql).

@@ -59,7 +59,7 @@ def check(parsed: ParsedEmail, notes: list[str]) -> list[Finding]:
         findings.append(
             Finding(
                 "auth.dmarc_pass",
-                "DMARC passed for the From domain (not suspicious; the history check trusts it)",
+                "DMARC passed for the From domain (not suspicious)",
                 (defang_domain(parsed.from_domain),) if parsed.from_domain else (),
             )
         )

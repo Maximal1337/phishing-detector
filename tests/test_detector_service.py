@@ -53,7 +53,7 @@ def test_healthz_and_version(client):
     assert client.get("/healthz").get_json() == {"status": "ok"}
     body = client.get("/internal/v1/version").get_json()
     assert body["rules_version"] == rules_version() and len(body["rules_version"]) == 12
-    assert body["trusted_signals"] == list(TRUSTED_SIGNALS) == ["auth.dmarc_pass", "sender.lookalike_domain"]
+    assert body["trusted_signals"] == list(TRUSTED_SIGNALS) == ["sender.lookalike_domain"]
     assert body["python"].startswith("3.")
 
 

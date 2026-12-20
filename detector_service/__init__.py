@@ -9,7 +9,8 @@
 
 It wraps the split the web app already uses: analyze_static() (what depends on the email alone, cacheable by its
 SHA-256) and finish() (the history check and the score, on every request). Python stays the only source of the rules,
-the weights, the thresholds and the poisoning rule (TRUSTED_SIGNALS); the API passes the JSON through untouched.
+the weights and the thresholds; the API passes the JSON through untouched. The poisoning rule is here and in the
+database's `trusted` column; "trusted_signals" is for the API's memory store and for a starting API of an older version.
 
 The service has no database, cache, secrets or network egress. Errors are {"error": code[, "error_class": name]} and
 never contain email content; log lines carry ids, codes, durations and class names only.
@@ -161,7 +162,7 @@ def create_app(*, rules_version: str | None = None) -> Flask:
             raise ApiError(400, "empty_input")
         try:
             static = analyze_static(raw)
-        except Exception as exc:  # e.g. the bracketed-host ValueError; kept for parity until the hardening task
+        except Exception as exc:  # e.g. the RecursionError of a mail nested too deeply
             return failed(exc)
         return jsonify(rules_version=rules_version, static=static.to_dict())
 

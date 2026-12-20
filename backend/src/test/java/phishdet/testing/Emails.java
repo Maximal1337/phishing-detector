@@ -28,17 +28,17 @@ public final class Emails {
     }
 
     /**
-     * legit: a plain mail from the shop; flag: phishing that passed DMARC for it (a trusted flag); forged: the same
-     * phishing without proof.
+     * legit: a plain mail from the shop; forged: phishing; dmarc: phishing with a DMARC pass for the shop, which proves
+     * nothing in an uploaded file; flag: phishing that the toy rules take for a lookalike's, so it flags the domain.
      */
     public static byte[] shop(String kind, int n) {
         if (kind.equals("legit")) {
             return make("Shop <news" + n + "@" + SHOP + ">", "Order " + n, List.of(), "Hello, order " + n + " has shipped.\n");
         }
-        var auth = kind.equals("flag") ? List.of("mx.example.org; spf=pass; dmarc=pass header.from=" + SHOP) : List.<String>of();
+        var auth = kind.equals("dmarc") ? List.of("mx.example.org; spf=pass; dmarc=pass header.from=" + SHOP) : List.<String>of();
         var text = "Dear customer, verify your account within 24 hours or it will be suspended: http://192.0.2." + (10 + n)
                 + "/login\n";
-        return make("Shop <billing" + n + "@" + SHOP + ">", "Account", auth, text);
+        return make("Shop <billing" + n + "@" + SHOP + ">", kind.equals("flag") ? "lookalike" : "Account", auth, text);
     }
 
     public static byte[] shop(String kind) {

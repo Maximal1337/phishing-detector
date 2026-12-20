@@ -4,7 +4,8 @@
 
 For each size it fills one table with synthetic rows (no email content): 10 % from a hot lookalike domain (every
 phishing row trusted, like a campaign), 10 % from a spoofed domain (phishing, never trusted), 80 % legitimate mail
-that passes DMARC (trusted, but not phishing) from 500 quiet domains, as in the load test. Both indexes exist, so each query uses the one it was written for:
+that passes DMARC (not trusted) from 500 quiet domains, as in the load test. Both indexes exist, so each query uses the
+one it was written for:
 
     before: count(*) with the jsonb rule        -> (sender_domain, verdict) on every row
     after:  the `trusted` column, ORDER BY email_sha256 LIMIT 5 -> partial index of the trusted phishing rows

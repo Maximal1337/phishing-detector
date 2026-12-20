@@ -13,7 +13,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The history check, read through positive domain marks in the cache; the database stays the source of truth. A port of
- * webapp/storage.py ReputationHistory (:233-286):
+ * webapp/storage.py ReputationHistory:
  * <ul>
  * <li>a mark is written only after the scan row is committed, and only for a flag that passes the poisoning rule;</li>
  * <li>only "flagged" is cached, never "not flagged"; after a miss that finds flags, the mark is restored;</li>

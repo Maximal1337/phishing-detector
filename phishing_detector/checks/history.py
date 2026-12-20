@@ -1,9 +1,10 @@
 """History of earlier scans: was this sender domain flagged before?
 
 Poisoning-safe: an earlier phishing verdict counts against a domain only if
-that email proved it came from the domain (DMARC passed for it) or the domain
-itself is a lookalike. Otherwise anyone could put "From: examplebank.test" on
-a phishing mail and make the real bank's later mail look suspicious.
+the domain itself is a lookalike. An uploaded file doesn't prove who sent it,
+also when it says that DMARC passed. Otherwise anyone could put
+"From: examplebank.test" on a phishing mail and make the real bank's later
+mail look suspicious.
 """
 
 from __future__ import annotations
@@ -14,12 +15,29 @@ from ..models import Finding, Result
 from .common import defang_domain
 
 SIGNALS = ("history.domain_flagged",)
-TRUSTED_SIGNALS = ("auth.dmarc_pass", "sender.lookalike_domain")
+TRUSTED_SIGNALS = ("sender.lookalike_domain",)
+FLAG_SCORE = 50  # scoring.PHISHING_AT, which can't be imported here (scoring imports this module)
+
+
+def is_trusted_flag(row: dict) -> bool:
+    """A scan that counts against its sender domain in later scans.
+
+    The score is checked besides the verdict: while the history can't be read, the verdict is raised to phishing from
+    30 points on. A scan that was itself flagged by the history doesn't count, or one flag would keep making new ones.
+    """
+    ids = {signal["id"] for signal in row["signals"]}
+    return (
+        row["verdict"] == "phishing"
+        and bool(row["sender_domain"])
+        and row["score"] >= FLAG_SCORE
+        and not ids.isdisjoint(TRUSTED_SIGNALS)
+        and "history.domain_flagged" not in ids
+    )
 
 
 class HistoryStore(Protocol):
     def count_trusted_flags(self, sender_domain: str, exclude_sha256: str) -> int:
-        """Earlier phishing scans of other emails from this domain that carry a TRUSTED_SIGNALS id."""
+        """Earlier scans of other emails from this domain that is_trusted_flag accepts."""
         ...
 
 
@@ -35,6 +53,7 @@ class InMemoryHistory:
                 "email_sha256": result.email_sha256,
                 "sender_domain": result.sender_domain,
                 "verdict": result.verdict,
+                "score": result.score,
                 "signals": result.signals(),
             }
         )
@@ -43,10 +62,7 @@ class InMemoryHistory:
         return sum(
             1
             for row in self.rows
-            if row["sender_domain"] == sender_domain
-            and row["verdict"] == "phishing"
-            and row["email_sha256"] != exclude_sha256
-            and any(signal["id"] in TRUSTED_SIGNALS for signal in row["signals"])
+            if row["sender_domain"] == sender_domain and row["email_sha256"] != exclude_sha256 and is_trusted_flag(row)
         )
 
 
