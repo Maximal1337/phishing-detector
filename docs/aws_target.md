@@ -3,8 +3,8 @@
 # The AWS target for the triage service
 
 The triage service tells whether an uploaded email is likely phishing: a Spring Boot API with a React UI, and a Python
-detector. This page shows how it would run on AWS. The code is in `infra/`; `terraform/` is the older setup. No command
-below has been run.
+detector. This page shows how it would run on AWS. The code is in `infra/`; the stacks of the submitted version are at
+the tag `submission`. No command below has been run.
 
 ```mermaid
 flowchart LR

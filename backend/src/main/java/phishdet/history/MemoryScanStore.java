@@ -11,8 +11,8 @@ import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
- * History in a list: local runs without a database (lost on restart) and the unit tests' fake. A port of
- * webapp/storage.py MemoryHistory, with the same cap and the same poisoning rule.
+ * History in a list: local runs without a database (lost on restart) and the unit tests' fake, with the same cap and
+ * the same poisoning rule as the database.
  *
  * <p>The trusted signal ids come from the detector ({@code /internal/v1/version}). The rest of the poisoning rule (the
  * score and the history's own signal) is repeated here: its only copy in Java, for runs without a database. With one,

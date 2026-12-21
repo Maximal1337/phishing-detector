@@ -1,4 +1,4 @@
-// The UI never turns server data into HTML, code or links (a port of tests/test_webapp.py:152-158).
+// The UI never turns server data into HTML, code or links.
 // Every source file except the tests is read as text and searched for the APIs that would allow it. Navigation uses
 // react-router's NavLink with a fixed `to=`, so no source needs `href=` or `src=` at all.
 const sources = import.meta.glob<string>(["./**/*.{ts,tsx}", "!./**/*.test.{ts,tsx}"], {

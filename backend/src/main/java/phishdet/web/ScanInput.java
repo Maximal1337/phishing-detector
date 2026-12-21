@@ -20,7 +20,7 @@ public final class ScanInput {
     /** Werkzeug's max_form_memory_size: a multipart text field may hold at most this many bytes. */
     public static final int MAX_TEXT_FIELD_BYTES = 500_000;
 
-    /** At most this many multipart parts; the 11th is a 413 (difference 5: Werkzeug's default allows 1,000). */
+    /** At most this many multipart parts; the 11th is a 413 (Werkzeug's default allows 1,000). */
     public static final int MAX_FORM_PARTS = 10;
 
     private ScanInput() {
@@ -37,7 +37,7 @@ public final class ScanInput {
     }
 
     /**
-     * The bytes the Flask app scans from a multipart form (webapp/__init__.py:168-169): the first "email" file if its
+     * The bytes scanned from a multipart form: the first "email" file if its
      * file name isn't empty (a FileStorage with an empty name is false in Python,
      * werkzeug 3.1.9 datastructures/file_storage.py:145-146), otherwise the first "text" field encoded as UTF-8,
      * otherwise nothing.

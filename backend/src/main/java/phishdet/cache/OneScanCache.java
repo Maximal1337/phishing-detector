@@ -9,9 +9,9 @@ import java.io.Serial;
  * would be about 5 s, and a scan must finish in under 5 s while the cache is down. An unreadable entry
  * (CacheDecodeException) is not a failure of the cache and skips nothing.
  *
- * <p>Today's app tries every call (difference 16 in contract_tests/allowed_differences.md). So a scan logs at most one
- * cache_failed line, and after a transient error the scan doesn't read the reputation mark: if the database fails in
- * the same scan, the history is reported unavailable, where today's app could still flag the domain from the mark.
+ * <p>So a scan logs at most one cache_failed line, and after a transient error the scan doesn't read the reputation
+ * mark: if the database fails in the same scan, the history is reported unavailable, though the mark might have
+ * flagged the domain.
  */
 public final class OneScanCache implements Cache {
 

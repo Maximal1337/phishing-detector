@@ -10,8 +10,8 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Reads an Authorization header exactly as today's app does (webapp/__init__.py:235-246), which differs from Spring
- * Security's own Basic parsing in ways the contract suite pins:
+ * Reads an Authorization header by these rules, which differ from Spring Security's own Basic parsing in ways the
+ * contract suite pins:
  * <ul>
  * <li>the scheme is the text before the first space, compared without case ("basic", "BASIC");</li>
  * <li>the rest is strict base64: only the alphabet, padding required, nothing after it, no extra spaces

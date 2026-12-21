@@ -20,8 +20,8 @@ import phishdet.scan.ScanService;
 import phishdet.web.multipart.ClientDisconnected;
 
 /**
- * Every error body the app writes is {"error": "..."}: 404, 405 and 500 too, which are Werkzeug HTML pages today
- * (difference 1). No body ever repeats an exception's message.
+ * Every error body the app writes is {"error": "..."}: 404, 405 and 500 too, never a server's HTML page. No body ever
+ * repeats an exception's message.
  */
 @RestControllerAdvice
 public class ApiErrors {

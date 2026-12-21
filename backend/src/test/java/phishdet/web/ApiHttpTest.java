@@ -37,8 +37,8 @@ import phishdet.testing.RawHttp.Framing;
 
 /**
  * The API over HTTP on a real Tomcat, with the fake detector, the memory store and no cache: auth, headers, request ids,
- * errors, input paths, size limits and log lines (tests/test_webapp.py:71-158 and the contract cases that need no
- * compose stack). The contract suite repeats the public part against the Spring Boot image in compose.
+ * errors, input paths, size limits and log lines (the contract cases that need no compose stack). The contract suite
+ * repeats the public part against the Spring Boot image in compose.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ApiHttpTest {
@@ -164,7 +164,7 @@ class ApiHttpTest {
     @Test
     void unknownPathsAre404AfterAuthAndWrongMethods405() {
         assertJsonError(http().get("/no/such/path"), 404);
-        assertJsonError(http().get("/static/app.js"), 404); // difference 10
+        assertJsonError(http().get("/static/app.js"), 404); // the old UI's files are gone
         assertJsonError(http().get("/assets/missing.js"), 404);
         for (var method : List.of("GET", "POST", "DELETE", "OPTIONS")) { // /error is only the container's error page
             var error = http().send(method, "/error", new byte[0], Map.of("Authorization", Http.AUTH));
@@ -179,7 +179,7 @@ class ApiHttpTest {
     }
 
     @Test
-    void traceIs405BeforeAuth() { // difference 20: Tomcat refuses TRACE before any filter runs, so before auth
+    void traceIs405BeforeAuth() { // Tomcat refuses TRACE before any filter runs, so before auth
         for (var headers : List.of(Map.<String, String>of(), Map.of("Authorization", Http.AUTH))) {
             var answer = raw().send("TRACE", "/api/version", headers, Body.of(new byte[0]), Framing.CONTENT_LENGTH);
             assertJsonError(answer, 405, "method not allowed");
@@ -198,7 +198,7 @@ class ApiHttpTest {
     // --- request ids ----------------------------------------------------------------------------------------------------
 
     @Test
-    void requestIdsAreEchoedOnlyWhenValid() { // difference 6
+    void requestIdsAreEchoedOnlyWhenValid() {
         assertThat(http().get("/api/version", Map.of("Authorization", Http.AUTH, "X-Request-Id", "abc.DEF_1-2"))
                 .header("X-Request-Id")).isEqualTo("abc.DEF_1-2");
         assertThat(http().get("/api/version", Map.of("Authorization", Http.AUTH, "X-Request-Id", "bad id!"))
@@ -337,7 +337,7 @@ class ApiHttpTest {
         assertThat(http().scanText("é".repeat(250_000)).status()).isEqualTo(200);
         var response = http().scanText("y".repeat(500_001));
         assertJsonError(response, 413);
-        assertThat(response.json().path("error").asString()).isEqualTo(Requests.TEXT_TOO_LARGE); // difference 4
+        assertThat(response.json().path("error").asString()).isEqualTo(Requests.TEXT_TOO_LARGE);
     }
 
     @Test
@@ -366,10 +366,10 @@ class ApiHttpTest {
         var tooLong = Http.multipartBody(List.of(new Part("text", "y".repeat(500_001).getBytes(StandardCharsets.UTF_8), null)), boundary);
         var refused = raw().send("POST", "/api/scan", authAnd(type), Body.of(tooLong), Framing.CHUNKED);
         assertThat(refused.status()).isEqualTo(413);
-        assertThat(refused.json().path("error").asString()).isEqualTo(Requests.TEXT_TOO_LARGE); // difference 4
+        assertThat(refused.json().path("error").asString()).isEqualTo(Requests.TEXT_TOO_LARGE);
     }
 
-    /** Difference 22: Flask (Werkzeug's LimitedStream) scans the first 1,048,576 bytes of a longer body instead. */
+    /** Refused whole, not cut to its first 1,048,576 bytes and scanned as Werkzeug's LimitedStream would. */
     @Test
     void aChunkedUrlencodedBodyOver1MiBIsRefused() {
         for (int length : List.of(1_048_575, 1_048_576)) {
@@ -411,7 +411,7 @@ class ApiHttpTest {
         }
         var anonymous = raw().answerBeforeBody("POST", "/api/scan", Map.of("Content-Type", FORM), urlencoded(2 * RawHttp.MIB),
                 Framing.CONTENT_LENGTH);
-        assertThat(anonymous.status()).isEqualTo(401); // auth first, as today
+        assertThat(anonymous.status()).isEqualTo(401); // auth first
     }
 
     @Test
@@ -436,7 +436,7 @@ class ApiHttpTest {
     }
 
     @Test
-    void moreThanTenPartsIs413() { // difference 5
+    void moreThanTenPartsIs413() {
         var parts = new ArrayList<Part>();
         for (int i = 0; i < 11; i++) {
             parts.add(new Part("p" + i, "v".getBytes(StandardCharsets.UTF_8), null));
@@ -448,7 +448,7 @@ class ApiHttpTest {
     // --- cross-site writes, detector failures ------------------------------------------------------------------------------
 
     @Test
-    void crossSitePostsAreRefused() { // difference 7
+    void crossSitePostsAreRefused() {
         for (var headers : List.of(Map.of("Sec-Fetch-Site", "cross-site"), Map.of("Sec-Fetch-Site", "same-site"),
                 Map.of("Origin", "http://evil.example.test"))) {
             var response = http().multipart(List.of(new Part("text", "hello".getBytes(StandardCharsets.UTF_8), null)), headers);
@@ -496,7 +496,7 @@ class ApiHttpTest {
         assertThat(http().get("/api/history?limit=0").json().path("scans").size()).isEqualTo(20);
         assertThat(http().get("/api/history?limit=-3").json().path("scans").size()).isEqualTo(1);
         assertThat(http().get("/api/history?limit=7").json().path("scans").size()).isEqualTo(7);
-        assertThat(http().get("/api/history?limit=%207").json().path("scans").size()).isEqualTo(20); // difference 13
+        assertThat(http().get("/api/history?limit=%207").json().path("scans").size()).isEqualTo(20); // ASCII digits only
         // Read from the raw query as Werkzeug reads it: a bad escape stays text, int() fails, 20 (Tomcat's
         // getParameter would throw on it, anywhere in the query: a 500). Sent raw: java.net.URI refuses these.
         assertThat(historySize("?limit=%G")).isEqualTo(20);
@@ -504,7 +504,7 @@ class ApiHttpTest {
         assertThat(historySize("?limit=%FF")).isEqualTo(20);
         assertThat(historySize("?limit=%37")).isEqualTo(7);
         assertThat(historySize("?limit=7&limit=8")).isEqualTo(7);
-        assertThat(historySize("?limit=+7")).isEqualTo(20); // '+' is a space: difference 13
+        assertThat(historySize("?limit=+7")).isEqualTo(20); // '+' is a space
         assertThat(historySize("?limit")).isEqualTo(20);
     }
 

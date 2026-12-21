@@ -33,7 +33,7 @@ import phishdet.web.multipart.MultipartForm;
 import phishdet.web.multipart.OptionsHeader;
 import phishdet.web.multipart.TooLarge;
 
-/** The frozen public API: POST /api/scan, GET /api/history, GET /api/version (webapp/__init__.py:154-230). */
+/** The frozen public API: POST /api/scan, GET /api/history, GET /api/version. */
 @RestController
 @Profile("!migrate")
 public class ScanController {
@@ -78,7 +78,7 @@ public class ScanController {
                         RequestSizeLimitFilter.MAX_BODY_BYTES);
                 form = FORM_PARSER.parse(stream, mimetype, contentType.options());
             } catch (TooLarge tooLarge) {
-                // A "text" field over 500,000 bytes gets its own message (difference 4); every other limit is Flask's.
+                // A "text" field over 500,000 bytes gets its own message; every other limit has the upload's.
                 boolean pastedText = tooLarge.reason() == TooLarge.Reason.FIELD && "text".equals(tooLarge.field());
                 return error(HttpStatus.CONTENT_TOO_LARGE, pastedText ? Requests.TEXT_TOO_LARGE : Requests.UPLOAD_TOO_LARGE);
             }
@@ -94,7 +94,7 @@ public class ScanController {
                 // (werkzeug 3.1.9 wsgi.py:573-575, 499-515).
                 throw new ClientDisconnected(readError);
             }
-            if (body.length > RequestSizeLimitFilter.MAX_BODY_BYTES) { // Flask scans the first 1 MiB (difference 22)
+            if (body.length > RequestSizeLimitFilter.MAX_BODY_BYTES) { // refused whole, not cut to its first MiB
                 return error(HttpStatus.CONTENT_TOO_LARGE, Requests.UPLOAD_TOO_LARGE);
             }
             raw = ScanInput.urlencodedField(body, "text").orElse("").getBytes(StandardCharsets.UTF_8);
@@ -152,7 +152,7 @@ public class ScanController {
 
     /**
      * request.args.get("limit", 20, type=int), then "or 20" and the bounds 1..100. Only plain ASCII digits with an
-     * optional sign are read; Python's int() also takes spaces, underscores and other digits (difference 13).
+     * optional sign are read; Python's int() also takes spaces, underscores and other digits.
      */
     static int limit(String given) {
         if (given == null || !ASCII_INTEGER.matcher(given).matches()) {

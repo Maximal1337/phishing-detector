@@ -19,7 +19,7 @@ import phishdet.log.EventLog;
 import phishdet.web.Requests;
 
 /**
- * The Basic-auth step of the security chain, in today's order (webapp/__init__.py:119-133): {@code /healthz} by exact
+ * The Basic-auth step of the security chain: {@code /healthz} by exact
  * path needs nothing; for every other path, known or not, the credentials source is asked first (a failure is a
  * fail-closed 503), then the header is checked, so 401 comes before 404 and 405.
  *
@@ -56,7 +56,7 @@ public final class BasicAuthFilter extends OncePerRequestFilter {
             return;
         }
         var context = SecurityContextHolder.getContextHolderStrategy();
-        if (expected.isEmpty()) { // local runs without credentials: everything is open, as today
+        if (expected.isEmpty()) { // local runs without credentials: everything is open
             context.getContext().setAuthentication(
                     UsernamePasswordAuthenticationToken.authenticated("auth-disabled", null, List.of()));
             chain.doFilter(request, response);

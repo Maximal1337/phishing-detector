@@ -12,8 +12,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The history check, read through positive domain marks in the cache; the database stays the source of truth. A port of
- * webapp/storage.py ReputationHistory:
+ * The history check, read through positive domain marks in the cache; the database stays the source of truth:
  * <ul>
  * <li>a mark is written only after the scan row is committed, and only for a flag that passes the poisoning rule;</li>
  * <li>only "flagged" is cached, never "not flagged"; after a miss that finds flags, the mark is restored;</li>
@@ -21,7 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
  * database failure propagates and the scan reports the history as unavailable;</li>
  * <li>if the cache fails, everything goes to the database.</li>
  * </ul>
- * The count differs by path, as today: from the mark it counts SHA-256s, from the database it counts rows.
+ * The count differs by path: from the mark it counts SHA-256s, from the database it counts rows.
  */
 public final class ReputationHistory {
 
@@ -43,8 +42,8 @@ public final class ReputationHistory {
     }
 
     /**
-     * Earlier trusted flags of this domain by other emails: from the mark, every other SHA-256 in it (both apps write
-     * at most five, but a longer list is counted whole, as today); from the database, at most five rows.
+     * Earlier trusted flags of this domain by other emails: from the mark, every other SHA-256 in it (the API writes
+     * at most five, but a longer list is counted whole); from the database, at most five rows.
      *
      * @throws RuntimeException when the mark has none and the database fails
      */
@@ -81,7 +80,7 @@ public final class ReputationHistory {
 
     /**
      * The SHA-256s in the mark; empty if there is none, the cache fails or the entry can't be read. A mark is a JSON
-     * list of 64-character strings, of any length as webapp/storage.py reads it (both apps write at most FLAG_SHAS);
+     * list of 64-character strings, of any length (the API writes at most FLAG_SHAS);
      * anything else is unreadable.
      */
     private List<String> mark(String senderDomain) {

@@ -17,14 +17,15 @@ import phishdet.migrate.migrations.V2__TrustedFlagIndex;
 /**
  * The one-shot schema job (profile {@code migrate}, the compose service {@code migrate}). It connects as the schema
  * owner (DB_MIGRATION_USER / DB_MIGRATION_PASSWORD), runs the Flyway migrations, logs {@code schema_migrated} and
- * exits; the API itself never runs DDL, which removes today's lock race between instances starting at once.
+ * exits; the API itself never runs DDL, so instances that start at once never race for the schema lock.
  *
  * <ul>
- * <li>baselineOnMigrate with baseline 0: a database made by today's Python migrate() has no Flyway history, so it is
- * baselined below V1. V1 and V2 then change nothing (each is idempotent); V3 adds the API's role and its rights, and V4
- * gives the {@code trusted} column the current rule (on such a database the same one, so only a rewrite).</li>
+ * <li>baselineOnMigrate with baseline 0: a database made by the submitted Python app's migrate() has no Flyway history,
+ * so it is baselined below V1. V1 and V2 then change nothing (each is idempotent); V3 adds the API's role and its
+ * rights, and V4 gives the {@code trusted} column the current rule (on such a database the same one, so only a
+ * rewrite).</li>
  * <li>flyway.postgresql.transactional.lock=false: Flyway takes a session-level advisory lock by polling
- * pg_try_advisory_lock, the same fix as webapp/storage.py _take_migration_lock, so a waiting job holds no snapshot that
+ * pg_try_advisory_lock, so a waiting job holds no snapshot that
  * CREATE INDEX CONCURRENTLY in the running job would wait for.</li>
  * </ul>
  */
@@ -66,7 +67,7 @@ public class MigrationRunner implements ApplicationRunner {
                 .javaMigrations(new V2__TrustedFlagIndex()) // registered here, not scanned
                 .baselineOnMigrate(true) // a database made by Python's migrate() has no Flyway history yet
                 .baselineVersion("0") // below V1, so V1-V4 all run on such a database
-                .connectRetries(10) // the database may still be starting (as webapp/storage.py create_schema retries)
+                .connectRetries(10) // the database may still be starting
                 .lockRetryCount(120) // polls once a second: another migrate job may hold the lock for a while
                 .cleanDisabled(true) // "flyway clean" drops everything: this job can never do it
                 .failOnMissingLocations(true) // a jar without the SQL migrations fails instead of migrating nothing

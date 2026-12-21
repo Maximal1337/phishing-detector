@@ -41,7 +41,7 @@ resource "aws_db_parameter_group" "postgres" {
   }
 
   # Log statements slower than 500 ms. Bind values are logged too (log_parameter_max_length is the default, -1): an
-  # email's SHA-256, the sender domain and signal ids, never email content (README).
+  # email's SHA-256, the sender domain and signal ids, never email content (the scans table holds nothing else).
   parameter {
     name  = "log_min_duration_statement"
     value = "500"
@@ -58,7 +58,7 @@ resource "aws_cloudwatch_log_group" "rds" {
 resource "aws_db_instance" "main" {
   #checkov:skip=CKV_AWS_161:The app signs in with passwords from Secrets Manager; an IAM token needs a task role, and no task has one.
   #checkov:skip=CKV_AWS_118:The alarms use the one-minute CloudWatch metrics; enhanced monitoring adds a role and a log group.
-  #checkov:skip=CKV_AWS_353:Not needed to run the service; CloudWatch Database Insights is one way to find the cause of the stalls under load described in README.md.
+  #checkov:skip=CKV_AWS_353:Not needed to run the service; CloudWatch Database Insights is one way to find the cause of the ANALYZE stalls the submitted version showed under load (README.md).
   identifier     = local.db_identifier
   engine         = "postgres"
   engine_version = "18" # RDS picks a recent minor and installs later ones in the maintenance window

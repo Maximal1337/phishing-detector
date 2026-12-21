@@ -13,8 +13,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * History in the {@code scans} table, through JdbcClient. The statements are webapp/storage.py's, word for word, with
- * {@code ?} placeholders:
+ * History in the {@code scans} table, through JdbcClient, with {@code ?} placeholders:
  * <ul>
  * <li>the flags query repeats the partial index's predicate as literals, so the planner can use
  * {@code scans_trusted_flag_shas} also under generic plans (pgJDBC prepares on the server from the 5th execution);</li>

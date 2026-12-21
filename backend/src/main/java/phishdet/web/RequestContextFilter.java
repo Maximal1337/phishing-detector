@@ -19,13 +19,12 @@ import phishdet.log.EventLog;
  * The outermost of the API's filters (config/WebConfig). Not Spring's own
  * {@code org.springframework.web.filter.RequestContextFilter}, which Spring Boot also registers. It
  * <ul>
- * <li>sets today's four security headers (webapp/__init__.py:37-42) and X-Request-Id before anything else runs, so
+ * <li>sets the four security headers and X-Request-Id before anything else runs, so
  * 401, 403, 404, 405, 413 and 5xx carry them too;</li>
  * <li>keeps a caller's X-Request-Id only if it matches {@code ^[A-Za-z0-9._-]{1,64}$}, and otherwise makes a new
- * 32-hex id like uuid4().hex (difference 6);</li>
- * <li>refuses a request with more than one Content-Type header with 400, before auth, as gunicorn does;</li>
- * <li>times the request and writes its "request" log line; a 200 on /healthz isn't logged
- * (webapp/__init__.py:139-140);</li>
+ * 32-hex id like uuid4().hex;</li>
+ * <li>refuses a request with more than one Content-Type header with 400, before auth;</li>
+ * <li>times the request and writes its "request" log line; a 200 on /healthz isn't logged;</li>
  * <li>turns an exception nothing else handled into a JSON 500 and an {@code unhandled_error} line.</li>
  * </ul>
  */

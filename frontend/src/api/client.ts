@@ -29,7 +29,7 @@ export function newRequestId(): string {
 }
 
 /**
- * The error text, as the old UI showed it (webapp/static/app.js): the server's message; "Error <status>" for JSON
+ * The error text: the server's message; "Error <status>" for JSON
  * without one; "The request failed." for a body that isn't JSON, such as a proxy's HTML error page.
  */
 async function failure(response: Response): Promise<ApiError> {

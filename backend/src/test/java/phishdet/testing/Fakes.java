@@ -8,7 +8,7 @@ import phishdet.cache.Cache;
 import phishdet.history.MemoryScanStore;
 import phishdet.history.ScanStore;
 
-/** The fakes of tests/test_webapp.py:27-59, for the Java pipeline. */
+/** Fakes of the store and the cache, for the Java pipeline. */
 public final class Fakes {
 
     private Fakes() {

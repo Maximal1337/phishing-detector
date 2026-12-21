@@ -29,8 +29,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The scan pipeline against the fake detector, one test per behaviour of tests/test_webapp.py (each test names the
- * Python test it ports), plus the redo and failure rules of the detector's internal API.
+ * The scan pipeline against the fake detector, one test per behaviour of the submitted Flask app's own tests (each
+ * test here has the name of the one it ports), plus the redo and failure rules of the detector's internal API.
  */
 class ScanServiceTest {
 
@@ -266,7 +266,7 @@ class ScanServiceTest {
     }
 
     @Test
-    void aForeignMarkOfMoreThanFiveShasIsCountedWhole() { // as webapp/storage.py counts any list
+    void aForeignMarkOfMoreThanFiveShasIsCountedWhole() { // a list of any length counts
         var cache = new DictCache();
         var shas = new ArrayList<String>();
         for (char c = 'a'; c <= 'g'; c++) {

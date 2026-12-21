@@ -5,9 +5,8 @@ import java.util.Optional;
 import phishdet.config.Env;
 
 /**
- * Settings that phase 1 doesn't support make the API refuse to start (difference 11). Today's app reads the Basic-auth
- * and database credentials from Secrets Manager when these are set (webapp/credentials.py); the Java API gets that
- * provider with the AWS track, and until then it must not silently fall back to environment variables.
+ * Settings the API doesn't support make it refuse to start: AUTH_SECRET_ARN and DB_SECRET_ARN name credentials in
+ * Secrets Manager, which the API can't read yet, and it must not silently fall back to environment variables instead.
  */
 public final class StartupGuard {
 

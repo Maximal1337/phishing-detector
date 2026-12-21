@@ -22,9 +22,9 @@ import phishdet.security.OperatorCredentials;
 import phishdet.security.SharedAccountAuthProvider;
 
 /**
- * One stateless filter chain. Only the Basic check of today's app is kept; everything Spring Security would
+ * One stateless filter chain. Only the Basic check is kept; everything Spring Security would
  * add on its own is off: sessions, the request cache, form login, logout, CSRF tokens (there are no cookies) and its
- * header writer (RequestContextFilter sets today's four security headers on every response).
+ * header writer (RequestContextFilter sets the four security headers on every response).
  */
 @Configuration
 @Profile("!migrate")
@@ -60,7 +60,7 @@ public class SecurityConfig {
                 .build();
     }
 
-    /** At start, as today: say when auth is off, or when the credentials source already fails. */
+    /** At start: say when auth is off, or when the credentials source already fails. */
     @Bean
     ApplicationRunner authStartupCheck(OperatorCredentials credentials) {
         return (ApplicationArguments args) -> {

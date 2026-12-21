@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# CI job "images", and scripts/ci_local.sh: build one image, check that its own user is 10001 (EC2 passes no --user),
-# and start it with the EC2 flags (read-only root, /tmp in memory, no capabilities, no privilege gain) and with no
-# database, cache or detector. /healthz must answer exactly {"status":"ok"} and Docker's health status must become
+# CI job "images", and scripts/ci_local.sh: build one image, check that its own user is 10001, and start it with the
+# hardening flags (read-only root, /tmp in memory, no capabilities, no privilege gain) and with no database, cache or
+# detector. /healthz must answer exactly {"status":"ok"} and Docker's health status must become
 # healthy.
 #
 #   scripts/ci_image_check.sh <name> <dockerfile> <container port>     (HOST_PORT overrides the published port)
@@ -18,7 +18,7 @@ container="phishdet-ci-$name"
 
 docker build --platform linux/amd64 --provenance=false --sbom=false --build-arg APP_VERSION=ci -f "$dockerfile" -t "$image" .
 
-# EC2 runs the image with no --user, so an image that lost its USER line would run as root there.
+# A plain `docker run` passes no --user, so an image that lost its USER line would run as root there.
 user=$(docker image inspect -f '{{.Config.User}}' "$image")
 if [[ $user != 10001 ]]; then
     echo "$name: the image's user is '$user', not 10001" >&2

@@ -5,7 +5,7 @@ variable "region" {
 }
 
 variable "name_prefix" {
-  description = "Start of every resource name; differs from terraform/'s default, so both can live in one account."
+  description = "Start of every resource name; differs from the submitted stacks' default, so both can live in one account."
   type        = string
   default     = "triage"
 

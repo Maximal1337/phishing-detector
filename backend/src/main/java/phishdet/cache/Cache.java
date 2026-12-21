@@ -1,7 +1,7 @@
 package phishdet.cache;
 
 /**
- * The result cache (webapp/storage.py ValkeyCache and NoCache). Values are JSON text; keys and values are UTF-8 on the
+ * The result cache (Valkey, or none). Values are JSON text; keys and values are UTF-8 on the
  * wire, so a Unicode sender domain gives the same key bytes redis-py writes. Two kinds of keys:
  * <pre>
  * static:&lt;rules version&gt;:&lt;sha256&gt;  the email's own analysis (no history, no score), 1 hour

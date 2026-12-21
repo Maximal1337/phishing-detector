@@ -3,7 +3,7 @@ package phishdet.testing;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-/** Synthetic emails, as tests/helpers.py make_email builds them, and the "shop" mails of tests/test_webapp.py. */
+/** Synthetic emails, as tests/helpers.py make_email builds them, and the "shop" mails of the scan sequence. */
 public final class Emails {
 
     public static final String SHOP = "shop.example.net";

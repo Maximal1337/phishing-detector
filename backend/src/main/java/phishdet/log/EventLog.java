@@ -11,9 +11,8 @@ import java.util.function.Consumer;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The app's events as JSON lines on stdout, one whole line per write (a port of webapp/__init__.py:log_event). The
- * CloudWatch metric filters and saved queries match on {@code event} and {@code path}; {@code ts} and {@code level} are
- * added on every line (difference 12).
+ * The app's events as JSON lines on stdout, one whole line per write. The CloudWatch metric filters and saved queries
+ * match on {@code event} and {@code path}; {@code ts} and {@code level} are added on every line.
  *
  * <p>Callers pass ids, counts, statuses and class names only, never email content, addresses or database hosts.
  */

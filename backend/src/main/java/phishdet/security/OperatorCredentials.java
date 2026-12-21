@@ -7,7 +7,7 @@ import java.util.Optional;
  * ({@link EnvOperatorCredentials}); the Secrets Manager provider of the AWS track implements this too.
  *
  * <p>{@link #current()} is asked on every request, so a rotated secret is picked up. A source that throws makes the
- * request fail closed with 503 (webapp/__init__.py:126-130).
+ * request fail closed with 503.
  */
 public interface OperatorCredentials {
 

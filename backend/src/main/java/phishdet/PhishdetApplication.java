@@ -18,8 +18,7 @@ import phishdet.config.Env;
 import phishdet.log.EventLog;
 
 /**
- * The triage API, phase 1: the web app of {@code main} (webapp/) ported to Spring Boot, with the Python detector as an
- * internal service.
+ * The triage API: the scan, history and version endpoints and the UI, with the Python detector as an internal service.
  *
  * <p>Two ways to start the same image: without arguments it serves the API on port 8000; with
  * {@code --spring.profiles.active=migrate} it runs the Flyway migrations as the schema owner and exits (the one-shot

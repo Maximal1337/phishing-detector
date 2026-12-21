@@ -14,7 +14,7 @@ import org.springframework.security.core.Authentication;
 /**
  * Checks Basic credentials against the one shared operator account. Both the user name and the password are compared,
  * always both, in constant time over SHA-256 digests of their UTF-8 bytes, so neither timing nor length tells which
- * part was wrong (webapp/__init__.py:243-246).
+ * part was wrong.
  *
  * <p>It never asks the credentials source itself. BasicAuthFilter reads the source once per request, inside its
  * fail-closed guard, and passes the expected credentials in the {@link Attempt}. A second read here could fail on its

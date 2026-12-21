@@ -23,15 +23,13 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * One scan, step by step as today's POST /api/scan does it (webapp/__init__.py:166-208). It has no HTTP types, so a
- * queue consumer can call it in a later phase.
+ * One scan, step by step, as POST /api/scan does it. It has no HTTP types, so a queue consumer can call it in a later
+ * phase.
  *
  * <p>The cache holds only what depends on the email itself; the history check and the score are computed on every
- * request, so a later flag on the sender always shows. The pipeline does today's DB and cache operations in the same
- * order, except that after the first cache failure in a scan the rest of that scan's cache calls are skipped
- * (OneScanCache; difference 16 in contract_tests/allowed_differences.md). With a cache that works, the verdicts are the
- * same with and without Valkey, as in the Flask app (tests/test_webapp.py,
- * test_same_scans_give_the_same_verdicts_through_valkey_and_through_the_database_only).
+ * request, so a later flag on the sender always shows. After the first cache failure in a scan the rest of that scan's
+ * cache calls are skipped (OneScanCache). With a cache that works, the verdicts are the same with and without Valkey
+ * (ScanServiceTest, and the differential run against contract_tests/oracle.py).
  */
 public final class ScanService {
 
@@ -148,8 +146,8 @@ public final class ScanService {
     }
 
     /**
-     * A cached static part, or null on a miss. An unreadable entry is a miss with cache_decode_failed, as
-     * StaticAnalysis.from_dict failing is today; a cache that fails is a miss with cache_failed.
+     * A cached static part, or null on a miss. An unreadable entry is a miss with cache_decode_failed; a cache that
+     * fails is a miss with cache_failed.
      */
     private ObjectNode readStatic(Cache cache, String key, String requestId) {
         try {
@@ -195,7 +193,7 @@ public final class ScanService {
         return node != null && (node.isArray() || node.isObject() || node.isString());
     }
 
-    /** webapp/storage.py scan_row: all indicators, weight-0 ones too (auth.dmarc_pass has weight 0). */
+    /** The stored row: all indicators, weight-0 ones too (auth.dmarc_pass has weight 0). */
     static ScanRow row(ObjectNode result) {
         var signals = new ArrayList<Signal>();
         for (JsonNode indicator : result.path("indicators")) {

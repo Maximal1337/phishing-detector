@@ -4,13 +4,13 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
- * The scan history (webapp/storage.py): PostgreSQL when DB_HOST is set, otherwise memory. It keeps only the time, the
+ * The scan history: PostgreSQL when DB_HOST is set, otherwise memory. It keeps only the time, the
  * email's SHA-256, the sender domain, the verdict, the score and the signal ids with weights; never addresses, the
  * subject, the body or evidence.
  */
 public interface ScanStore extends AutoCloseable {
 
-    /** How many earlier trusted flags one history check reads (webapp/storage.py FLAG_SHAS). */
+    /** How many earlier trusted flags one history check reads. */
     int FLAG_SHAS = 5;
 
     /**
@@ -42,7 +42,7 @@ public interface ScanStore extends AutoCloseable {
     record Signal(String id, int weight) {
     }
 
-    /** One scan as it is stored (webapp/storage.py scan_row). */
+    /** One scan as it is stored. */
     record ScanRow(String emailSha256, String senderDomain, String verdict, int score, List<Signal> signals) {
         public ScanRow {
             signals = List.copyOf(signals);

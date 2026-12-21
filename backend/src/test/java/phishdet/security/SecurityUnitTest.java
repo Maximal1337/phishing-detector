@@ -25,7 +25,7 @@ import phishdet.config.Env;
 import phishdet.log.EventLog;
 import phishdet.security.OperatorCredentials.BasicCredentials;
 
-/** The Basic header rules of webapp/__init__.py _authorized, the shared account check, and the credentials source. */
+/** The Basic header rules, the shared account check, and the credentials source. */
 class SecurityUnitTest {
 
     private static String b64(String text) {
@@ -157,7 +157,7 @@ class SecurityUnitTest {
     }
 
     @Test
-    void aSecretsManagerSettingRefusesStart() { // difference 11
+    void aSecretsManagerSettingRefusesStart() {
         assertThat(StartupGuard.refusal(new Env(Map.of()))).isEmpty();
         assertThat(StartupGuard.refusal(new Env(Map.of("AUTH_SECRET_ARN", "")))).isEmpty();
         assertThat(StartupGuard.refusal(new Env(Map.of("AUTH_SECRET_ARN", "x")))).hasValueSatisfying(r -> assertThat(r).contains("AUTH_SECRET_ARN"));

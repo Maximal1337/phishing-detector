@@ -35,7 +35,7 @@ public class AppConfig {
     /**
      * PostgreSQL when DB_HOST is set, otherwise memory (lost on restart; logged history_in_memory). The pool is created
      * here, not by Spring Boot, so it exists only with a database, and it never connects at start: the API starts while
-     * the database is down (difference 8).
+     * the database is down.
      */
     @Bean(destroyMethod = "close")
     ScanStore scanStore(Env env, DetectorClient detector) {
@@ -54,7 +54,7 @@ public class AppConfig {
         config.setJdbcUrl(JdbcUrls.postgres(env.get("DB_HOST", ""), env.get("DB_PORT", "5432"), env.get("DB_NAME", "phishdet")));
         config.setUsername(env.get("DB_USER", ""));
         config.setPassword(env.get("DB_PASSWORD", ""));
-        // 2 gunicorn workers x 4 connections today (webapp/gunicorn_conf.py, webapp/credentials.py); Tomcat has 16 threads.
+        // At most 8 connections per instance; Tomcat has 16 threads, and a scan holds one only for its queries.
         config.setMaximumPoolSize(8);
         config.setMinimumIdle(0); // no connection is opened before the first scan needs one
         // A scan waits at most 3 s for a connection (the default is 30 s), then reports the history unavailable.
@@ -66,12 +66,12 @@ public class AppConfig {
         config.setConnectionInitSql("SET statement_timeout = '3s'");
         config.addDataSourceProperty("connectTimeout", "3");
         config.addDataSourceProperty("socketTimeout", "5");
-        config.addDataSourceProperty("sslmode", env.get("DB_SSLMODE", "prefer")); // libpq's default, as psycopg's today
+        config.addDataSourceProperty("sslmode", env.get("DB_SSLMODE", "prefer")); // libpq's default
         config.addDataSourceProperty("ApplicationName", "phishdet-api"); // names the API in pg_stat_activity
         return config;
     }
 
-    /** Valkey when CACHE_URL is set; otherwise no cache, and the same verdicts (webapp/__init__.py:87-90). */
+    /** Valkey when CACHE_URL is set; otherwise no cache, and the same verdicts. */
     @Bean(destroyMethod = "close")
     Cache cache(Env env) {
         return env.isSet("CACHE_URL") ? new JedisCache(env.get("CACHE_URL", "")) : new NoCache();

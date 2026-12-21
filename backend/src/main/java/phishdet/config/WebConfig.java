@@ -18,8 +18,7 @@ import phishdet.web.RequestSizeLimitFilter;
  * <li>RequestContextFilter: security headers, request id, a repeated Content-Type refused, the request log line.</li>
  * <li>OriginCheckFilter: cross-site writes get 403.</li>
  * <li>Spring Security's chain (order -100, Spring Boot's default): /healthz open, Basic auth for everything else.</li>
- * <li>RequestSizeLimitFilter, on POST /api/scan only: 413 from the Content-Length, after auth, so 401 comes first as
- * today.</li>
+ * <li>RequestSizeLimitFilter, on POST /api/scan only: 413 from the Content-Length, after auth, so 401 comes first.</li>
  * </ol>
  * No filter reads a body before auth: Spring's FormContentFilter and Spring's multipart parsing are off
  * (application.yml). Only ScanController reads a body, as only Flask's scan view does, and it reads bytes; the one
@@ -48,7 +47,7 @@ public class WebConfig implements WebMvcConfigurer {
     @Bean
     FilterRegistrationBean<RequestSizeLimitFilter> requestSizeLimitFilterRegistration() {
         var registration = registration(new RequestSizeLimitFilter(), SECURITY_ORDER + 10);
-        // The only path whose body today's app reads; the filter itself skips every method but POST.
+        // The only path whose body the app reads; the filter itself skips every method but POST.
         registration.addUrlPatterns("/api/scan");
         return registration;
     }

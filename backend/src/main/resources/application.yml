@@ -27,7 +27,7 @@ spring:
       enabled: false
 
 server:
-  # The port the load balancer and compose expect, as gunicorn's today.
+  # The port the load balancer and compose expect.
   port: 8000
   # Requests in flight complete on SIGTERM (compose stop_grace_period is 30 s).
   shutdown: graceful
@@ -39,7 +39,7 @@ server:
   tomcat:
     # Tomcat's work directory on the tmpfs (the root filesystem is read-only).
     basedir: /tmp/tomcat
-    # Longer than the load balancer's 60 s idle timeout, as gunicorn's 75 s today (webapp/gunicorn_conf.py:16-18).
+    # Longer than the load balancer's 60 s idle timeout.
     keep-alive-timeout: 75s
     threads:
       # 16, not 200: with a pool of 8 connections, a scan never waits so long for one that the history is wrongly

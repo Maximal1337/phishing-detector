@@ -207,7 +207,7 @@ class FormDataParserTest {
     }
 
     @Test
-    void theEleventhPartIs413() { // werkzeug 3.1.9 sansio/multipart.py:192-195; difference 5
+    void theEleventhPartIs413() { // Werkzeug counts parts the same way (werkzeug 3.1.9 sansio/multipart.py:192-195)
         var ten = new StringBuilder();
         for (int i = 0; i < 10; i++) {
             ten.append(part("Content-Disposition: form-data; name=\"p" + i + "\"", "v"));

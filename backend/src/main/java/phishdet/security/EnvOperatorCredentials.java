@@ -5,8 +5,8 @@ import java.util.Optional;
 import phishdet.config.Env;
 
 /**
- * BASIC_AUTH_USER and BASIC_AUTH_PASSWORD from the environment. As in webapp/credentials.py:53-54, auth is on only when
- * both are set; otherwise it is off and the API logs {@code auth_disabled} at start.
+ * BASIC_AUTH_USER and BASIC_AUTH_PASSWORD from the environment. Auth is on only when both are set; otherwise it is off
+ * and the API logs {@code auth_disabled} at start.
  */
 public final class EnvOperatorCredentials implements OperatorCredentials {
 

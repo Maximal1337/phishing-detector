@@ -9,7 +9,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import phishdet.web.Requests;
 
-/** 401 {"error":"authentication required"} with today's challenge (webapp/__init__.py:131-132). */
+/** 401 {"error":"authentication required"} with the Basic challenge. */
 public final class JsonAuthenticationEntryPoint implements AuthenticationEntryPoint {
 
     public static final String CHALLENGE = "Basic realm=\"phishing-detector\", charset=\"UTF-8\"";

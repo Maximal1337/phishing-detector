@@ -17,7 +17,7 @@ import phishdet.testing.Fakes.BrokenCache;
 import phishdet.testing.Fakes.BrokenStore;
 import phishdet.testing.Fakes.DictCache;
 
-/** The truth table of ReputationHistory (webapp/storage.py) and the memory store's poisoning rule. */
+/** The truth table of ReputationHistory and the memory store's poisoning rule. */
 class ReputationHistoryTest {
 
     private static final String DOMAIN = "shop.example.net";
@@ -126,7 +126,7 @@ class ReputationHistoryTest {
     }
 
     @Test
-    void aMarkOfMoreThanFiveShasIsCountedWholeAndRewrittenWithFive() { // webapp/storage.py counts a list of any length
+    void aMarkOfMoreThanFiveShasIsCountedWholeAndRewrittenWithFive() { // a list of any length counts
         var cache = new DictCache();
         var seven = new StringBuilder("[");
         for (char c = 'a'; c <= 'g'; c++) {
@@ -157,7 +157,7 @@ class ReputationHistoryTest {
         var store = memory();
         store.insert(row('a', "phishing", "sender.lookalike_domain"));
         assertThat(history(store, new BrokenCache()).countTrustedFlags(DOMAIN, sha('z'))).isEqualTo(1);
-        // The read, then the restore: its own read of the mark and its write (as webapp/storage.py _add does).
+        // The read, then the restore: its own read of the mark and its write.
         assertThat(cacheErrors).hasSize(3).allMatch(IllegalStateException.class::isInstance);
     }
 

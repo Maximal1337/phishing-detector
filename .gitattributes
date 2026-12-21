@@ -1,5 +1,5 @@
 # Check out every text file with LF line endings, also on Windows, so shell
-# scripts and Terraform templates (EC2 user data) run unchanged on Linux.
+# scripts run unchanged on Linux.
 * text=auto eol=lf
 # Windows batch files (backend/gradlew.bat) need CRLF to run in cmd.exe.
 *.bat text eol=crlf

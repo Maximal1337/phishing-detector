@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Liveness only, without auth: exactly {"status":"ok"}, with no version, database or detector check, so a database
- * failover never drains the load balancer's targets (webapp/__init__.py:150-152).
+ * failover never drains the load balancer's targets.
  */
 @RestController
 public class HealthController {

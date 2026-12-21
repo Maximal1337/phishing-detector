@@ -13,7 +13,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Refuses cross-site browser writes with 403 (difference 7). A browser that has
+ * Refuses cross-site browser writes with 403. A browser that has
  * the shared account's Basic credentials cached would otherwise send them on a multipart POST from any site, with no
  * preflight. A POST, PUT, PATCH or DELETE is refused when
  * <ul>

@@ -7,7 +7,7 @@ import java.util.TreeSet;
  * The process environment, the API's only source of settings. Values are read as they are, never through Spring's
  * placeholder resolution, so a password that contains "${" is taken literally. Tests pass their own map.
  *
- * <p>The names are today's (webapp/credentials.py, terraform/app/compute.tf): APP_VERSION, BASIC_AUTH_USER,
+ * <p>The names: APP_VERSION, BASIC_AUTH_USER,
  * BASIC_AUTH_PASSWORD, AUTH_SECRET_ARN, DB_HOST, DB_PORT, DB_NAME, DB_SSLMODE, DB_USER, DB_PASSWORD, DB_SECRET_ARN,
  * DB_MIGRATION_USER, DB_MIGRATION_PASSWORD, CACHE_URL, DETECTOR_URL.
  */
