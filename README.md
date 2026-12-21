@@ -166,7 +166,7 @@ and what is left out or uncertain.
 | `compose.test.yml`, `tests.Dockerfile` | The test stacks (project `phishdet-test`) and the Python test runner image, driven by `scripts/contract.sh`. |
 | `scripts/` | `contract.sh` (the test runs in compose), `ci_local.sh` (the CI jobs as local commands), `ci_image_check.sh` (the image check), `check_repo.py` (the repository rules), `check_release_age.py` and `lock_requirements.py` (the 7-day rule and the Python locks), `tf_check.sh` (the checks of `infra/`), `smoke_test.py`, `load_test.py`, `fetch_datasets.py` and `evaluate.py` (evaluation), `make_multipart_cases.py` (the Werkzeug case file). |
 | `infra/` | The target AWS design, as code only: checked with scanners and mocks, never applied. |
-| `docs/` | `aws_target.md` (the design in `infra/`) and `evaluation.md`. |
+| `docs/` | `aws_target.md` (the design in `infra/`), `evaluation.md`, and `screenshots/` of the submitted version's deployment. |
 | `THIRD_PARTY.md` | Code ported from another project (Werkzeug's form parser), with its licence. |
 | `.github/workflows/ci.yml` | CI. |
 
@@ -612,8 +612,8 @@ are dropped a partition at a time.
 ## The submitted version
 
 The version submitted for the assignment on 2026-11-08 is the tag [`submission`](../../tree/submission). Its README and
-`docs/simple_run.md` describe how to deploy, use, monitor and tear it down, with the screenshots, the cost table and
-the scanner findings. A Flask app (UI and API, gunicorn with 2 workers × 4 threads) ran in Docker on 2 to 4 t3.micro
+`docs/simple_run.md` describe how to deploy, use, monitor and tear it down, with the cost table and the scanner
+findings. A Flask app (UI and API, gunicorn with 2 workers × 4 threads) ran in Docker on 2 to 4 t3.micro
 EC2 instances in an Auto Scaling group behind an Application Load Balancer and CloudFront, with RDS PostgreSQL 18,
 ElastiCache Valkey 8.2, a NAT gateway, a CloudWatch dashboard and six alarms, all from two Terraform stacks. It is not
 deployed any more. To run it, clone the tag into a folder of its own and follow its README, with this stack stopped:
@@ -635,6 +635,29 @@ Two findings stayed open. Under the synthetic load (about 300 inserts a second),
 stopped every request for 2 to 52 s, several times in ten minutes; why one ANALYZE stalls everything was not proven.
 And a review after the submission found the slow inputs and the history poisoning that "Known limitations before
 production" describes.
+
+Screenshots of the deployed stack, taken on 2026-11-07 (account numbers and ARNs are blurred):
+
+**The dashboard `phishdet-overview` during the drill:** one target unhealthy, a replacement, two healthy targets again.
+
+![The dashboard during the drill](docs/screenshots/03-dashboard.png)
+
+**The alarm `phishdet-unhealthy-hosts` and its history:** OK, ALARM, OK, each with its notice sent.
+
+![The alarm and its history](docs/screenshots/06-alarm-unhealthy-hosts.png)
+
+**The instance refresh history:** a rollout, a rollback and the rollout again, each without a failed request.
+
+![The instance refresh history](docs/screenshots/09-asg-instance-refresh.png)
+
+**The saved Logs Insights query `phishdet/scans-by-verdict`:** the counts are smoke tests and the drill and rollout
+watches on the synthetic samples, not real traffic.
+
+![The Logs Insights query](docs/screenshots/10-logs-insights-scans-by-verdict.png)
+
+The other nine are in [docs/screenshots/](docs/screenshots/): the UI's scan result, the Basic-auth prompt, the
+dashboard's latest-events table, the targets during and after the drill, the alarm mails, the Auto Scaling activity,
+the ECR scan and the log groups.
 
 In the Flyway migrations V1-V4, `webapp/...` names the submitted version's files, at the tag.
 
