@@ -45,7 +45,7 @@ _log_lock = threading.Lock()
 
 
 def log_event(event: str, **fields) -> None:
-    """One JSON line on stdout, as the web app writes them (webapp.log_event)."""
+    """Writes one event as one JSON line on stdout, flushed at once; a lock keeps lines from two threads apart."""
     line = json.dumps({"event": event, **fields}, default=str) + "\n"
     with _log_lock:
         sys.stdout.write(line)
