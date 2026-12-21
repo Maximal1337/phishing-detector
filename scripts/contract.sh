@@ -26,7 +26,11 @@ COMPOSE=(docker compose -p phishdet-test -f "$ROOT/compose.test.yml")
 STEP=start
 say() { STEP=$*; printf '\n== %s\n' "$*"; }
 
-down() { "${COMPOSE[@]}" --profile tools down -v --timeout 10 >/dev/null 2>&1 || true; }
+# The unroutable phase's two containers come from `compose run --name`, which `down` leaves behind: removed by name.
+down() {
+    docker rm -f phishdet-test-api-unroutable phishdet-test-migrate-unroutable >/dev/null 2>&1 || true
+    "${COMPOSE[@]}" --profile tools down -v --timeout 10 >/dev/null 2>&1 || true
+}
 
 # The EXIT trap: on a failure, and with CONTRACT_LOGS_ON_FAILURE=1 (CI), the services' last log lines first (the apps'
 # JSON lines, and PostgreSQL's and Valkey's plain-text output), then where the script stopped, as an error that GitHub
