@@ -213,6 +213,9 @@ cmd_java() {
     reset_java
     runner "${JAVA[@]}" -e DIFF_PHASE=record -e DIFF_LABEL=java-cache contract_tests/test_differential.py -s
     runner -e DIFF_PHASE=compare -e DIFF_A=legacy-cache -e DIFF_B=java-cache contract_tests/test_differential.py -s
+    for label in legacy-cache java-cache; do
+        runner -e DIFF_PHASE=compare -e DIFF_A=$label -e DIFF_B=oracle contract_tests/test_differential.py -s
+    done
     save_logs legacy differential  # before compose replaces the containers for the runs without a cache
     save_logs api contract
     reset_legacy_nocache
@@ -220,6 +223,9 @@ cmd_java() {
     reset_java_nocache
     runner "${JAVA[@]}" -e DIFF_PHASE=record -e DIFF_LABEL=java-nocache contract_tests/test_differential.py -s
     runner -e DIFF_PHASE=compare -e DIFF_A=legacy-nocache -e DIFF_B=java-nocache contract_tests/test_differential.py -s
+    for label in legacy-nocache java-nocache; do
+        runner -e DIFF_PHASE=compare -e DIFF_A=$label -e DIFF_B=oracle-nocache contract_tests/test_differential.py -s
+    done
     runner -e DIFF_PHASE=verdicts -e DIFF_A=java-cache -e DIFF_B=java-nocache contract_tests/test_differential.py -s
     save_logs legacy differential
     save_logs api differential

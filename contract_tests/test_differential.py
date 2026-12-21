@@ -4,6 +4,9 @@ phases (no test here touches docker).
 
     DIFF_PHASE=record  DIFF_LABEL=<label>             replay the sequence against TARGET_URL into <label>.json
     DIFF_PHASE=compare DIFF_A=<label> DIFF_B=<label>  every step's status and parsed JSON equal, the history equal
+
+The labels `oracle` and `oracle-nocache` are not recorded: oracle.py says what the API must answer, with and without
+the cache.
     DIFF_PHASE=verdicts DIFF_A=<label> DIFF_B=<label> the same (verdict, score, flagged) per step (cache vs no cache)
 
 Allowed differences (allowed_differences.md) are applied only between a legacy and a java recording: today's HTML
@@ -67,6 +70,10 @@ def test_record():
 
 
 def _load(label: str) -> dict:
+    if label in ("oracle", "oracle-nocache"):
+        from oracle import recording
+
+        return recording(cache=label == "oracle")
     return json.loads((RESULTS / f"{label}.json").read_text(encoding="utf-8"))
 
 
@@ -95,7 +102,7 @@ def test_compare():
             both_pages = x["json"] is None and y["json"] is None and x["content_type"] == y["content_type"]
             # Difference 1: Werkzeug's HTML error page on the legacy side, the Java API's own JSON error on the other.
             legacy, java = (x, y) if a["kind"] == "legacy" else (y, x)
-            difference_1 = ({a["kind"], b["kind"]} == {"legacy", "java"} and x["status"] == 500
+            difference_1 = (a["kind"] != b["kind"] and "legacy" in {a["kind"], b["kind"]} and x["status"] == 500
                             and legacy["json"] is None and legacy["content_type"] == "text/html"
                             and java["json"] == {"error": "the analysis failed"})  # fmt: skip
             if not (both_pages or difference_1):
