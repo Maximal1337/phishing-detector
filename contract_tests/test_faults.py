@@ -37,6 +37,9 @@ EXPECTED_EVENTS: list[dict] = []
 _ids = iter(range(10_000))
 
 
+ANSWERED = "graceful-answered"  # graceful_stop writes it into RESULTS on its first answer; scripts/contract.sh waits for it
+
+
 def only(name):
     return pytest.mark.skipif(FAULT != name, reason=f"{name} phase only")
 
@@ -173,14 +176,16 @@ def test_a_slow_input_is_cut_off_while_other_scans_keep_answering():
 
 @only("graceful_stop")
 def test_scans_in_flight_while_the_api_stops_all_complete():
-    """scripts/contract.sh stops the API (SIGTERM) a few seconds after this starts, then runs check_graceful.py on the
-    API's and the detector's logs. Every request carries its own X-Request-Id, which the API forwards to the detector.
+    """scripts/contract.sh stops the API (SIGTERM) 2 s after the first scan is answered (it waits for the file
+    ANSWERED, so a runner that starts slowly still sends before the stop), then runs check_graceful.py on the API's and
+    the detector's logs. Every request carries its own X-Request-Id, which the API forwards to the detector.
     A request that reached the API (its request line, or the detector's line for its analysis) was in flight: its
     client must have its answer. A request that failed and left no line in either log didn't reach the app (a
     connection the kernel had queued when the listener closed, or one refused outright), so it doesn't count."""
     deadline = time.time() + float(os.environ.get("LOAD_SECONDS", "15"))
     lock, completed, failed, refused = threading.Lock(), [], [], []
     raw = (SAMPLES / "legit_receipt.eml").read_bytes()
+    RESULTS.mkdir(parents=True, exist_ok=True)
 
     def worker(n: int):
         from conftest import multipart
@@ -204,6 +209,8 @@ def test_scans_in_flight_while_the_api_stops_all_complete():
                 status = connection.getresponse().status
                 with lock:
                     (completed if status == 200 else failed).append((request_id, str(status)))
+                    if status == 200 and len(completed) == 1:
+                        (RESULTS / ANSWERED).touch()
             except (OSError, http.client.HTTPException) as exc:
                 with lock:
                     failed.append((request_id, type(exc).__name__))
@@ -215,7 +222,6 @@ def test_scans_in_flight_while_the_api_stops_all_complete():
         t.start()
     for t in threads:
         t.join()
-    RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / "graceful.json").write_text(json.dumps({"completed": [r for r, _ in completed], "failed": failed}), encoding="utf-8")
     print(f"graceful stop: {len(completed)} completed, {len(failed)} failed, {len(refused)} refused after the stop "
           f"(check_graceful.py compares the failed ones with the API's and the detector's logs)")  # fmt: skip

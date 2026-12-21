@@ -105,6 +105,18 @@ cmd_pytest() {
     "${COMPOSE[@]}" run --rm -T runner python -m pytest -q -rs -p no:cacheprovider
 }
 
+# Waits until a phase running in the background has written this file into the results volume, at most about $2 s.
+wait_for_result() {
+    local started=$SECONDS
+    until "${COMPOSE[@]}" run --rm -T runner test -e "/results/$1" >/dev/null 2>&1; do
+        if (( SECONDS - started >= $2 )); then
+            echo "no /results/$1 after $2 s" >&2
+            return 1
+        fi
+        sleep 1
+    done
+}
+
 # Waits until a container started with "compose run -d" is healthy (its image's HEALTHCHECK), at most 60 s.
 wait_healthy() {
     for _ in $(seq 60); do
@@ -181,9 +193,12 @@ cmd_java() {
     SINCE=$since check_events slow_input api detector
     # The API stops (SIGTERM, graceful) while the phase keeps 8 clients scanning; it starts again afterwards. The
     # detector's log shows which of the requests that failed on the client had reached the API (check_graceful.py).
+    # The stop waits for the phase's first answer, however long the runner takes to start, and 2 s more, so every
+    # client is in the middle of a scan.
     runner -e FAULT=graceful_stop -e LOAD_SECONDS=15 contract_tests/test_faults.py -s &
     local load=$!
-    sleep 6
+    wait_for_result graceful-answered 60
+    sleep 2
     "${COMPOSE[@]}" stop api >/dev/null
     wait "$load"
     {
