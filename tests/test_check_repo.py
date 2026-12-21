@@ -156,9 +156,9 @@ def test_a_shift_in_a_run_line_is_not_a_heredoc(repo, capsys):
 
 
 def test_a_local_phishdet_image_needs_build_or_pull_policy_never(repo, capsys):
-    _write(repo, "compose.test.yml", "services:\n  job:\n    image: phishdet-test-legacy\n")  # no name exemption
+    _write(repo, "compose.test.yml", "services:\n  job:\n    image: phishdet-test-api\n")  # no name exemption
     _commit(repo, "Add a compose file")
-    _fails_with(repo, capsys, "compose.test.yml:3: image without @sha256: phishdet-test-legacy")
+    _fails_with(repo, capsys, "compose.test.yml:3: image without @sha256: phishdet-test-api")
 
 
 def test_a_compose_image_without_build_or_pull_policy_never_fails(repo, capsys):

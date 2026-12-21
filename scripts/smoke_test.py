@@ -1,22 +1,17 @@
-"""Smoke test of a deployed stack, through CloudFront.
+"""Smoke test of a running API: health, the shared password, every sample, the cache and the history.
 
-    AWS_PROFILE=<profile> python scripts/smoke_test.py https://<distribution>.cloudfront.net --secret-id <name_prefix>/basic-auth
-    AWS_PROFILE=<profile> python scripts/smoke_test.py https://<distribution>.cloudfront.net --secret-id <name_prefix>/basic-auth --watch 900
+    python scripts/smoke_test.py http://localhost:8000
+    python scripts/smoke_test.py http://localhost:8000 --watch 900
 
-The secret name is the foundation output auth_secret_name.
-
-    docker compose -p phishdet-test -f compose.test.yml run --rm runner python scripts/smoke_test.py http://api:8000 --auth-env
-
---auth-env reads the credentials from BASIC_AUTH_USER and BASIC_AUTH_PASSWORD instead (local and test stacks).
+The Basic-auth credentials come from BASIC_AUTH_USER and BASIC_AUTH_PASSWORD, and are never printed or logged.
 compose.test.yml's runner sets them to its fixed test placeholders (scripts/contract.sh runs it this way). For your
-own stack, type the password with `read -rs`, as in the README's "Basic-auth password for the web UI", so it stays
-out of the shell history: `read -rs BASIC_AUTH_PASSWORD && export BASIC_AUTH_PASSWORD`.
+own stack, type the password with `read -rs`, so it stays out of the shell history:
+`read -rs BASIC_AUTH_PASSWORD && export BASIC_AUTH_PASSWORD`.
 
 --watch SECONDS keeps scanning one sample every 2 seconds during a rollout and reports every
 non-200 answer and every change of the version that answers (/api/version).
 
-Reads the Basic-auth credentials from Secrets Manager inside this process (boto3), or from the
-environment with --auth-env, and never prints or logs them. Prints one line per check and exits 1 if any check fails.
+Prints one line per check and exits 1 if any check fails.
 """
 
 from __future__ import annotations
@@ -62,16 +57,6 @@ def multipart(filename: str, data: bytes) -> tuple[bytes, str]:
     return body, f"multipart/form-data; boundary={boundary}"
 
 
-def basic_auth(secret_id: str, region: str) -> tuple[str, str]:
-    import boto3
-
-    session = boto3.Session(profile_name=os.environ.get("AWS_PROFILE"), region_name=region)
-    secret = json.loads(session.client("secretsmanager").get_secret_value(SecretId=secret_id)["SecretString"])
-    header = "Basic " + base64.b64encode(f"{secret['username']}:{secret['password']}".encode()).decode()
-    wrong = "Basic " + base64.b64encode(f"{secret['username']}:not-the-password".encode()).decode()
-    return header, wrong
-
-
 def env_auth() -> tuple[str, str]:
     user, password = os.environ["BASIC_AUTH_USER"], os.environ["BASIC_AUTH_PASSWORD"]
     header = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
@@ -81,16 +66,11 @@ def env_auth() -> tuple[str, str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("url", help="https://<distribution>.cloudfront.net")
-    parser.add_argument("--secret-id", help="Secrets Manager name of the Basic-auth secret (foundation output auth_secret_name)")
-    parser.add_argument("--auth-env", action="store_true", help="read BASIC_AUTH_USER and BASIC_AUTH_PASSWORD from the environment")
-    parser.add_argument("--region", default="eu-north-1")
+    parser.add_argument("url", help="the API, e.g. http://localhost:8000")
     parser.add_argument("--watch", type=int, metavar="SECONDS", help="watch a rollout instead of the one-off checks")
     args = parser.parse_args(argv)
     base = args.url.rstrip("/")
-    if not args.auth_env and not args.secret_id:
-        parser.error("give --secret-id or --auth-env")
-    auth, wrong = env_auth() if args.auth_env else basic_auth(args.secret_id, args.region)
+    auth, wrong = env_auth()
     if args.watch:
         return watch(base, auth, args.watch)
 
@@ -123,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
 
     status, body = request(f"{base}/api/history?limit=100", auth)
     rows = len(json.loads(body).get("scans", [])) if status == 200 else 0
-    check("/api/history lists the scans (from RDS)", status == 200 and rows >= scanned, f"{rows} rows")
+    check("/api/history lists the scans", status == 200 and rows >= scanned, f"{rows} rows")
 
     print(f"{failures} failed")
     return 1 if failures else 0

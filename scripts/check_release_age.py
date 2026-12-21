@@ -1,7 +1,7 @@
 """The 7-day rule, checked against the registries themselves: every pinned release in the given lock files must be
 at least 7 days old. Standard library only, like scripts/lock_requirements.py.
 
-    python scripts/check_release_age.py requirements.lock requirements-dev.lock detector_service/requirements.lock \
+    python scripts/check_release_age.py requirements-dev.lock detector_service/requirements.lock \
         frontend/package-lock.json backend/gradle.lockfile backend/buildscript-gradle.lockfile
 
 Lock formats and where the date comes from:
@@ -13,7 +13,7 @@ Lock formats and where the date comes from:
 Prints one line per release, then the releases younger than the limit; exits 1 if there is any, if a date can't be
 found, if a lock's file name is none of the three formats, or if a lock yields no release at all (an emptied or
 reformatted file must not pass in silence). A dropped connection is tried again (_get). Base images follow their own
-rule (the newest digest of a tag that is at least 7 days old, README).
+rule: the newest digest of a tag that is at least 7 days old.
 """
 
 from __future__ import annotations

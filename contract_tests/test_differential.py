@@ -1,6 +1,6 @@
-"""The differential run: the same scan sequence (scenarios.py) against each app, each time from an empty database and
-cache, recorded to RESULTS_DIR; then the recordings are compared. scripts/contract.sh resets the stacks between the
-phases (no test here touches docker).
+"""The differential run: the scan sequence (scenarios.py) against the API, each time from an empty database and cache,
+recorded to RESULTS_DIR; then the recordings are compared. scripts/contract.sh resets the stack between the phases (no
+test here touches docker).
 
     DIFF_PHASE=record  DIFF_LABEL=<label>             replay the sequence against TARGET_URL into <label>.json
     DIFF_PHASE=compare DIFF_A=<label> DIFF_B=<label>  every step's status and parsed JSON equal, the history equal
@@ -9,9 +9,7 @@ The labels `oracle` and `oracle-nocache` are not recorded: oracle.py says what t
 the cache.
     DIFF_PHASE=verdicts DIFF_A=<label> DIFF_B=<label> the same (verdict, score, flagged) per step (cache vs no cache)
 
-Allowed differences (allowed_differences.md) are applied only between a legacy and a java recording: today's HTML
-error page against the Java API's JSON error (1; the sequence meets one, the crash in the rules: 500 and
-{"error": "the analysis failed"}), and scanned_at, which is the time of each run.
+The history's scanned_at is the time of each run: only its order is compared.
 
 The record phase also checks every answer's security headers, which steps the history flags, and the cache: a run whose label ends in "nocache"
 must never be served from the cache, and in a run with the cache the "repeat" steps must be.
@@ -25,7 +23,7 @@ from datetime import datetime
 
 import pytest
 
-from conftest import KIND, RESULTS, SECURITY_HEADERS, request
+from conftest import RESULTS, SECURITY_HEADERS, request
 from scenarios import FLAGGED_STEPS, sequence
 
 PHASE = os.environ.get("DIFF_PHASE")
@@ -52,13 +50,13 @@ def test_record():
     label = os.environ["DIFF_LABEL"]
     steps = [_record_step(step) for step in sequence()]
     history = request("GET", "/api/history?limit=100")
-    recording = {"kind": KIND, "steps": steps, "history_status": history.status, "history": history.json()}
+    recording = {"steps": steps, "history_status": history.status, "history": history.json()}
     RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / f"{label}.json").write_text(json.dumps(recording, indent=1, sort_keys=True), encoding="utf-8")
     statuses = sorted({s["status"] for s in steps})
     answered = [s for s in steps if s["status"] == 200]
     hits = [s["step"] for s in answered if s["json"]["cached"]]
-    print(f"recorded {len(steps)} steps for {label} ({KIND}); statuses {statuses}; {len(hits)} from the cache")
+    print(f"recorded {len(steps)} steps for {label}; statuses {statuses}; {len(hits)} from the cache")
     assert history.status == 200 and len(history.json()["scans"]) == len(answered)
     assert not [s["step"] for s in steps if not s["security_headers"]], "answers without the security headers"
     assert {s["step"] for s in answered if _flagged(s["json"])} == FLAGGED_STEPS
@@ -99,14 +97,7 @@ def test_compare():
         if x["status"] != y["status"]:
             differences.append(f"{x['step']}: status {x['status']} != {y['status']}")
         elif x["json"] is None or y["json"] is None:
-            both_pages = x["json"] is None and y["json"] is None and x["content_type"] == y["content_type"]
-            # Difference 1: Werkzeug's HTML error page on the legacy side, the Java API's own JSON error on the other.
-            legacy, java = (x, y) if a["kind"] == "legacy" else (y, x)
-            difference_1 = (a["kind"] != b["kind"] and "legacy" in {a["kind"], b["kind"]} and x["status"] == 500
-                            and legacy["json"] is None and legacy["content_type"] == "text/html"
-                            and java["json"] == {"error": "the analysis failed"})  # fmt: skip
-            if not (both_pages or difference_1):
-                differences.append(f"{x['step']}: non-JSON {x['content_type']} / {y['content_type']}")
+            differences.append(f"{x['step']}: non-JSON {x['content_type']} / {y['content_type']}")
         elif x["json"] != y["json"]:
             keys = sorted(k for k in set(x["json"]) | set(y["json"]) if x["json"].get(k) != y["json"].get(k))
             differences.append(f"{x['step']}: JSON differs in {keys}")

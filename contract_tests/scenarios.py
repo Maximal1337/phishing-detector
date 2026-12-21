@@ -1,10 +1,10 @@
-"""The scripted scan sequence the differential run replays against each app, from an empty database and cache.
+"""The scripted scan sequence the differential run replays against the API, from an empty database and cache, and
+that contract_tests/oracle.py answers as the API must.
 
-It covers the samples (as files, then repeats for cache hits), the domain-reputation sequences of
-tests/test_webapp.py (legitimate, forged and DMARC-passing phishing from one domain: an ordinary shop, which is never
-flagged, then a lookalike, which is), the same from domains with non-ASCII letters (the history key is the raw
-lower-cased domain), LF and CRLF pastes, a body-only paste, and an email nested too deeply for Python's email parser,
-which both apps answer with a 500.
+It covers the samples (as files, then repeats for cache hits), the domain-reputation sequences (legitimate, forged and
+DMARC-passing phishing from one domain: an ordinary shop, which is never flagged, then a lookalike, which is), the
+same from domains with non-ASCII letters (the history key is the raw lower-cased domain), LF and CRLF pastes, a
+body-only paste, and an email nested too deeply for Python's email parser, which the API answers with a 500.
 """
 
 from __future__ import annotations

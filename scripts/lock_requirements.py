@@ -1,8 +1,9 @@
-"""Turn a pip installation report into requirements.lock: every package pinned, with hashes.
+"""Turn a pip installation report into a lock file: every package pinned, with hashes.
 
     pip install --dry-run --ignore-installed --uploaded-prior-to P7D \
-        --report report.json -r requirements.txt
-    python scripts/lock_requirements.py report.json > requirements.lock
+        --report report.json -r detector_service/requirements.txt
+    python scripts/lock_requirements.py report.json detector_service/requirements.txt \
+        > detector_service/requirements.lock
     python scripts/lock_requirements.py report.json "pytest==9.2.0" > requirements-dev.lock   # the input, for the header
 
 pip resolves the full dependency tree (transitive packages included) using only
@@ -12,11 +13,11 @@ release, so `pip install --require-hashes` finds a hash for any wheel it picks (
 
 The report only lists what the machine that ran pip needs: environment markers are
 evaluated there, so a dependency that applies only on another OS (on Windows, colorama
-for pytest, tzdata for psycopg) is missing from a Linux report. Lock those
+for pytest and click) is missing from a Linux report. Lock those
 on their own and mark each line, so pip installs them only where they apply:
 
-    pip install --dry-run --ignore-installed --uploaded-prior-to P7D --report win32.json colorama tzdata
-    python scripts/lock_requirements.py win32.json "colorama tzdata" --marker 'sys_platform == "win32"'
+    pip install --dry-run --ignore-installed --uploaded-prior-to P7D --report win32.json colorama
+    python scripts/lock_requirements.py win32.json "colorama" --marker 'sys_platform == "win32"'
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ def pypi_release(name: str, version: str) -> list[dict]:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("report", help="pip's --report JSON")
-    parser.add_argument("source", nargs="?", default="requirements.txt", help="what was resolved, for the header")
+    parser.add_argument("source", help="what was resolved, for the header: a requirements file or the packages")
     # For dependencies that apply only on another platform: appended to each line as `name==version ; MARKER`.
     parser.add_argument("--marker", help='an environment marker, e.g. sys_platform == "win32"')
     args = parser.parse_args(argv[1:])

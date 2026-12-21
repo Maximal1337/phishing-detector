@@ -1,14 +1,15 @@
 """The hash-locked install on Windows: every package that a locked package needs on Windows is in the locks too.
 
 pip evaluates environment markers against the interpreter that runs it, so a resolve on Linux never lists what only
-Windows needs (colorama for pytest, tzdata for psycopg), and `pip install --require-hashes` then stops on
-Windows. requirements-dev.lock carries those packages on lines marked `sys_platform == "win32"`. The tests below
-check those lines offline. With the report of a win_amd64 dry-run, the same file checks every locked package's
+Windows needs (colorama for pytest and click), and `pip install --require-hashes` then stops on Windows.
+requirements-dev.lock carries those packages on lines marked `sys_platform == "win32"`. The tests below check those
+lines offline. With the report of a win_amd64 dry-run, the same file checks every locked package's
 Windows requirements (network; run it in a container):
 
     pip install --dry-run --ignore-installed --platform win_amd64 --python-version 3.13 --implementation cp \\
-        --only-binary :all: --require-hashes --report win.json -r requirements.lock -r requirements-dev.lock
-    python tests/test_windows_lock.py win.json requirements.lock requirements-dev.lock
+        --only-binary :all: --require-hashes --report win.json -r detector_service/requirements.lock \\
+        -r requirements-dev.lock
+    python tests/test_windows_lock.py win.json detector_service/requirements.lock requirements-dev.lock
 
 Standard library and `packaging` (pip's own copy when it isn't installed), so it also runs on a bare Python image.
 """
@@ -78,12 +79,11 @@ def main(argv: list[str]) -> int:
 
 def test_the_windows_lines_install_on_windows_only():
     locked = lock_entries((ROOT / "requirements-dev.lock").read_text(encoding="utf-8"))
-    for name in ("colorama", "tzdata"):
-        assert locked[name][1] == 'sys_platform == "win32"', name
-        assert Marker(locked[name][1]).evaluate(WINDOWS) is True
-        assert Marker(locked[name][1]).evaluate(LINUX) is False  # the runner image and CI skip them
-    main_lock = lock_entries((ROOT / "requirements.lock").read_text(encoding="utf-8"))
-    assert all(marker is None for _, marker in main_lock.values())  # the Flask app's lock has no Windows-only lines
+    assert locked["colorama"][1] == 'sys_platform == "win32"'
+    assert Marker(locked["colorama"][1]).evaluate(WINDOWS) is True
+    assert Marker(locked["colorama"][1]).evaluate(LINUX) is False  # the runner image and CI skip it
+    detector = lock_entries((ROOT / "detector_service" / "requirements.lock").read_text(encoding="utf-8"))
+    assert all(marker is None for _, marker in detector.values())  # the detector's lock has no Windows-only lines
 
 
 def test_a_windows_only_requirement_must_be_locked():

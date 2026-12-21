@@ -61,10 +61,10 @@ from werkzeug.wrappers import Request
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "backend" / "src" / "test" / "resources" / "phishdet" / "web" / "multipart" / "werkzeug-cases.json"
 
-WERKZEUG = "3.1.9"  # main's requirements.lock: the Java port follows this version's source
+WERKZEUG = "3.1.9"  # detector_service/requirements.lock: the Java port follows this version's source
 MAX_CONTENT_LENGTH = 1_048_576  # the Flask app's MAX_CONTENT_LENGTH: 1 MiB
 MAX_FORM_MEMORY_SIZE = 500_000  # Flask's default, which the Flask app keeps
-MAX_FORM_PARTS = 10  # the Java limit, to compare the counting (Flask: 1,000; difference 5 in allowed_differences.md)
+MAX_FORM_PARTS = 10  # the Java limit, to compare the counting (Werkzeug's default is 1,000)
 BUFFER_SIZE = 64 * 1024  # MultiPartParser reads the body in pieces of this size
 LIMITS = {
     "max_content_length": MAX_CONTENT_LENGTH,
@@ -121,7 +121,8 @@ def check_werkzeug() -> None:
     """The cases describe one Werkzeug version. (Werkzeug 3.1 has no __version__; the package metadata has it.)"""
     version = importlib.metadata.version("werkzeug")
     if version != WERKZEUG:
-        raise RuntimeError(f"Werkzeug {version} is installed; the cases are for {WERKZEUG} (main's requirements.lock)")
+        raise RuntimeError(f"Werkzeug {version} is installed; the cases are for {WERKZEUG} "
+                           "(detector_service/requirements.lock)")
 
 
 class _ReadOnlyBody:

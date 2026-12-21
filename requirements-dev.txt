@@ -1,2 +1,2 @@
--r requirements.txt
+-r detector_service/requirements.txt
 pytest==9.2.0

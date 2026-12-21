@@ -1,14 +1,15 @@
 """Check a service's log lines (read from stdin, as `docker compose logs --no-log-prefix <service>` prints them):
 
 - every line is a JSON object with a string "event";
-- no line holds the unroutable test DB host, text from the samples (tests/test_webapp.py: 203-204), or a test secret:
+- no line holds the unroutable test DB host, text from the samples, or a test secret:
   the databases' passwords, the Basic password, or the Authorization value it makes;
-- failure events carry only the error class and the request id (plus ts, level and reason in the Java API);
+- failure events carry only the error class and the request id (plus ts, level and reason);
 - with --phase, the log holds at least the lines that phase writes, so a log that missed a phase fails instead of
   passing quietly; with --events, it holds every (event, request id) a fault phase recorded; with --absent, it holds
   none of these events.
 
-    docker compose ... logs --no-log-prefix legacy | docker compose ... run -T runner python contract_tests/check_logs.py legacy
+    docker compose ... logs --no-log-prefix api \
+        | docker compose ... run -T runner python contract_tests/check_logs.py api
 
 --saved DIR checks every log scripts/contract.sh saved there instead, each named <order>.<service>.<phase>.log, with
 that phase's minimum.
@@ -37,13 +38,11 @@ PHASES = {
                  ("request", 405): 5, ("request", 413): 6, ("request", 500): 2},
     # one differential run (the sequence has 46 steps, one of them the crashing email)
     "differential": {("request", 200): 36, ("request", 500): 1},
-    # the database and cache faults, then the smoke test (which also sends a wrong password)
-    "faults": {("history_read_failed", None): 3, ("history_write_failed", None): 3, ("cache_failed", None): 12,
-               ("request", 503): 1, ("request", 401): 1, ("request", 200): 10},
-    # the same, plus shared state, the detector faults and the graceful stop: the Java API's last container
-    "faults-java": {("history_read_failed", None): 6, ("history_write_failed", None): 6, ("cache_failed", None): 12,
-                    ("detector_unavailable", None): 2, ("request", 503): 3, ("request", 401): 1, ("request", 200): 50},
-    # the detector: every scan through the Java API calls it
+    # the database, cache and detector faults, the graceful stop and the smoke test (which also sends a wrong
+    # password): the API's last container
+    "faults": {("history_read_failed", None): 6, ("history_write_failed", None): 6, ("cache_failed", None): 12,
+               ("detector_unavailable", None): 2, ("request", 503): 3, ("request", 401): 1, ("request", 200): 50},
+    # the detector: every scan through the API calls it
     "detector": {("detector_request", None): 100},
     # the migrate job: it ran and finished at least once
     "migrate": {("schema_migrated", None): 1},

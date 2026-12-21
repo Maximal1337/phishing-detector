@@ -1,5 +1,4 @@
-# Test stacks for phase 1 (project phishdet-test), driven only by scripts/contract.sh:
-#   legacy        today's Flask app (the root Dockerfile), the parity yardstick, with its own PostgreSQL and Valkey
+# The test stack (project phishdet-test), driven only by scripts/contract.sh:
 #   api, migrate  the Spring Boot API and its one-shot Flyway job (backend/Dockerfile), with their own PostgreSQL and Valkey
 #   detector      the Python detector as an internal service (detector_service/Dockerfile)
 #   runner        the Python test runner (tests.Dockerfile): pytest suites and the HTTP contract suite
@@ -7,7 +6,7 @@
 # Databases and caches keep their data on tmpfs at the images' VOLUME paths, so a stop empties them; the only volume
 # is the runner's `results` (phishdet-test_results), removed by `down -v`. Nothing is published to the host, the
 # network has no route out, and no container mounts the Docker socket. Credentials are fixed placeholders for
-# throwaway test data, as in .github/workflows/ci.yml. The Basic password has a colon and a non-ASCII letter, so the
+# throwaway test data. The Basic password has a colon and a non-ASCII letter, so the
 # contract suite can check that the user name ends at the first colon and that the credentials are read as UTF-8.
 name: phishdet-test
 
@@ -51,59 +50,6 @@ x-valkey: &valkey
     - backend
 
 services:
-  legacy:
-    <<: *app
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        APP_VERSION: test
-    image: phishdet-test-legacy
-    mem_limit: 512m
-    environment:
-      DB_HOST: db-legacy
-      DB_NAME: phishdet
-      DB_USER: phishdet
-      DB_PASSWORD: ci-only
-      # Empty for the differential run without a cache (scripts/contract.sh sets LEGACY_CACHE_URL=).
-      CACHE_URL: ${LEGACY_CACHE_URL-redis://cache-legacy:6379/0}
-      BASIC_AUTH_USER: reviewer
-      BASIC_AUTH_PASSWORD: "ci:only-pässwort"
-    depends_on:
-      db-legacy:
-        condition: service_healthy
-      cache-legacy:
-        condition: service_healthy
-
-  # The shared-state run (contract_tests/test_shared_state.py): today's app on the Java stack's database and cache, as
-  # during a switch from one app to the other. It connects as the owner and runs its own migrate() at start;
-  # scripts/contract.sh checks that this logged no schema_migrated line (Flyway's schema needed no change).
-  legacy-shared:
-    <<: *app
-    image: phishdet-test-legacy
-    pull_policy: never  # the legacy service builds this image; never look for it in a registry
-    profiles: ["tools"]
-    mem_limit: 512m
-    environment:
-      DB_HOST: db-java
-      DB_NAME: phishdet
-      DB_USER: phishdet
-      DB_PASSWORD: ci-only
-      CACHE_URL: redis://cache-java:6379/0
-      BASIC_AUTH_USER: reviewer
-      BASIC_AUTH_PASSWORD: "ci:only-pässwort"
-    depends_on:
-      db-java:
-        condition: service_healthy
-      cache-java:
-        condition: service_healthy
-
-  db-legacy:
-    <<: *postgres
-
-  cache-legacy:
-    <<: *valkey
-
   api:
     <<: *app
     build: &api-build
@@ -220,8 +166,6 @@ services:
       BASIC_AUTH_USER: reviewer
       BASIC_AUTH_PASSWORD: "ci:only-pässwort"
       PYTHONDONTWRITEBYTECODE: "1"
-      # tests/test_postgres.py, test_pool.py and test_concurrency.py run against the legacy database (own schema).
-      TEST_DATABASE_URL: postgresql://phishdet:ci-only@db-legacy:5432/phishdet
 
 networks:
   backend:

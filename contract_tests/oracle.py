@@ -39,4 +39,4 @@ def recording(cache: bool) -> dict:
         rows.append({"scanned_at": datetime.now(timezone.utc).isoformat(), "email_sha256": result.email_sha256,
                      "sender_domain": result.sender_domain, "verdict": result.verdict, "score": result.score,
                      "signals": [s["id"] for s in result.signals()]})  # fmt: skip
-    return {"kind": "oracle", "steps": steps, "history_status": 200, "history": {"scans": rows[::-1][:100]}}
+    return {"steps": steps, "history_status": 200, "history": {"scans": rows[::-1][:100]}}

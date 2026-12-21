@@ -30,8 +30,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The schema and the history store against compose's PostgreSQL (a port of tests/test_postgres.py). Each test
- * has its own database.
+ * The schema and the history store against compose's PostgreSQL. Each test has its own database.
  */
 @Tag("integration")
 class PostgresIT {
@@ -39,7 +38,7 @@ class PostgresIT {
     private static final String DMARC = "[{\"id\": \"auth.dmarc_pass\", \"weight\": 0}]";
     private static final String LOOKALIKE = "[{\"id\": \"sender.lookalike_domain\", \"weight\": 35}]";
 
-    /** webapp/storage.py's schema steps, word for word: a database made by today's Python migrate(). */
+    /** The submitted Python app's schema steps (its migrate(), at the tag submission), word for word. */
     static final String[] PYTHON_MIGRATE = {
         """
         CREATE TABLE IF NOT EXISTS scans (
@@ -65,7 +64,7 @@ class PostgresIT {
         PYTHON_MIGRATE[2],
         PYTHON_MIGRATE[3],
     };
-    /** The previous app version's schema (tests/test_postgres.py OLD_SCHEMA): no trusted column, an older index. */
+    /** The schema of the app version before that: no trusted column, an older index. */
     static final String[] OLD_SCHEMA = {
         PYTHON_MIGRATE[0],
         "CREATE INDEX IF NOT EXISTS scans_domain_verdict ON scans (sender_domain, verdict)",
@@ -283,6 +282,10 @@ class PostgresIT {
         return new PostgresScanStore(new HikariDataSource(AppConfig.hikari(env)));
     }
 
+    /**
+     * The column {@code trusted} gives what {@code is_trusted_flag} in phishing_detector/checks/history.py gives, one
+     * condition per row (signal, score, a flag by the history); the query adds the domain and the verdict.
+     */
     @Test
     void theStoreRecordsListsAndAppliesThePoisoningRule() throws SQLException {
         try (var db = new TestDatabase()) {

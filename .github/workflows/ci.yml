@@ -1,7 +1,6 @@
 # Checks on every push to any branch and every pull request. No AWS credentials: nothing here
 # reaches AWS, pushes an image or changes infrastructure. scripts/ci_local.sh runs the same jobs
-# locally, except terraform and checkov (the checks of terraform/); it proves the commands, not
-# this file's syntax or the runner's tools.
+# locally; it proves the commands, not this file's syntax or the runner's tools.
 # Actions are pinned to full commit SHAs (the tag is in the comment), so a
 # moved or compromised tag can't change what runs here.
 name: CI
@@ -18,25 +17,6 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # A throwaway PostgreSQL (the compose image, by digest) so tests/test_postgres.py runs too.
-    # It lives only for this job and holds only test rows, so its password is a fixed placeholder.
-    services:
-      postgres:
-        image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
-        env:
-          POSTGRES_DB: phishdet
-          POSTGRES_USER: phishdet
-          POSTGRES_PASSWORD: ci-only
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U phishdet -d phishdet"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
-    env:
-      # With this set the PostgreSQL tests run (or fail); they skip only when it's missing.
-      TEST_DATABASE_URL: postgresql://phishdet:ci-only@127.0.0.1:5432/phishdet
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,9 +30,9 @@ jobs:
       - name: Install
         run: |
           python -m venv .venv
-          .venv/bin/pip install --require-hashes -r requirements.lock -r requirements-dev.lock
+          .venv/bin/pip install --require-hashes -r detector_service/requirements.lock -r requirements-dev.lock
 
-      # tests/ only (pytest.ini): the web app, the detector and the detector service.
+      # tests/ only (pytest.ini): the detector, the detector service and the scripts.
       - name: Tests
         run: .venv/bin/python -m pytest -q -rs
 
@@ -69,16 +49,13 @@ jobs:
           - name: detector
             dockerfile: detector_service/Dockerfile
             port: "8080"
-          - name: legacy
-            dockerfile: Dockerfile
-            port: "8000"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # Built as scripts/build_push.sh builds (no push); the image's own user must be 10001, because EC2
-      # passes no --user. Then started with the EC2 flags (read-only root, /tmp in memory, no capabilities,
+      # Built for linux/amd64 (no push); the image's own user must be 10001, for a runtime that passes
+      # no --user. Then started with the hardening flags (read-only root, /tmp in memory, no capabilities,
       # no privilege gain) and no database, cache or detector: /healthz must be exactly {"status":"ok"}
       # and the container healthy.
       - name: Build, start and check
@@ -111,7 +88,7 @@ jobs:
           persist-credentials: false
 
       # compose.test.yml (project phishdet-test): the Python suites, the Java integration tests, the contract
-      # suite against Flask and Java, the differential, shared-state and fault runs, smoke and the log checks.
+      # suite, the differential run against the oracle, the fault runs, smoke and the log checks.
       # On a failure the script prints the services' last log lines (the apps' are JSON lines without email
       # content).
       - name: scripts/contract.sh all
@@ -143,8 +120,8 @@ jobs:
       # Every pinned release is at least 7 days old, by the registries' own dates.
       - name: The 7-day rule
         run: >-
-          python scripts/check_release_age.py requirements.lock requirements-dev.lock
-          detector_service/requirements.lock frontend/package-lock.json
+          python scripts/check_release_age.py requirements-dev.lock detector_service/requirements.lock
+          frontend/package-lock.json
           backend/gradle.lockfile backend/buildscript-gradle.lockfile
 
       - name: The Gradle wrapper jar
@@ -165,41 +142,6 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" \
             ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
             git /repo --redact --no-banner
-
-  terraform:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: 1.17.1
-          terraform_wrapper: false
-
-      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
-        with:
-          tflint_version: v0.65.0
-
-      - name: Format
-        run: terraform fmt -check -recursive terraform
-
-      # No backend and no credentials: validate checks the configuration only.
-      - name: Validate
-        run: |
-          for root in terraform/foundation terraform/app; do
-            (cd "$root" && terraform init -backend=false -input=false && terraform validate)
-          done
-
-      - name: tflint
-        env:
-          GITHUB_TOKEN: ${{ github.token }} # tflint --init downloads the pinned AWS ruleset from GitHub
-        run: |
-          for root in terraform/foundation terraform/app; do
-            (cd "$root" && tflint --init && tflint --format compact)
-          done
 
   # infra/, the target design: checked as code only. The script cuts every way to AWS and refuses tests without
   # mocks: no credentials, and every plan is made against mocks.
@@ -232,25 +174,3 @@ jobs:
           python -m venv /tmp/checkov
           /tmp/checkov/bin/pip install checkov==3.4.0
           bash scripts/tf_check.sh
-
-  checkov:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # checkov's package lists Python 3.9-3.12, not 3.13, so this run on 3.12 is the authoritative one.
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      # Every finding that isn't fixed has an inline skip with its reason; anything else fails.
-      - name: checkov
-        run: |
-          python -m venv /tmp/checkov
-          /tmp/checkov/bin/pip install checkov==3.4.0
-          for root in terraform/foundation terraform/app; do
-            (cd "$root" && /tmp/checkov/bin/checkov -d . --framework terraform --quiet --compact)
-          done

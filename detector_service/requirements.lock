@@ -1,5 +1,5 @@
-# The detector service's packages: main's requirements.lock entries for Flask, gunicorn and their dependencies,
-# copied verbatim (no new resolution); tests/test_check_release_age.py checks each equals main's line.
+# The detector service's packages with hashes: Flask and gunicorn (requirements.txt here) and their dependencies,
+# every release at least 7 days old. To update: README, "Updating the dependency locks".
 # Install with: pip install --require-hashes --only-binary :all: -r detector_service/requirements.lock
 blinker==1.9.0 \
     --hash=sha256:b4ce2265a7abece45e7cc896e98dbebe6cead56bcf805a3d23136d145f5445bf \

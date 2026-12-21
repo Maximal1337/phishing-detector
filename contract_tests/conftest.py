@@ -1,8 +1,7 @@
-"""The HTTP contract suite: black-box checks of the public API, run against today's Flask app (legacy) and the new
-Spring Boot API, from the runner container on the compose network (scripts/contract.sh starts and stops everything).
+"""The HTTP contract suite: black-box checks of the public API, from the runner container on the compose network
+(scripts/contract.sh starts and stops everything).
 
-    TARGET_URL    http://legacy:8000 or http://api:8000
-    TARGET_KIND   legacy or java: the intended differences (allowed_differences.md) are checked per kind
+    TARGET_URL    the API, http://api:8000 unless set
     BASIC_AUTH_USER, BASIC_AUTH_PASSWORD   the stack's Basic-auth placeholders; read here, never printed
     RESULTS_DIR   where recordings go (the differential run, and response fixtures for the UI tests)
 
@@ -27,11 +26,10 @@ from urllib.parse import urlsplit
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "tests"))  # tests/helpers.py builds the synthetic emails, as in the web app's tests
+sys.path.insert(0, str(ROOT / "tests"))  # tests/helpers.py builds the synthetic emails
 
 SAMPLES = ROOT / "samples"
-TARGET = urlsplit(os.environ.get("TARGET_URL", "http://legacy:8000"))
-KIND = os.environ.get("TARGET_KIND", "legacy")
+TARGET = urlsplit(os.environ.get("TARGET_URL", "http://api:8000"))
 RESULTS = Path(os.environ.get("RESULTS_DIR", "/results"))
 RULES_VERSION = "a39288cb01ce"  # rules_version() of phishing_detector: a change in any of its files changes it
 SECURITY_HEADERS = {
@@ -43,7 +41,7 @@ SECURITY_HEADERS = {
 EMPTY_INPUT_ERROR = "send an email file (field 'email') or pasted text (field 'text')"
 # The phases scripts/contract.sh selects with these variables skip every test of the other phases. A mistyped
 # phase name would skip them all and pass, so a session with one of them set must pass at least one test.
-PHASE_VARIABLES = ("FAULT", "DIFF_PHASE", "SHARED")
+PHASE_VARIABLES = ("FAULT", "DIFF_PHASE")
 
 
 def basic(user: str, password: str) -> str:
@@ -198,14 +196,9 @@ def scan_text(text: str, headers: dict | None = None, timeout: float = 30) -> Re
 
 def record_fixture(name: str, data) -> None:
     """Keep a response body for the UI's type-guard tests (frontend/src/api/fixtures)."""
-    folder = RESULTS / "fixtures" / KIND
+    folder = RESULTS / "fixtures"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{name}.json").write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-
-
-@pytest.fixture(scope="session")
-def kind() -> str:
-    return KIND
 
 
 _passed = 0

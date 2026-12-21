@@ -9,8 +9,8 @@
 # Per root: fmt, init without a backend and with the lock file read-only, validate, tflint, checkov, terraform test.
 #
 # Needs terraform 1.17, tflint 0.65 and checkov 3.4.0 (or set CHECKOV to its path). The AWS provider is never
-# downloaded on a workstation: it comes from TF_PLUGIN_DIR, or from terraform/foundation/.terraform/providers, which
-# `terraform init` there left behind. Only CI (CI=true) downloads it.
+# downloaded on a workstation: it comes from TF_PLUGIN_DIR, a folder that holds it (for example the
+# .terraform/providers that an earlier `terraform init` left behind). Only CI (CI=true) downloads it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -90,10 +90,10 @@ color=()
 init_args=(-backend=false -input=false -lockfile=readonly)
 plugins=${TF_PLUGIN_DIR:-}
 if [[ -z $plugins && ${CI:-} != true ]]; then
-    plugins=terraform/foundation/.terraform/providers
+    die "set TF_PLUGIN_DIR to a folder that holds the AWS provider; only CI downloads it"
 fi
 if [[ -n $plugins ]]; then
-    [[ -d $plugins ]] || die "no AWS provider in $plugins: run terraform init in terraform/foundation, or set TF_PLUGIN_DIR"
+    [[ -d $plugins ]] || die "no AWS provider in $plugins (TF_PLUGIN_DIR)"
     init_args+=("-plugin-dir=$(native "$plugins")")
 fi
 

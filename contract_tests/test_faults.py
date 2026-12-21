@@ -1,17 +1,14 @@
 """The fault run: what a scan does while a dependency is down. scripts/contract.sh breaks the dependency (docker
 compose pause/stop), runs one phase here with FAULT set, and repairs it; no test here touches docker.
 
-    db_warm          not a fault: fills each worker's database pool before db_paused               (legacy)
-    db_paused        Java: history unavailable: the cautious raise, nothing cached, /api/history 503 (Java)
-                     Flask: a scan hangs (difference 15), pinned with a 15 s client timeout        (legacy)
-    db_down          history unavailable, as above, with the database stopped                       (both apps)
-    db_unroutable    the same with DB_HOST=10.0.0.5, an address nothing answers on                  (Java)
-    cache_paused     a scan still answers with the same verdicts, and the history still flags a domain; under 5 s
-                     on Java, timed on legacy                                                       (both apps)
-    cache_stopped    the same                                                                       (both apps)
-    detector_stopped 503 JSON for a scan, /healthz still 200                                        (Java)
-    slow_input       a header the library reads for minutes is cut off with 503 at about 10 s; others keep answering (Java)
-    graceful_stop    scans in flight while the API stops all complete                               (Java)
+    db_paused        history unavailable: the cautious raise, nothing cached, /api/history 503
+    db_down          the same with the database stopped
+    db_unroutable    the same with DB_HOST=10.0.0.5, an address nothing answers on
+    cache_paused     a scan still answers with the same verdicts within 5 s, and the history still flags a domain
+    cache_stopped    the same
+    detector_stopped 503 JSON for a scan, /healthz still 200
+    slow_input       a header the library reads for minutes is cut off with 503 at about 10 s; others keep answering
+    graceful_stop    scans in flight while the API stops all complete
 
 Every request carries its own X-Request-Id. A phase writes RESULTS_DIR/events-<FAULT>.json: the failure events its
 requests must have left in the log (event, request id); scripts/contract.sh then checks them with
@@ -29,13 +26,12 @@ import time
 
 import pytest
 
-from conftest import AUTH, KIND, RESULTS, SAMPLES, TARGET, assert_security_headers, request, scan_file, scan_text
+from conftest import AUTH, RESULTS, SAMPLES, TARGET, assert_security_headers, request, scan_file, scan_text
 from helpers import make_email
 from scenarios import LOOKALIKE, shop_mail
 
 FAULT = os.environ.get("FAULT")
 pytestmark = pytest.mark.skipif(not FAULT, reason="run by scripts/contract.sh with FAULT set")
-JAVA_ONLY = pytest.mark.skipif(KIND != "java", reason="the detector is a separate service only behind the Java API")
 RUN = hashlib.sha256(str(time.time_ns()).encode()).hexdigest()[:8]  # fresh request ids and domains on every run
 EXPECTED_EVENTS: list[dict] = []
 _ids = iter(range(10_000))
@@ -71,33 +67,7 @@ def flagged(body: dict) -> bool:
     return "history.domain_flagged" in [i["id"] for i in body["indicators"]]
 
 
-@only("db_warm")
-def test_each_worker_has_a_pooled_database_connection():
-    # Flask's workers open their pools on first use. Only a pooled connection hangs on a paused database; a worker
-    # with none gives up after its pool's 3 s wait. Thirty fresh connections reach both of the two workers.
-    for _ in range(30):
-        assert request("GET", "/api/history?limit=1").status == 200
-
-
-@pytest.mark.skipif(KIND != "legacy", reason="the Flask app's hang (difference 15); the Java API answers")
-@only("db_paused")
-def test_database_paused_a_flask_scan_hangs():
-    """A pooled connection waits for the paused database with no socket or statement timeout. A scan that lands on a
-    worker whose pool lost its connection answers in about 3 s instead, so up to three scans are tried."""
-    outcomes = []
-    for _ in range(3):
-        try:
-            response = scan_file(_unique_urgent_mail(), headers={"X-Request-Id": new_id()}, timeout=15)
-        except TimeoutError:
-            outcomes.append("no answer within 15 s")
-            break
-        outcomes.append(f"{response.status} in {response.seconds:.1f} s")
-    print(f"scans with the database paused: {outcomes}")
-    assert outcomes[-1] == "no answer within 15 s"
-
-
-@pytest.mark.skipif(FAULT not in ("db_paused", "db_down", "db_unroutable") or (FAULT == "db_paused" and KIND != "java"),
-                    reason="database phases only (db_paused: Java only)")  # fmt: skip
+@pytest.mark.skipif(FAULT not in ("db_paused", "db_down", "db_unroutable"), reason="database phases only")
 def test_database_down_gives_the_cautious_verdict_and_caches_nothing():
     raw = _unique_urgent_mail()
     first_id = new_id()
@@ -131,11 +101,10 @@ CACHE_PHASES = pytest.mark.skipif(FAULT not in ("cache_paused", "cache_stopped")
 
 def scan_with_the_cache_down(raw: bytes, label: str) -> dict:
     request_id = new_id()
-    response = scan_file(raw, headers={"X-Request-Id": request_id}, timeout=60)  # legacy's redis-py retries are slow
+    response = scan_file(raw, headers={"X-Request-Id": request_id}, timeout=60)
     print(f"{label} with the cache {FAULT.split('_')[1]}: {response.status} in {response.seconds:.2f} s")
     assert response.status == 200
-    if KIND == "java":  # the API's bound (1 s Jedis timeouts, no retries); legacy's redis-py retries are only timed
-        assert response.seconds < 5
+    assert response.seconds < 5  # the API's bound: 1 s Jedis timeouts, no retries
     expect("cache_failed", request_id)
     return response.json()
 
@@ -158,7 +127,6 @@ def test_cache_down_the_history_still_flags_a_domain():
     assert flagged(later) and later["history_status"] == "ok"
 
 
-@JAVA_ONLY
 @only("detector_stopped")
 def test_detector_stopped_gives_503_json_and_health_stays_up():
     request_id = new_id()
@@ -177,7 +145,6 @@ def _slow_input() -> bytes:
     return b"From: alice@example.com\nContent-Type: text/plain" + b"; a=b" * 180_000 + b"\n\nhi\n"
 
 
-@JAVA_ONLY
 @only("slow_input")
 def test_a_slow_input_is_cut_off_while_other_scans_keep_answering():
     results = []
@@ -204,7 +171,6 @@ def test_a_slow_input_is_cut_off_while_other_scans_keep_answering():
     expect("gunicorn", message="WORKER TIMEOUT")
 
 
-@JAVA_ONLY
 @only("graceful_stop")
 def test_scans_in_flight_while_the_api_stops_all_complete():
     """scripts/contract.sh stops the API (SIGTERM) a few seconds after this starts, then runs check_graceful.py on the

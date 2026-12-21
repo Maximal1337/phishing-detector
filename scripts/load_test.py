@@ -1,15 +1,13 @@
-"""Load test of the deployed stack through CloudFront: scans only, in concurrency steps.
+"""Load test of a running API: scans only, in concurrency steps.
 
-    AWS_PROFILE=<profile> python scripts/load_test.py https://<distribution>.cloudfront.net --secret-id <name_prefix>/basic-auth --steps 5,10,20,30,50
-    AWS_PROFILE=<profile> python scripts/load_test.py https://<distribution>.cloudfront.net --secret-id <name_prefix>/basic-auth --steps 40 --step-seconds 600
+    python scripts/load_test.py http://localhost:8000 --steps 5,10,20,30,50
+    python scripts/load_test.py http://localhost:8000 --steps 40 --step-seconds 600
 
-Every worker thread keeps one HTTPS connection and posts the synthetic samples to /api/scan.
-80 % of the scans are unique (a random X-Load-Test header changes the email's SHA-256: a cache
-miss and a new history row), 20 % repeat a sample unchanged (cache hits after the first one).
-Reads the Basic-auth secret inside this process (smoke_test.basic_auth), or the environment with
---auth-env (smoke_test.env_auth), and never prints it. An http:// URL is load-tested over plain HTTP on its own port
-(local stacks). The unavailable column counts results with history_status "unavailable".
-At most 50 threads; only for your own deployment.
+Every worker thread keeps one connection (HTTPS for an https:// URL, plain HTTP for http://) and posts the synthetic
+samples to /api/scan. 80 % of the scans are unique (a random X-Load-Test header changes the email's SHA-256: a cache
+miss and a new history row), 20 % repeat a sample unchanged (cache hits after the first one). Reads the Basic-auth
+credentials from BASIC_AUTH_USER and BASIC_AUTH_PASSWORD (smoke_test.env_auth) and never prints them. The unavailable
+column counts results with history_status "unavailable". At most 50 threads; only for your own deployment.
 """
 
 from __future__ import annotations
@@ -27,7 +25,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from smoke_test import SAMPLES, basic_auth, env_auth, multipart  # noqa: E402
+from smoke_test import SAMPLES, env_auth, multipart  # noqa: E402
 
 MAX_THREADS = 50
 UNIQUE_SHARE = 0.8
@@ -101,20 +99,15 @@ def run_step(url, auth: str, samples: list[bytes], threads: int, seconds: int) -
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("url", help="https://<distribution>.cloudfront.net")
+    parser.add_argument("url", help="the API, e.g. http://localhost:8000")
     parser.add_argument("--steps", default="5,10,20,30,50", help="comma-separated thread counts")
     parser.add_argument("--step-seconds", type=int, default=60)
-    parser.add_argument("--secret-id", help="Secrets Manager name of the Basic-auth secret (foundation output auth_secret_name)")
-    parser.add_argument("--auth-env", action="store_true", help="read BASIC_AUTH_USER and BASIC_AUTH_PASSWORD from the environment")
-    parser.add_argument("--region", default="eu-north-1")
     args = parser.parse_args(argv)
     steps = [int(s) for s in args.steps.split(",")]
     if max(steps) > MAX_THREADS:
         parser.error(f"at most {MAX_THREADS} threads")
-    if not args.auth_env and not args.secret_id:
-        parser.error("give --secret-id or --auth-env")
     url = urlsplit(args.url)
-    auth, _ = env_auth() if args.auth_env else basic_auth(args.secret_id, args.region)
+    auth, _ = env_auth()
     samples = [p.read_bytes() for p in sorted(SAMPLES.iterdir())]
 
     print("threads | start | requests | req/s | p50 ms | p95 ms | p99 ms | errors | unavailable | cached n / p50 / p95 | uncached n / p50 / p95")

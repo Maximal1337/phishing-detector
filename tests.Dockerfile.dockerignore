@@ -1,16 +1,13 @@
 # Allow-list for tests.Dockerfile (build context: the repository root).
 *
-!requirements.lock
 !requirements-dev.lock
 !pytest.ini
 !phishing_detector/
-!webapp/
 !detector_service/
 !samples/
 !scripts/
 !tests/
 !contract_tests/
-!README.md
 !backend/src/test/resources/phishdet/web/multipart/werkzeug-cases.json
 **/__pycache__
 **/.DS_Store
