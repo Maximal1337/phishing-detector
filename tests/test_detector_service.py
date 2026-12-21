@@ -57,6 +57,20 @@ def test_healthz_and_version(client):
     assert body["python"].startswith("3.")
 
 
+def test_rules_version_changes_with_any_rule_file(tmp_path):
+    import shutil
+
+    from phishing_detector import version
+
+    copy = tmp_path / "pd"
+    shutil.copytree(version.PACKAGE, copy, ignore=shutil.ignore_patterns("__pycache__"))
+    before = version.fingerprint(copy)
+    assert before == version.rules_version() and len(before) == 12
+    brands = copy / "data" / "brands.txt"
+    brands.write_text(brands.read_text(encoding="utf-8") + "newbrand newbrand.test" + chr(10), encoding="utf-8")
+    assert version.fingerprint(copy) != before
+
+
 # --- /analysis ---------------------------------------------------------------------------------------------------
 
 
@@ -126,6 +140,16 @@ def test_verdict_of_analysis_equals_finish_with_the_same_history(client, path, f
         return
     assert response.status_code == 200
     assert response.get_json() == {"rules_version": rules_version(), "result": finish(static, store()).to_dict()}
+
+
+def test_no_address_in_what_the_api_caches_or_answers(client):
+    # The API caches /analysis's `static` and answers with /verdict's `result`; the UI shows only fields of the answer.
+    raw = make_email(to="bob@example.org", text="Verify: http://192.0.2.10/login?user=bob@example.org&u2=bob%40example.org" + chr(10))
+    analysis = _analysis(client, raw).get_json()
+    result = _verdict(client, {**analysis, "facts": {"history": {"status": "ok", "trusted_flags": 0}}}).get_json()["result"]
+    assert "links.recipient_in_url" in [i["id"] for i in result["indicators"]]
+    for text in (json.dumps(analysis["static"]), json.dumps(result)):
+        assert "bob" not in text and "[address]" in text
 
 
 def test_the_verdict_round_trip_flags_and_raises_as_the_web_app(client):
