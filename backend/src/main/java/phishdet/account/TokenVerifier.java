@@ -15,7 +15,10 @@ import com.nimbusds.jwt.JWTClaimsSet;
  */
 public final class TokenVerifier {
 
-    /** From sign-in on; also the refresh token's life in the user pool. */
+    /**
+     * Also the refresh token's life in the user pool. Counted here from the token's iat, so it is only the latest possible
+     * end: a refreshed token is younger than its sign-in, which usually ends when Cognito refuses the next refresh.
+     */
     static final Duration SIGN_IN_LIFE = Duration.ofHours(8);
     /** A session of a sign-in through our own form ("sso" ids belong to Cognito's pages, which are not used). */
     private static final Pattern SID = Pattern.compile("tkn[a-z0-9]{25}");
@@ -82,7 +85,11 @@ public final class TokenVerifier {
         if (person.isEmpty()) {
             return Refusal.INVALID;
         }
-        var role = role(claims.getStringListClaim("cognito:groups"), person.get().org());
+        var groups = claims.getStringListClaim("cognito:groups");
+        if (groups != null && groups.contains(null)) {
+            return Refusal.INVALID;
+        }
+        var role = role(groups, person.get().org());
         if (role.isEmpty()) {
             return Refusal.NO_ROLE;
         }

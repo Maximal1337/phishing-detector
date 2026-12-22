@@ -9,9 +9,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -20,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import com.nimbusds.jose.JOSEObjectType;
@@ -35,13 +41,15 @@ import phishdet.account.TokenVerifier.Checked;
 import phishdet.account.TokenVerifier.Refusal;
 import phishdet.account.TokenVerifier.SignedIn;
 import phishdet.log.EventLog;
+import phishdet.testing.StuckServer;
 import phishdet.testing.TokenMint;
 
 /** Which access tokens count, whose they are and for how long; and what happens when the keys can't be fetched. */
 @Timeout(60)
 class TokenVerifierTest {
 
-    private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+    /** Yesterday: only the injected clock may count, and by the real one every token here has long expired. */
+    private static final Instant NOW = Instant.now().minus(Duration.ofDays(1)).truncatedTo(ChronoUnit.SECONDS);
     private static final Duration MAX_AGE = Duration.ofSeconds(300);
     private static final TokenMint MINT = new TokenMint();
     private static final TokenVerifier VERIFIER = verifier(NOW);
@@ -89,6 +97,8 @@ class TokenVerifierTest {
                 Arguments.of("two organisations", change(c -> c.claim("username", "anna@acme@x")), Refusal.INVALID),
                 Arguments.of("a colon in the name", change(c -> c.claim("username", "anna@ac:me")), Refusal.INVALID),
                 Arguments.of("groups that are no list", change(c -> c.claim("cognito:groups", "acme:admin")), Refusal.INVALID),
+                Arguments.of("a null among the groups",
+                        change(c -> c.claim("cognito:groups", Arrays.asList(null, "acme:admin"))), Refusal.INVALID),
                 Arguments.of("no groups", change(c -> c.claim("cognito:groups", null)), Refusal.NO_ROLE),
                 Arguments.of("an empty list of groups", change(c -> c.claim("cognito:groups", List.of())), Refusal.NO_ROLE),
                 Arguments.of("two roles", change(c -> c.claim("cognito:groups", List.of("acme:admin", "acme:employee"))), Refusal.NO_ROLE),
@@ -130,7 +140,7 @@ class TokenVerifierTest {
         assertThat(VERIFIER.check(parts[0] + "." + Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(changed.getBytes(StandardCharsets.UTF_8)) + "." + parts[2])).as("a changed payload").isEqualTo(Refusal.INVALID);
 
-        for (var text : List.of("", "x", "a.b.c", "eyJ.eyJ.", MINT.sign(claims) + "x")) {
+        for (var text : List.of("", "x", "a.b.c", "eyJ.eyJ.", "bnVsbA.x.y", MINT.sign(claims) + "x")) { // the fifth: "null"
             assertThat(VERIFIER.check(text)).as(text).isEqualTo(Refusal.INVALID);
         }
     }
@@ -184,10 +194,12 @@ class TokenVerifierTest {
             var token = mint.sign(TokenMint.claims(NOW).build());
             mint.down = true;
             for (int i = 0; i < 3; i++) {
-                assertThat(catchThrowableOfType(KeysUnavailable.class, () -> verifier.check(token))).as("request " + i).isNotNull();
+                var unavailable = catchThrowableOfType(KeysUnavailable.class, () -> verifier.check(token));
+                assertThat(unavailable).as("request " + i).isNotNull();
+                assertThat(unavailable.fetchesUsedUp()).as("request " + i).isEqualTo(i == 2);
             }
-            assertThat(mint.fetches).hasValueLessThanOrEqualTo(2);
-            assertThat(log.events("jwks_unavailable")).hasSize(3).allSatisfy(e -> {
+            assertThat(mint.fetches).hasValue(2);
+            assertThat(log.events("jwks_unavailable")).as("one line for each fetch").hasSize(2).allSatisfy(e -> {
                 assertThat(e).containsEntry("level", "ERROR").containsKey("error");
                 assertThat(e.toString()).doesNotContain("127.0.0.1").doesNotContain("eyJ");
             });
@@ -206,6 +218,54 @@ class TokenVerifierTest {
                 assertThat(verifier.check(token)).isInstanceOf(SignedIn.class);
             }
             assertThat(mint.fetches).as("it did try").hasValueGreaterThan(1);
+        }
+    }
+
+    /** Cognito has a new key, and just then the key set can't be fetched: only the old keys are at hand. */
+    @Test
+    void aNewKeyIsNotTakenForAForgeryWhileTheKeySetIsDown() throws Exception {
+        try (var mint = new TokenMint(); var log = EventLog.capture()) {
+            var verifier = verifier(new CognitoKeys(mint.url(), Duration.ofHours(1), Duration.ofSeconds(30), Duration.ofSeconds(1)), NOW, MAX_AGE);
+            var claims = TokenMint.claims(NOW).build();
+            assertThat(verifier.check(mint.sign(claims))).isInstanceOf(SignedIn.class);
+            var rotated = TokenMint.newKey("kid-2");
+            mint.serve(rotated);
+            mint.down = true;
+            Thread.sleep(1_100); // a new window
+            for (int i = 0; i < 3; i++) {
+                assertThat(catchThrowableOfType(KeysUnavailable.class, () -> verifier.check(TokenMint.sign(claims, rotated))))
+                        .as("request " + i).isNotNull();
+            }
+            assertThat(log.events("jwks_unavailable")).as("one line for each fetch").hasSize(mint.fetches.get() - 1);
+            assertThat(verifier.check(mint.sign(claims))).as("the old key").isInstanceOf(SignedIn.class);
+            assertThat(verifier.check(TokenMint.sign(claims, TokenMint.newKey("kid-1")))).as("another key under the old kid")
+                    .isEqualTo(Refusal.INVALID);
+
+            mint.down = false;
+            Thread.sleep(1_100);
+            assertThat(verifier.check(TokenMint.sign(claims, rotated))).isInstanceOf(SignedIn.class);
+            assertThat(verifier.check(TokenMint.sign(claims, TokenMint.newKey("made-up")))).isEqualTo(Refusal.INVALID);
+        }
+    }
+
+    /** One request fetches and the others wait for it, 2 s at most; the fetch itself ends after 2 s as well. */
+    @ParameterizedTest
+    @CsvSource({"SAYS_NOTHING, 3000", "BYTE_BY_BYTE, 4500"})
+    void aStuckKeySetHoldsNobodyForLong(StuckServer.Behaviour behaviour, long millis) throws Exception {
+        try (var server = new StuckServer(behaviour); var log = EventLog.capture(); var requests = Executors.newFixedThreadPool(8)) {
+            var verifier = verifier(new CognitoKeys(server.url()), NOW, MAX_AGE);
+            var token = MINT.sign(claims(c -> { }));
+            long start = System.nanoTime();
+            var answers = new ArrayList<Future<KeysUnavailable>>();
+            for (int i = 0; i < 8; i++) {
+                answers.add(requests.submit(() -> catchThrowableOfType(KeysUnavailable.class, () -> verifier.check(token))));
+            }
+            for (var answer : answers) {
+                assertThat(answer.get(30, TimeUnit.SECONDS)).isNotNull();
+            }
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(millis));
+            assertThat(server.requests).hasValueBetween(1, 2);
+            assertThat(log.events("jwks_unavailable")).isNotEmpty();
         }
     }
 
