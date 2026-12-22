@@ -42,7 +42,7 @@ import software.amazon.awssdk.services.cognitoidentityprovider.model.UserSession
 class CognitoIT {
 
     private static final Env ENV = Env.system(); // compose.test.yml, x-cognito
-    private static final CognitoIdentityProviderClient CLIENT = CognitoConfig.client(ENV);
+    private static final CognitoIdentityProviderClient CLIENT = CognitoConfig.client(ENV, Duration.ofSeconds(10));
 
     @AfterAll
     static void close() {
