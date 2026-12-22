@@ -306,12 +306,11 @@ public final class Cognito {
             if (operation.equals(REVOKE) && (failed instanceof ResourceNotFoundException || failed instanceof UserNotFoundException)) {
                 return new SessionGone();
             }
-            if (operation.equals(REVOKE) && failed instanceof NotAuthorizedException) {
-                return unavailable(operation, failed);
-            }
+            // Only these check who somebody is. From any other call the same errors mean that the call itself went wrong.
+            boolean checksPerson = operation.equals(SIGN_IN) || operation.equals(FIRST_PASSWORD);
             return switch (failed) {
-                case NotAuthorizedException refused -> new Refused(reason(refused));
-                case UserNotFoundException _, PasswordResetRequiredException _, UserNotConfirmedException _ ->
+                case NotAuthorizedException refused when checksPerson -> new Refused(reason(refused));
+                case UserNotFoundException _, PasswordResetRequiredException _, UserNotConfirmedException _ when checksPerson ->
                     new Refused("refused");
                 case UsernameExistsException _ -> new Taken();
                 case InvalidPasswordException _ -> new BadPassword();
@@ -321,6 +320,7 @@ public final class Cognito {
                 }
                 case FeatureUnavailableInTierException _ -> new PoolTier();
                 case TooManyRequestsException _, LimitExceededException _ -> busy(operation);
+                case AwsServiceException throttled when throttled.isThrottlingException() -> busy(operation);
                 default -> unavailable(operation, failed);
             };
         }

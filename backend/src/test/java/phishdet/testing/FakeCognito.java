@@ -84,7 +84,9 @@ public final class FakeCognito implements CognitoIdentityProviderClient {
 
     @Override
     public AdminInitiateAuthResponse adminInitiateAuth(AdminInitiateAuthRequest request) {
-        return answer("AdminInitiateAuth", request, tokens("access", "refresh"));
+        // As Cognito without rotation: a refresh brings no new refresh token.
+        return answer("AdminInitiateAuth", request,
+                tokens("access", request.authFlow() == AuthFlowType.REFRESH_TOKEN_AUTH ? null : "refresh"));
     }
 
     @Override

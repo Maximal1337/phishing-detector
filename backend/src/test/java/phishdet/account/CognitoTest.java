@@ -133,22 +133,28 @@ class CognitoTest {
     @Test
     void throttlingIsBusyAndNeverARefusal() {
         for (var error : List.of(error(TooManyRequestsException.builder(), TooManyRequestsException.class),
-                error(LimitExceededException.builder(), LimitExceededException.class))) {
+                error(LimitExceededException.builder(), LimitExceededException.class), iamRefusal("ThrottlingException", 400))) {
             fake.on("AdminUserGlobalSignOut", error);
             try (var log = EventLog.capture(); var calls = cognito.forSignedIn("r1")) {
                 assertThatThrownBy(() -> calls.signOutEverywhere("anna@acme")).isInstanceOf(IdpBusy.class);
                 assertThat(log.events("idp_busy")).singleElement().satisfies(e -> assertThat(e).containsEntry("level", "WARN")
                         .containsEntry("operation", "AdminUserGlobalSignOut").containsEntry("request_id", "r1"));
+                assertThat(log.lines().toString()).doesNotContain("olga").doesNotContain("eyJ");
             }
         }
     }
 
     @Test
     void anythingUnexpectedIsUnavailableAndLogsTheClassNameOnly() {
+        // The SDK throws the last one when its wait for credentials is interrupted. The four before it are a refusal only
+        // where somebody's password or refresh token is checked, and this call checks none.
         for (var error : List.of(error(InternalErrorException.builder(), InternalErrorException.class),
                 error(ResourceNotFoundException.builder(), ResourceNotFoundException.class),
                 error(InvalidParameterException.builder(), InvalidParameterException.class),
-                iamRefusal("AccessDeniedException", 403), ApiCallTimeoutException.create(2000))) {
+                iamRefusal("AccessDeniedException", 403), ApiCallTimeoutException.create(2000), FakeCognito.notAuthorized(CANARY),
+                error(UserNotFoundException.builder(), UserNotFoundException.class),
+                error(PasswordResetRequiredException.builder(), PasswordResetRequiredException.class),
+                error(UserNotConfirmedException.builder(), UserNotConfirmedException.class), new IllegalStateException(CANARY))) {
             fake.on("AdminDisableUser", error);
             try (var log = EventLog.capture(); var calls = cognito.forAdmin("r1")) {
                 assertThatThrownBy(() -> calls.disable("olga@acme")).isInstanceOf(IdpUnavailable.class).hasMessage(null).hasNoCause();
@@ -199,7 +205,7 @@ class CognitoTest {
             assertThatThrownBy(() -> calls.revokeSession("anna@acme", "tkn1")).isInstanceOf(TrackingOff.class);
             assertThat(log.events("session_tracking_off")).singleElement().satisfies(e -> assertThat(e)
                     .containsEntry("level", "ERROR").containsEntry("operation", "AdminRevokeUserSession"));
-            assertThat(log.lines().toString()).doesNotContain("tkn1");
+            assertThat(log.lines().toString()).doesNotContain("tkn1").doesNotContain("olga").doesNotContain("eyJ");
         }
     }
 
@@ -261,7 +267,7 @@ class CognitoTest {
             assertThat(List.of(s1, s2, a1, a2)).doesNotHaveDuplicates();
             assertThatThrownBy(() -> cognito.forAdmin("a3")).isInstanceOf(IdpBusy.class);
             try (var refresh = cognito.forSignedIn("r1")) {
-                assertThat(refresh.refresh("refresh")).isEqualTo(new Tokens("access", "refresh"));
+                assertThat(refresh.refresh("refresh")).isEqualTo(new Tokens("access", null));
             }
         }
     }
