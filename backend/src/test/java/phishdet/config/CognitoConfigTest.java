@@ -124,6 +124,21 @@ class CognitoConfigTest {
         }
     }
 
+    /** The SDK alone would try a silent address several times, and wait for the last byte of a slow answer. */
+    @ParameterizedTest
+    @CsvSource({"SAYS_NOTHING", "BYTE_BY_BYTE"})
+    void stuckCredentialsDelayTheStartByFiveSecondsAtMost(StuckServer.Behaviour behaviour) throws Exception {
+        var env = new Env(Map.of("COGNITO_REGION", "eu-north-1", "COGNITO_JWKS_URL", CLOSED));
+        client(standIn(CLOSED, CLOSED), API).close(); // a warm JVM
+        try (var stuck = new StuckServer(behaviour)) {
+            System.setProperty("aws.containerCredentialsFullUri", stuck.url());
+            long start = System.nanoTime();
+            client(env, API).close();
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(5_800));
+            assertThat(stuck.requests).hasPositiveValue();
+        }
+    }
+
     /** On AWS the credentials come from the container's own address; this one is made up. */
     @ParameterizedTest
     @CsvSource({"200", "500"})

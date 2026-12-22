@@ -68,7 +68,8 @@ public class CognitoConfig {
      * Lets the JVM load what a call needs before the API takes requests: on half a CPU a first call without it takes
      * longer than the 2 s it may. A call with made-up data to a closed port of this machine loads the SDK; a request for the
      * pool's public keys, whose answer is thrown away, does a first TLS handshake; then the client gets its credentials.
-     * Nothing that goes wrong here stops the start: only the request's error is logged, by its class.
+     * Nothing that goes wrong here stops the start, and the last two wait 5 s at most. Only the error of the request for
+     * the keys is logged, by its class.
      */
     private static void warmUp(CognitoIdentityProviderClient client, Env env) {
         long start = System.nanoTime();
@@ -85,7 +86,8 @@ public class CognitoConfig {
             keySet.getInputStream().close();
             return null;
         }));
-        attempt(() -> client.serviceClientConfiguration().credentialsProvider().resolveIdentity().join());
+        attempt(() -> Deadline.call(Duration.ofSeconds(5),
+                () -> client.serviceClientConfiguration().credentialsProvider().resolveIdentity().join()));
         EventLog.info("sign_in_warmed_up", "duration_ms", Math.round((System.nanoTime() - start) / 1e5) / 10.0, "error", error);
     }
 
