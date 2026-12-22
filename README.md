@@ -1,7 +1,8 @@
 # Phishing detector
 
 A rule-based email phishing detector and the service around it: a Spring Boot API with a React UI, the detector as an
-internal Python service, PostgreSQL for the scan history and Valkey as a cache, run locally with docker compose.
+internal Python service, PostgreSQL for the scan history, Valkey as a cache and Amazon Cognito for the sign-in (a
+stand-in for it locally), run with docker compose.
 `infra/` holds the Terraform of its AWS target: written and checked with scanners and mocked tests, never applied.
 
 The version submitted for the assignment, a Flask app that Terraform deployed on AWS, is the tag `submission`; "The
@@ -40,7 +41,7 @@ never full email addresses or the subject.
 **History without poisoning.** An earlier phishing verdict counts against a sender domain only if the domain is itself a
 lookalike of a brand's. An ordinary domain is never flagged: an uploaded file doesn't prove who sent it, also when it
 says that DMARC passed, so anyone could put a bank's address in the From line of a phishing mail and make the bank's
-real mail look suspicious afterwards. The scan must also reach the phishing score (50) by itself: a verdict raised
+real mail look suspicious afterwards. A flag counts only in the organisation whose member scanned the mail. The scan must also reach the phishing score (50) by itself: a verdict raised
 because the history was unavailable makes no flag, and neither does a scan that the history itself flagged, so the
 evidence "N earlier phishing scan(s)" now usually says 1. What this still allows is under "Known limitations before
 production" in Security.
@@ -80,36 +81,43 @@ Notes:
 flowchart LR
   user(["Browser, smoke_test.py, load_test.py"])
   subgraph stack["docker compose, project phishdet-triage"]
-    api["api: Spring Boot 4.2, Java 25<br/>Basic auth, /api/*, /healthz, the React UI"]
+    api["api: Spring Boot 4.2, Java 25<br/>sign-in, /api/*, /healthz, the React UI"]
     subgraph backend["network backend: internal, no route out"]
       det["detector: phishing_detector<br/>gunicorn, 4 sync workers, 10 s timeout"]
       db[("db: PostgreSQL 18<br/>volume phishdet-triage_pgdata")]
       cache[("cache: Valkey 8")]
       mig["migrate: Flyway, once, as the owner"]
     end
+    subgraph idp["network idp: internal, no route out"]
+      cog["cognito: moto plays Amazon Cognito"]
+      first["first-admin: groups and the first admin, at every start"]
+    end
   end
   user -- "127.0.0.1:8000, the only published port" --> api
   api -- "/internal/v1, HTTP/1.1" --> det
   api -- "phishdet_app: SELECT, INSERT" --> db
   api --> cache
+  api -- "sign-in, refresh, sign-out" --> cog
   mig --> db
+  first --> cog
 ```
 
 - **One source per concern.** Python keeps the parsing, the checks, the weights, the thresholds, the cautious verdict,
-  the trusted signals and `rules_version`; Java keeps HTTP, auth, the database, the cache and the logs, and passes the
+  the trusted signals and `rules_version`; Java keeps HTTP, sign-in, the database, the cache and the logs, and passes the
   detector's JSON through untouched. The detector service has two calls, because the API needs the sender domain
   before it can read the history: `POST /internal/v1/analysis` (the raw bytes → the email's own analysis, cacheable by
   its SHA-256) and `POST /internal/v1/verdict` (that analysis plus the history fact → the result). A rules version
   that changed between the two calls (a rollout) gives 409 and the scan is redone once.
-- **A scan** takes these steps: the cached analysis or a new one, the history check through the reputation marks in
-  Valkey and then PostgreSQL, the verdict, the analysis cached unless the history was unavailable, the row recorded in
-  one autocommitted statement, and the mark written after the commit. No retries on a timeout or a 5xx: a hostile
+- **A scan** takes these steps: the cached analysis or a new one, the history check in PostgreSQL, the verdict, the
+  analysis cached unless the history was unavailable, and the row recorded, each database step in a transaction of its
+  own that names the person's organisation. No retries on a timeout or a 5xx: a hostile
   input would cost twice. The detector being down or stuck gives 503 within about 11 s; its sync workers are killed
   after 10 s, so one slow input stalls one process, not the service.
 - **Bounded waits.** PostgreSQL: a connection within 3 s, statements 3 s, the socket 5 s; Valkey: 1 s, and after one
-  failure a scan skips the cache for the rest of its steps. A database outage gives the cautious verdict in about
+  failure a scan skips the cache for the rest of its steps; Cognito: 2 s a call, and a few calls at once, the rest is
+  refused as busy. A database outage gives the cautious verdict in about
   6 s, and a scan with the cache down stays under 5 s (the fault runs check both).
-- **The schema belongs to the migrate job** (Flyway, V1-V4), which runs as the owner before the API starts; the API
+- **The schema belongs to the migrate job** (Flyway, V1-V5), which runs as the owner before the API starts; the API
   never runs DDL and logs in as `phishdet_app`. The `trusted` column is computed by PostgreSQL, so the API needs no
   poisoning rule of its own. The one copy in Java is in `MemoryScanStore`, the history for runs without a database.
 - **Forms are read as Werkzeug reads them.** The API has its own multipart parser
@@ -120,8 +128,7 @@ flowchart LR
   checks the port.
 - **HTTP hardening:** request ids are kept only when they look like ids; a cross-site browser write (`Sec-Fetch-Site`
   cross-site or same-site, or a foreign `Origin`) gets 403; every error the app answers is JSON (some malformed
-  requests never reach it: Tomcat refuses them with its own 400 page). Auth checks both the user name and the
-  password, always both, in constant time.
+  requests never reach it: Tomcat refuses them with its own 400 page).
 - **Logs** are JSON lines, one event each with the request id, plus `ts` and `level`; framework lines are
   `event: spring` and keep only the error's class name on warnings and errors.
 
@@ -129,16 +136,13 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  req(["POST /api/scan"]) --> static{"Analysis cached?<br/>Valkey static:#lt;rules_version#gt;:#lt;sha256#gt;"}
+  req(["POST /api/scan"]) --> static{"Analysis cached?<br/>Valkey static:#lt;org#gt;:#lt;rules_version#gt;:#lt;sha256#gt;"}
   static -->|"miss"| analyze["Detector: parse the email, run the rules<br/>headers, sender, links, wording, attachments"]
   analyze -.->|"save for 1 h, unless the history is down"| static
-  static -->|"hit"| mark{"Domain flagged?<br/>Valkey flag:#lt;rules_version#gt;:#lt;domain#gt;"}
-  analyze --> mark
-  mark -->|"no mark"| query[("PostgreSQL: up to 5 trusted flags<br/>index-only scan")]
-  query -->|"restore the mark if found"| score
-  mark -->|"mark found"| score["Detector: score and verdict<br/>sum of weights, capped at 100"]
+  static -->|"hit"| query[("PostgreSQL: up to 5 trusted flags<br/>of the organisation, index-only scan")]
+  analyze --> query
+  query --> score["Detector: score and verdict<br/>sum of weights, capped at 100"]
   score --> insert[("PostgreSQL: INSERT INTO scans")]
-  insert -->|"after the commit, trusted flags only"| remember["Valkey: add the email to the domain's mark"]
   insert --> resp(["JSON result"])
 ```
 
@@ -159,7 +163,7 @@ and what is left out or uncertain.
 | `backend/` | The Spring Boot API (Java 25, Gradle with locked and verified dependencies), its Flyway migrations, unit and integration tests, and `Dockerfile` (UI, dependencies, tests, jar, JRE runtime). |
 | `frontend/` | The React UI (Vite, TypeScript, Tailwind), built into the API's image; `src/api/fixtures` are API responses the contract suite recorded. |
 | `db/init/` | Creates the API's database login when the compose volume is new. |
-| `docker-compose.yml` | The local stack (project `phishdet-triage`): api, migrate, detector, db, cache. |
+| `docker-compose.yml` | The local stack (project `phishdet-triage`): api, migrate, first-admin, detector, db, cache, cognito. |
 | `samples/` | Fifteen synthetic samples (13 emails with headers, 2 body-only texts). |
 | `tests/` | pytest: the detector, the detector service and the scripts. |
 | `contract_tests/` | The black-box HTTP suite against the API; `oracle.py`, what the API must answer, from the detector library with a history in memory; the differential and fault runs; the log check. |
@@ -204,15 +208,16 @@ The API with its UI, the detector service, PostgreSQL 18, Valkey 8, a stand-in f
 is installed on the host but Docker.
 
 ```bash
-cp .env.example .env        # then set your own POSTGRES_PASSWORD, APP_DB_PASSWORD and ORG_ADMIN_PASSWORD (and BASIC_AUTH_* to turn on auth)
+cp .env.example .env        # then set your own POSTGRES_PASSWORD, APP_DB_PASSWORD, ORG_ADMIN_PASSWORD and COOKIE_KEY
 docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" up -d --build --wait
 docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" ps -a   # migrate and first-admin "exited (0)"; the others healthy
 ```
 
 The first build downloads the JDK, Node and Gradle with the locked dependencies (about 0.7 GB) and runs the UI checks
-and the Java unit tests; later builds reuse the layers. Open http://127.0.0.1:8000: Scan (paste or upload), History
-(the latest 100 scans, with filters) and Dashboard. Only `127.0.0.1:8000` is published; the database and the cache
-are reachable only inside the stack (`docker compose -p phishdet-triage -f ... exec db sh -c 'psql -U "$POSTGRES_USER" phishdet'`).
+and the Java unit tests; later builds reuse the layers. Open http://127.0.0.1:8000 in Chrome or Firefox and sign in as
+`admin@local` with your `ORG_ADMIN_PASSWORD`; the same form then asks for a password of your own (15 to 64 characters).
+The pages: Scan (paste or upload), History (the latest 100 scans, with filters) and Dashboard. Only `127.0.0.1:8000` is
+published; the database, the cache and the stand-in are reachable only inside the stack (`docker compose -p phishdet-triage -f ... exec db sh -c 'psql -U "$POSTGRES_USER" phishdet'`).
 Stop with `docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" down`; `down -v` also deletes the local
 database.
 
@@ -224,15 +229,48 @@ database.
   The API logs in as `phishdet_app` with `APP_DB_PASSWORD` and may only read and add scan rows. The login is created
   when the volume is new (`db/init/10-app-login.sh`), so changing either password later needs `down -v` (and loses the
   local history), as with the submitted version's stack.
-- **Without `DB_HOST`** the API keeps its history in memory; **without `CACHE_URL`** it caches nothing (same verdicts,
-  slower); without `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` (both) auth is off, for local use only.
+- **If `up` stops at `first-admin` or `cognito`**, its log says why (`... logs first-admin cognito`): the rule that the
+  name or the password in `.env` breaks, or the ids to put into the compose file.
+- **The stand-in for Cognito keeps people in memory.** When it restarts it knows nobody. Run `up` again: `first-admin`
+  makes `admin@local` anew, with the password from `.env`, and you choose your own again. Until then a browser that was
+  signed in shows "the sign-in service is unavailable": press "Sign out" there. The scans stay in PostgreSQL, under the
+  same name. For the same reason a new `ORG_ADMIN_PASSWORD` in `.env` counts only after `down` and `up` (without `-v`):
+  the stand-in then forgets every local account. `standin/` has the program; it signs with a test key that everybody can
+  download, so it must never be reachable from outside.
+- **A second organisation**, or a new first admin when nobody can sign in to the old one (another `ORG_ADMIN`):
 
-API, the same as the submitted version's: `POST /api/scan` (multipart field `email`, or form field `text`) returns the
-result as JSON plus `cached`; `GET /api/history?limit=20` (1 to 100); `GET /api/version` (app and rules version);
-`GET /healthz` (no auth, exactly `{"status":"ok"}`).
+  ```bash
+  read -rs ORG_ADMIN_PASSWORD && export ORG_ADMIN_PASSWORD   # the temporary password, 15 to 64 characters
+  ORG_NAME=globex ORG_ADMIN=dana docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" run --rm first-admin
+  unset ORG_ADMIN_PASSWORD
+  ```
+- **Without `DB_HOST`** the API keeps its history in memory; **without `CACHE_URL`** it caches nothing (same verdicts,
+  slower); without any `COGNITO_*` and `COOKIE_KEY` it starts, but answers every `/api/` call with 503
+  `sign-in is not configured`. No setting turns the sign-in off.
+
+The API. `/healthz`, the pages and `POST /api/session` are open; every other `/api/` call needs a signed-in person.
+
+| Call | What it does |
+|---|---|
+| `POST /api/scan` | scans the multipart field `email` or the form field `text`; the result as JSON plus `cached` |
+| `GET /api/history?limit=20` | the latest scans of your organisation (1 to 100) |
+| `GET /api/version` | the app's and the rules' version |
+| `GET /healthz` | exactly `{"status":"ok"}` |
+| `POST /api/session` | signs in: JSON `name`, `password` and, with a temporary password, `new_password` |
+| `GET /api/session` | who is signed in |
+| `DELETE /api/session` | signs this browser out |
+| `PUT /api/session/password` | changes the own password: JSON `current` and `new` |
+
+With `curl`, sign in once, then send the cookies along (the password goes in through standard input, so it is in no
+command line; the file `cookies.txt` is as good as your sign-in for up to 8 hours). The first command is for an account
+that has its own password already:
 
 ```bash
-curl -s -u "$BASIC_AUTH_USER:$BASIC_AUTH_PASSWORD" -F "email=@samples/phishing_spoofed_bank.eml" http://127.0.0.1:8000/api/scan
+read -rsp "Password: " PASSWORD
+PASSWORD=$PASSWORD python3 -c 'import json, os; print(json.dumps({"name": "admin@local", "password": os.environ["PASSWORD"]}))' \
+  | curl -s -c cookies.txt -H "Content-Type: application/json" --data-binary @- http://127.0.0.1:8000/api/session
+curl -s -b cookies.txt -F "email=@samples/phishing_spoofed_bank.eml" http://127.0.0.1:8000/api/scan
+curl -s -b cookies.txt -X DELETE http://127.0.0.1:8000/api/session; rm cookies.txt; unset PASSWORD
 ```
 
 ### How the API reads requests
@@ -249,13 +287,15 @@ What a client notices, each pinned by the contract suite (`contract_tests/test_c
 - **Errors** are JSON `{"error": ...}`, 404, 405 and 500 too, with the security headers and a request id. The detector
   down or stuck gives 503 `{"error": "the analysis service is unavailable"}` within about 11 s; a crash in the rules
   gives 500 `{"error": "the analysis failed"}`.
-- **Tomcat answers some requests itself**, before auth and without the API's JSON or headers: 400 for a raw character
+- **Tomcat answers some requests itself**, before the sign-in check and without the API's JSON or headers: 400 for a raw character
   that must be percent-encoded (such as `|` in the query), a repeated `Host` or `Content-Length`, or a body shorter
-  than its `Content-Length`; 405 for `TRACE`. A repeated `Content-Type` gets the API's JSON 400, also before auth. A
+  than its `Content-Length`; 405 for `TRACE`. A repeated `Content-Type` gets the API's JSON 400, also before it. A
   request with both `Transfer-Encoding: chunked` and `Content-Length` is read by its chunks, answered, and its
   connection closed.
-- **Basic auth.** The scheme name is case-insensitive, the base64 strict, the credentials UTF-8; the user name ends at
-  the first colon. `/healthz` needs no auth; every other path, known or not, answers 401 first.
+- **Who may call what.** An unknown path under `/api/` answers 401 to a stranger, like a known one, and 404 to somebody
+  signed in. A 401 clears the cookies; a 503 of the sign-in service keeps them.
+- **JSON calls** take only `Content-Type: application/json` (else 415), at most 4,096 bytes (else 413), and exactly the
+  fields above, all strings (else 400).
 - **Request ids.** `X-Request-Id` is echoed only if it matches `^[A-Za-z0-9._-]{1,64}$`; otherwise a new 32-hex id
   replaces it.
 - **Cross-site writes.** A POST, PUT, PATCH or DELETE with `Sec-Fetch-Site: cross-site` or `same-site`, or with an
@@ -271,14 +311,21 @@ V1 and V2 change nothing; V3 adds the API's role and grants, and takes the right
 database away from PUBLIC; V4 gives the `trusted` column its current rule, for the old rows too. V4 rewrites the table
 under an exclusive lock: 1 to 4 s for 200,000 rows and 5 to 12 s for a million, depending on the load (PostgreSQL 18.4
 in Docker; expect longer on RDS). Until it ends nothing can read or write the history. If it can't get the lock within
-5 s it fails, changes nothing, and can be run again. If you start the services one by one, run `migrate` before the
-new detector: otherwise a domain's mark in Valkey can be made by the old rule, and it lasts 7 days. If a run is
+5 s it fails, changes nothing, and can be run again. V5 gives every scan an organisation and an author, and lets the
+API's login see and add only the rows of the organisation its transaction names; the API of an earlier version can no
+longer read or write the table after it. If a run is
 interrupted while building the index (V2), Flyway records it as failed. Remove the failed entry, then run `migrate`
 again, which drops the invalid index and builds it anew:
 
 ```bash
 docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" exec db sh -c 'psql -U "$POSTGRES_USER" phishdet -c "DELETE FROM flyway_schema_history WHERE NOT success"'
 docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" run --rm migrate
+```
+
+Scans from before V5 have no organisation: nobody sees them and they flag nothing. To give them to a person:
+
+```bash
+docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" exec db sh -c 'psql -U "$POSTGRES_USER" phishdet -c "UPDATE scans SET org = '"'local'"', login = '"'admin'"' WHERE org IS NULL"'
 ```
 
 Two jobs at once are safe: Flyway polls a session-level advisory lock, so the waiting one holds no snapshot that the
@@ -337,9 +384,10 @@ python -m pytest -q          # in the environment above: tests/ only (pytest.ini
   `docker build -f backend/Dockerfile --target build .` The `build` stage needs both the UI's `web` stage and the
   `test` stage, and stops before the runtime image; `--target test` alone runs only the Java unit tests.
 - **Integration** (`scripts/contract.sh`, the only caller of docker in these runs; nothing mounts the Docker socket):
-  `java` runs the Java integration tests against PostgreSQL and Valkey, the contract suite against the API, the
-  differential run, the fault runs (database paused, stopped or unroutable, cache paused or stopped, detector stopped,
-  a slow input, the API stopped under load), smoke and the log checks; `all` runs `pytest` and `java`; `load` runs
+  `java` runs the Java integration tests against PostgreSQL, Valkey and the stand-in for Cognito, the contract suite
+  against the API, the sign-in suite with two browsers on two instances, the differential run, the fault runs (database
+  paused, stopped or unroutable, cache paused or stopped, detector stopped, Cognito paused, unroutable or down together
+  with the database, a flood of sign-ins, a slow input, the API stopped under load), smoke and the log checks; `all` runs `pytest` and `java`; `load` runs
   `load_test.py` at 10 and 50 threads (local numbers). The differential run scans a fixed sequence
   (`contract_tests/scenarios.py`) from an empty database and cache, once with Valkey and once without, and compares
   every answer and the history with `contract_tests/oracle.py`, which runs the same steps through the detector library
@@ -375,10 +423,20 @@ file or the runner's tools.
 
 ## Security
 
-- **Auth.** HTTP Basic auth on everything except `/healthz`: one shared account from `BASIC_AUTH_USER` and
-  `BASIC_AUTH_PASSWORD`, the user name and the password always both checked, in constant time. If the credentials
-  source fails, requests get 503. Without both variables auth is off, for local use only, and the API logs
-  `auth_disabled` at start.
+- **Sign-in.** Everybody has an account `name@organisation` in Amazon Cognito. Our own form sends the password to our
+  API, which passes it on to Cognito; nothing else of ours stores or logs it. The API keeps Cognito's two tokens in two
+  cookies, encrypted with `COOKIE_KEY` (AES-256-GCM), `HttpOnly`, `Secure` and `SameSite=Strict`, so no script can read
+  them and they work only through this API. The access token is checked on every call (signature, issuer, client,
+  expiry, name and role) and renewed after 5 minutes, which is when a change made in Cognito takes effect; after 8 hours
+  one signs in again. A new `COOKIE_KEY` signs everybody out.
+- **Signing out** ends only this browser. A password change ends every browser of the person: at the next renewal, so
+  within 5 minutes. While Cognito can't be reached, a sign-out still clears the cookies, but the session itself lives on
+  for up to 8 hours; the page says so. Cognito locks a name after 5 wrong passwords for up to 15 minutes, so somebody
+  who knows a name can keep its owner from signing in.
+- **Organisations** share the installation, not the data. Every query names the person's organisation, and a policy in
+  PostgreSQL (row-level security) refuses rows of any other one, so a forgotten condition shows nothing foreign; a test
+  removes each of the two and expects the other to hold. The policy protects against our own mistakes, not against
+  somebody who controls the API's process.
 - **Responses** carry `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`,
   `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. The UI never renders
   email HTML or turns server data into links (a test reads every source file for the APIs that would allow it); links
@@ -386,10 +444,10 @@ file or the runner's tools.
 - **Containers** run as UID 10001 with a read-only root filesystem, /tmp in memory, no Linux capabilities,
   `no-new-privileges` and a process limit. Only the API's port is published, on 127.0.0.1; the detector, the database
   and the cache sit on an internal network with no route out.
-- **Database rights.** The API logs in as `phishdet_app`, which may only read and add scan rows; the schema belongs to
+- **Database rights.** The API logs in as `phishdet_app`, which may only read and add its organisation's scan rows; the schema belongs to
   the `migrate` job.
-- **Logs** are JSON lines with request ids, statuses, verdicts, scores and error class names, never email content,
-  addresses or database hosts (`contract_tests/check_logs.py` checks every line of the test runs).
+- **Logs** are JSON lines with request ids, organisations, roles, statuses, verdicts, scores and error class names, never
+  email content, addresses, database hosts, people's names, passwords or tokens (`contract_tests/check_logs.py` checks every line of the test runs).
 - **Dependencies** are pinned to exact versions, each public for at least 7 days when it was pinned, so a broken or
   compromised release has time to be noticed and yanked: Python from hash locks (`pip install --require-hashes`,
   wheels only), npm from `package-lock.json` with sha512 hashes and no install scripts, Gradle from lock files with
@@ -401,7 +459,7 @@ file or the runner's tools.
 The submitted version had two weaknesses, found in a review on 2026-11-08: a crafted email of a few dozen KB kept a
 worker busy for half a minute or more, and one uploaded mail with a forged `Authentication-Results` header made a real
 domain's later mail look suspicious. Both causes in our own code are fixed. This is what was done and what remains.
-Uploading takes the Basic-auth password, but the mail itself can come from anyone: its sender can write it so and wait
+Uploading takes an account, but the mail itself can come from anyone: its sender can write it so and wait
 for a user to upload it.
 
 **1. A crafted email can still take seconds, or fail.**
@@ -453,8 +511,8 @@ only in part. All this was the same in the submitted version.
   an uploaded file changes nothing for an ordinary domain.
 - *What remains.*
   - A real domain that the detector takes for a brand's lookalike by mistake can still be flagged by one upload. The flag
-    adds 20 points to its later mail and has no expiry: the mark in Valkey lasts 7 days, but it is rebuilt from
-    PostgreSQL, where rows are never deleted. Deleting the domain's phishing rows there and its mark clears it.
+    adds 20 points to its later mail in the same organisation and has no expiry: rows are never deleted. Deleting the
+    domain's phishing rows clears it.
   - An ordinary domain that really sends phishing, such as a hacked mailbox's, is not remembered.
   - While the history is unavailable, the verdict is raised for every sender domain, also for those that can't be flagged.
 - *How to go further.* Receive the mail through a server we run and trust only the `Authentication-Results` header that this
@@ -467,7 +525,8 @@ only in part. All this was the same in the submitted version.
   input skips the header-based checks and the result says so.
 - **History of actions:** every scan is stored in PostgreSQL, shown in the UI and used as a signal ("this sender domain
   was flagged before"), with the poisoning rule above. The table stores only the time, the email's SHA-256, the sender
-  domain, the verdict, the score and the signal ids with their weights: no addresses, subject or body.
+  domain, the verdict, the score, the signal ids with their weights, and who scanned it in which organisation: no
+  addresses, subject or body.
 - **AWS:** the submitted version's assumptions (two EC2 instances, RDS created before the demo, public access through
   CloudFront behind Basic auth, one region, no paid add-ons, which bonuses were done) are in its README, at the tag
   `submission`.
@@ -480,19 +539,13 @@ only in part. All this was the same in the submitted version.
 - Some weights are tuned on public corpora whose legitimate mail is from 2002 and mostly personal or mailing-list mail;
   the modern legitimate set is a technical mailing list. Modern transactional mail ("Dear customer", payment updates,
   password resets, HTML buttons) is underrepresented in both, so expect more false positives on it. The others are set by hand.
-- Valkey holds two small caches, both keyed by the detector's rules version, so a new version never reuses an old entry:
-  - **The email's own analysis** (`static:<rules version>:<sha256>`, 1 hour): saves little. Measured in the container, the
-    analysis takes 3 ms at the median and 14 ms at the 95th percentile on corpus mail (15 synthetic samples: 1.7 / 4.3 ms);
-    a cache read in compose takes 0.07 ms. Byte-identical repeats are rare too: the mails of one campaign differ in
-    recipient, links and tracking ids, so each has its own SHA-256. It is the pattern a slower detector (URL reputation,
-    a model) would need. On the submitted version under load, a repeated scan saved 8-13 ms on the server.
-  - **Domain reputation** (`flag:<rules version>:<domain>`, 7 days): the SHA-256s of up to five emails that flagged a
-    sender domain under the poisoning rule, written only after the scan row is committed to PostgreSQL. This one serves
-    campaigns (many different mails from one flagged domain) and resilience: while the database is down, a known-bad
-    domain still gets the history signal instead of only a cautious verdict. Only "flagged" is cached, never "not
-    flagged": a new flag has to count on every instance at once, and a miss costs one index lookup of at most 5 entries in PostgreSQL,
-    after which a found flag restores the mark. A test runs the same sequence of scans with and without Valkey and expects the
-    same verdicts.
+- Valkey holds one small cache, **the email's own analysis** (`static:<organisation>:<rules version>:<sha256>`, 1 hour);
+  the organisation is in the key, so `cached` never tells that somebody elsewhere scanned the same mail. It saves
+  little. Measured in the container, the analysis takes 3 ms at the median and 14 ms at the 95th percentile on corpus
+  mail (15 synthetic samples: 1.7 / 4.3 ms); a cache read in compose takes 0.07 ms. Byte-identical repeats are rare too:
+  the mails of one campaign differ in recipient, links and tracking ids, so each has its own SHA-256. It is the pattern
+  a slower detector (URL reputation, a model) would need. On the submitted version under load, a repeated scan saved
+  8-13 ms on the server. A test runs the same sequence of scans with and without Valkey and expects the same verdicts.
 - Links wrapped by a mail gateway's link protection are unwrapped statically (Microsoft Safe Links: the `url` parameter;
   Proofpoint URL Defense v2 and v3: their own encoding) and every link check runs on the real target. Mimecast-protected
   links carry the target in an opaque token and can't be unwrapped offline; they are judged as links to Mimecast.
@@ -586,13 +639,13 @@ database was the limit ("The submitted version" has the numbers).
   `trusted boolean GENERATED ALWAYS AS (signals @> '[{"id":"sender.lookalike_domain"}]' AND score >= 50 AND NOT signals @> '[{"id":"history.domain_flagged"}]') STORED`
   (migration V4). Every writer fills it, so the API needs no copy of the rule.
 - **One partial index holds only the rows the check can count.** The check reads at most 5 of them and never the table
-  (an index-only scan): it only needs to know that some exist, and the cache mark holds 5.
+  (an index-only scan): it only needs to know that some exist.
 
 | Query | Index | Why |
 |---|---|---|
-| History check: `WHERE sender_domain = $1 AND verdict = 'phishing' AND trusted AND email_sha256 <> $2 ORDER BY email_sha256 LIMIT 5` | `scans_trusted_flag_shas`: `(sender_domain, email_sha256) WHERE verdict = 'phishing' AND trusted` | At most 5 index entries, whatever the table size. The query repeats the index's condition word for word, so the planner can use it, and only this index returns rows in that order (see the lesson below). |
-| Latest scans (`/api/history`): `ORDER BY id DESC LIMIT n` | the primary key, read backwards | No extra index needed. |
-| Insert a scan | the primary key; the partial index only for a trusted phishing row | Only the primary key takes an entry for every row; the first count's `(sender_domain, verdict)` index is dropped. |
+| History check: `WHERE org = $1 AND sender_domain = $2 AND verdict = 'phishing' AND trusted AND email_sha256 <> $3 ORDER BY email_sha256 LIMIT 5` | `scans_org_flags`: `(org, sender_domain, email_sha256) WHERE verdict = 'phishing' AND trusted` | At most 5 index entries, whatever the table size. The query repeats the index's condition word for word, so the planner can use it, and only this index returns rows in that order (see the lesson below). |
+| Latest scans (`/api/history`): `WHERE org = $1 ORDER BY id DESC LIMIT n`, for one person also `AND login = $2` | `scans_org_latest`: `(org, id)`; `scans_login_latest`: `(org, login, id)`, read backwards | A small organisation's or a quiet person's latest rows are found without reading everybody else's; for an organisation with most of the rows the planner reads the primary key backwards instead. |
+| Insert a scan | the primary key and the two indexes above; the partial index only for a trusted phishing row | Three entries for every row. |
 
 **Campaigns.** A campaign is one hot domain: thousands of phishing scans from the same sender within hours. That was
 the worst case for the first count, which read all of them on every scan. Now a hot domain costs the same as a quiet
