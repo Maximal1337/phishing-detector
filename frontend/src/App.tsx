@@ -1,14 +1,32 @@
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
 import { BrowserRouter, NavLink, Route, Routes } from "react-router";
 
-import { version } from "./api/client";
+import { ApiError, session, version } from "./api/client";
+import type { Person } from "./api/types";
+import { Banner, Button } from "./components/ui";
+import { SIGN_IN_CALL, useSignOut, type Become } from "./lib/visit";
 import { DashboardPage } from "./pages/DashboardPage";
 import { HistoryPage } from "./pages/HistoryPage";
+import { PasswordPage } from "./pages/PasswordPage";
 import { ScanPage } from "./pages/ScanPage";
+import { SignInPage } from "./pages/SignInPage";
 
-export function newQueryClient(): QueryClient {
-  // One attempt: a failed read is shown at once (a 503 is the database being down, not worth retrying in a loop).
-  return new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+const SIGNED_OUT = "You were signed out. Sign in again.";
+
+/** `onSignedOut` gets the sentence for the sign-in form when a call finds that nobody is signed in any more. */
+export function newQueryClient(onSignedOut: (notice: string) => void = () => {}): QueryClient {
+  const onError = (error: Error, meta: Record<string, unknown> | undefined) => {
+    if (error instanceof ApiError && error.status === 401 && meta !== SIGN_IN_CALL) {
+      onSignedOut(error.message === "authentication required" ? SIGNED_OUT : error.message);
+    }
+  };
+  return new QueryClient({
+    queryCache: new QueryCache({ onError: (error, query) => onError(error, query.meta) }),
+    mutationCache: new MutationCache({ onError: (error, _input, _result, mutation) => onError(error, mutation.meta) }),
+    // One attempt: a failed read is shown at once (a 503 is a service being down, not worth retrying in a loop).
+    defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+  });
 }
 
 function NavItem({ to, children }: { to: string; children: string }) {
@@ -34,35 +52,124 @@ function Footer() {
   );
 }
 
-export function Layout() {
+function Frame({ header, children }: { header?: ReactNode; children: ReactNode }) {
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-lg font-semibold text-slate-900">Phishing triage</h1>
-        <nav aria-label="Main" className="flex gap-1">
-          <NavItem to="/">Scan</NavItem>
-          <NavItem to="/history">History</NavItem>
-          <NavItem to="/dashboard">Dashboard</NavItem>
-        </nav>
+        {header}
       </header>
+      {children}
+    </div>
+  );
+}
+
+export function Layout({ person, become }: { person: Person; become: Become }) {
+  const leaving = useSignOut(become);
+  return (
+    <Frame
+      header={
+        <>
+          <nav aria-label="Main" className="flex gap-1">
+            <NavItem to="/">Scan</NavItem>
+            <NavItem to="/history">History</NavItem>
+            <NavItem to="/dashboard">Dashboard</NavItem>
+          </nav>
+          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+            <span>{`${person.login}@${person.organisation}`}</span>
+            <NavItem to="/password">Change password</NavItem>
+            <Button kind="secondary" disabled={leaving.isPending} onClick={() => leaving.mutate()}>Sign out</Button>
+          </div>
+        </>
+      }
+    >
+      {leaving.isError ? (
+        <div className="mb-4">
+          <Banner tone="red">You are still signed in. Try again before you leave this computer.</Banner>
+        </div>
+      ) : null}
       <main>
         <Routes>
           <Route path="/" element={<ScanPage />} />
           <Route path="/history" element={<HistoryPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/password" element={<PasswordPage become={become} />} />
         </Routes>
       </main>
       <Footer />
-    </div>
+    </Frame>
   );
 }
 
-export function App({ client = newQueryClient() }: { client?: QueryClient }) {
+function SignedOut({ notice, become }: { notice: string; become: Become }) {
+  return (
+    <Frame>
+      <main>
+        <SignInPage notice={notice} become={become} />
+      </main>
+    </Frame>
+  );
+}
+
+/** The page's first question: who is signed in? Without an answer nobody is shown as signed out, only the reason. */
+function Start({ become }: { become: Become }) {
+  const query = useQuery({ queryKey: ["session"], queryFn: session, meta: SIGN_IN_CALL });
+  const leaving = useSignOut(become);
+  if (query.isSuccess) {
+    return <Layout person={query.data} become={become} />;
+  }
+  if (query.error instanceof ApiError && query.error.status === 401) {
+    return <SignedOut notice="" become={become} />;
+  }
+  return (
+    <Frame>
+      <main>
+        {query.error ? (
+          <div className="space-y-3">
+            <Banner>{query.error instanceof ApiError ? query.error.message : "The request failed."}</Banner>
+            <div className="flex gap-2">
+              <Button disabled={query.isFetching} onClick={() => void query.refetch()}>Try again</Button>
+              <Button kind="secondary" disabled={leaving.isPending} onClick={() => leaving.mutate()}>Sign out</Button>
+            </div>
+            {leaving.isError ? <Banner tone="red">You are still signed in. Try again before you leave this computer.</Banner> : null}
+          </div>
+        ) : (
+          <p role="status" className="text-sm text-slate-600">Loading…</p>
+        )}
+      </main>
+    </Frame>
+  );
+}
+
+type Who = { person: Person } | { notice: string } | null;
+
+/**
+ * One visit: from one sign-in or sign-out to the next. Each starts with a new query client under a new React key, so no
+ * answer, form text or error of the last person is left for the next one.
+ */
+export function Visits() {
+  const [visit, setVisit] = useState<{ number: number; who: Who }>({ number: 0, who: null });
+  // Only the visit on the screen may end itself: a late answer to an earlier one changes nothing.
+  const { number, who } = visit;
+  const become: Become = (next) => setVisit((now) => (now.number === number ? { number: number + 1, who: next } : now));
+  return <Visit key={number} who={who} become={become} />;
+}
+
+function Visit({ who, become }: { who: Who; become: Become }) {
+  const [client] = useState(() => newQueryClient((notice) => become({ notice })));
   return (
     <QueryClientProvider client={client}>
-      <BrowserRouter>
-        <Layout />
-      </BrowserRouter>
+      {who === null ? <Start become={become} />
+        : "person" in who ? <Layout person={who.person} become={become} />
+          : <SignedOut notice={who.notice} become={become} />}
     </QueryClientProvider>
+  );
+}
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <Visits />
+    </BrowserRouter>
   );
 }

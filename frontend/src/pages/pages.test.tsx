@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Layout, newQueryClient } from "../App";
-import type { HistoryItem, ScanResult } from "../api/types";
+import type { HistoryItem, Person, ScanResult } from "../api/types";
 
 const fixtures = import.meta.glob<unknown>("../api/fixtures/*.json", { import: "default", eager: true });
 const SPOOFED = fixtures["../api/fixtures/scan_phishing_spoofed_bank.json"] as ScanResult;
@@ -12,8 +12,10 @@ const BODY_ONLY = fixtures["../api/fixtures/scan_plain_legit.json"] as ScanResul
 const HISTORY = fixtures["../api/fixtures/history.json"] as { scans: HistoryItem[] };
 const VERSION = fixtures["../api/fixtures/version.json"];
 
+const ANNA: Person = { id: "0", login: "anna", organisation: "acme", role: "analyst" };
+
 // The only links the UI has: its own navigation.
-const NAV_PATHS = ["/", "/history", "/dashboard"];
+const NAV_PATHS = ["/", "/history", "/dashboard", "/password"];
 // The note the detector adds when the history store fails (phishing_detector/scoring.py HISTORY_UNAVAILABLE_NOTE).
 const OUTAGE_NOTE = "The scan history is unavailable: earlier flags on this sender could not be checked.";
 
@@ -51,7 +53,7 @@ function show(path: string) {
   return render(
     <QueryClientProvider client={newQueryClient()}>
       <MemoryRouter initialEntries={[path]}>
-        <Layout />
+        <Layout person={ANNA} become={() => {}} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -285,6 +287,12 @@ describe("the history page", () => {
     api({ historyAnswer: json({ error: "the scan history is unavailable" }, 503) });
     show("/history");
     expect((await screen.findByRole("alert")).textContent).toContain("The scan history is unavailable right now");
+  });
+
+  it("says the server's words on any other 503", async () => {
+    api({ historyAnswer: json({ error: "the sign-in service is unavailable, try again in a minute" }, 503) });
+    show("/history");
+    expect((await screen.findByRole("alert")).textContent).toBe("the sign-in service is unavailable, try again in a minute");
   });
 
   it("never turns a sender domain or a signal into markup or links", async () => {

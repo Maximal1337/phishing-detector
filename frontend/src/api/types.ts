@@ -1,4 +1,4 @@
-// The frozen public API (/api/*), written by hand in its own snake_case. The type guards check the shape of what the
+// The public API (/api/*), written by hand in its own snake_case. The type guards check the shape of what the
 // server sends before the UI uses it; the tests run them on responses the contract suite recorded (api/fixtures).
 
 export type Verdict = "phishing" | "suspicious" | "likely_legitimate";
@@ -40,8 +40,19 @@ export interface VersionInfo {
   rules_version: string;
 }
 
+export type Role = "admin" | "analyst" | "employee";
+
+/** Who is signed in. The browser holds only cookies that no script can read; this is all the page knows. */
+export interface Person {
+  id: string;
+  login: string;
+  organisation: string;
+  role: Role;
+}
+
 const VERDICTS: readonly string[] = ["phishing", "suspicious", "likely_legitimate"];
 const HISTORY_STATUSES: readonly string[] = ["ok", "unavailable", "skipped"];
+const ROLES: readonly string[] = ["admin", "analyst", "employee"];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -107,4 +118,23 @@ export function isHistory(value: unknown): value is { scans: HistoryItem[] } {
 
 export function isVersionInfo(value: unknown): value is VersionInfo {
   return isObject(value) && typeof value.version === "string" && typeof value.rules_version === "string";
+}
+
+function isPerson(value: unknown): value is Person {
+  return (
+    isObject(value) &&
+    typeof value.id === "string" &&
+    typeof value.login === "string" &&
+    typeof value.organisation === "string" &&
+    typeof value.role === "string" &&
+    ROLES.includes(value.role)
+  );
+}
+
+export function isUserAnswer(value: unknown): value is { user: Person } {
+  return isObject(value) && isPerson(value.user);
+}
+
+export function isNewPasswordRequired(value: unknown): boolean {
+  return isObject(value) && value.new_password_required === true;
 }

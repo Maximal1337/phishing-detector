@@ -73,6 +73,56 @@ export function Banner({ children, tone = "amber" }: { children: ReactNode; tone
   );
 }
 
+/** One line of text or a password, under its label; `hint` is read out with it. */
+export function Field({ label, value, onChange, type = "text", autoComplete, hint, autoFocus = false }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  type?: "text" | "password";
+  autoComplete: "username" | "current-password" | "new-password";
+  hint?: string;
+  autoFocus?: boolean;
+}) {
+  const id = useId();
+  return (
+    <div>
+      <label htmlFor={id} className="mb-1 block text-sm font-medium text-slate-800">{label}</label>
+      <input
+        id={id}
+        type={type}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        autoComplete={autoComplete}
+        autoCapitalize="none"
+        spellCheck={false}
+        autoFocus={autoFocus}
+        required
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+      />
+      {hint ? <p id={`${id}-hint`} className="mt-1 text-xs text-slate-600">{hint}</p> : null}
+    </div>
+  );
+}
+
+/** The two fields for a new password, and what the server asks of it. */
+export function NewPasswordFields({ label, chosen, again, onChosen, onAgain, autoFocus = false }: {
+  label: string;
+  chosen: string;
+  again: string;
+  onChosen: (value: string) => void;
+  onAgain: (value: string) => void;
+  autoFocus?: boolean;
+}) {
+  return (
+    <>
+      <Field label={label} type="password" autoComplete="new-password" value={chosen} onChange={onChosen} autoFocus={autoFocus}
+        hint="15 to 64 characters, not starting or ending with a space" />
+      <Field label="The same password again" type="password" autoComplete="new-password" value={again} onChange={onAgain} />
+    </>
+  );
+}
+
 /**
  * A group of buttons where exactly one is pressed (aria-pressed): it switches what the page shows. Plain buttons, not
  * ARIA tabs, so screen readers promise nothing the keyboard doesn't do (Tab and Enter or Space).

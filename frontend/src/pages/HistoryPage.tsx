@@ -11,12 +11,15 @@ export function useHistory() {
   return useQuery({ queryKey: ["history"], queryFn: history });
 }
 
-/** What a failed history read looks like: 503 is the database being down, anything else an error. */
+// The API's text when the database is down (web/ScanController). Other 503s, such as the sign-in service being down,
+// say themselves what is wrong.
+const DATABASE_DOWN = "the scan history is unavailable";
+
 export function HistoryProblem({ error }: { error: unknown }) {
-  const unavailable = error instanceof ApiError && error.status === 503;
+  const passing = error instanceof ApiError && error.status === 503;
   return (
-    <Banner tone={unavailable ? "amber" : "red"}>
-      {unavailable
+    <Banner tone={passing ? "amber" : "red"}>
+      {passing && error.message === DATABASE_DOWN
         ? "The scan history is unavailable right now. Scans still work; their verdicts stay cautious until it is back."
         : error instanceof ApiError
           ? error.message

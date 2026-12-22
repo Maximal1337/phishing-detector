@@ -1,8 +1,9 @@
-// Same-origin calls to the frozen /api/*. The browser sends the cached Basic credentials itself (credentials:
-// "same-origin"); nothing here stores or reads them. Every call carries its own X-Request-Id, which the API logs, so a
+// Same-origin calls to /api/*. The browser sends the sign-in cookies itself (credentials: "same-origin"); no script can
+// read them, and nothing here stores a password. Every call carries its own X-Request-Id, which the API logs, so a
 // problem seen in the UI can be found in the API's and the detector's log lines.
 
-import { isHistory, isScanResult, isVersionInfo, type HistoryItem, type ScanResult, type VersionInfo } from "./types";
+import { isHistory, isNewPasswordRequired, isScanResult, isUserAnswer, isVersionInfo, type HistoryItem, type Person,
+  type ScanResult, type VersionInfo } from "./types";
 
 // The API refuses a whole request body of 1,048,576 bytes or more (413), so a file near this size is refused too: the
 // form's framing adds a few hundred bytes.
@@ -45,13 +46,15 @@ async function failure(response: Response): Promise<ApiError> {
   return new ApiError(response.status, `Error ${response.status}`);
 }
 
-async function call(path: string, init: RequestInit = {}): Promise<unknown> {
+async function call(path: string, init: { method?: string; body?: FormData; json?: unknown } = {}): Promise<unknown> {
+  const { json, ...rest } = init;
+  const sent = json === undefined ? rest : { ...rest, body: JSON.stringify(json) };
   let response: Response;
   try {
     response = await fetch(path, {
-      ...init,
+      ...sent,
       credentials: "same-origin",
-      headers: { "X-Request-Id": newRequestId() },
+      headers: { "X-Request-Id": newRequestId(), ...(json === undefined ? {} : { "Content-Type": "application/json" }) },
     });
   } catch {
     throw new ApiError(0, "The request failed.");
@@ -108,4 +111,36 @@ export async function version(): Promise<VersionInfo> {
     throw unexpected();
   }
   return body;
+}
+
+/** Who is signed in; an ApiError with status 401 when nobody is. */
+export async function session(): Promise<Person> {
+  const body = await call("/api/session");
+  if (!isUserAnswer(body)) {
+    throw unexpected();
+  }
+  return body.user;
+}
+
+/** Signs in; null when the password is a temporary one, which must come back together with a new one. */
+export async function signIn(name: string, password: string, newPassword?: string): Promise<Person | null> {
+  const json = { name, password, ...(newPassword === undefined ? {} : { new_password: newPassword }) };
+  const body = await call("/api/session", { method: "POST", json });
+  if (isNewPasswordRequired(body)) {
+    return null;
+  }
+  if (!isUserAnswer(body)) {
+    throw unexpected();
+  }
+  return body.user;
+}
+
+/** Signs this browser out. Every answer of the server clears its cookies, an error too. */
+export async function signOut(): Promise<void> {
+  await call("/api/session", { method: "DELETE" });
+}
+
+/** Changes the own password; every browser of this person is then signed out, this one too. */
+export async function changePassword(current: string, chosen: string): Promise<void> {
+  await call("/api/session/password", { method: "PUT", json: { current, new: chosen } });
 }

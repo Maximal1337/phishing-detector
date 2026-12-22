@@ -30,7 +30,7 @@ describe("the UI sources", () => {
     // A wrong glob would make every check below pass on nothing.
     expect(Object.keys(sources)).toEqual(
       expect.arrayContaining(["./App.tsx", "./pages/ScanPage.tsx", "./pages/HistoryPage.tsx", "./pages/DashboardPage.tsx",
-        "./components/ui.tsx", "./api/client.ts"]),
+        "./pages/SignInPage.tsx", "./pages/PasswordPage.tsx", "./components/ui.tsx", "./api/client.ts", "./lib/visit.ts"]),
     );
   });
 
