@@ -1,6 +1,7 @@
 package phishdet.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -19,11 +20,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.mock.env.MockEnvironment;
 
+import phishdet.account.Cognito;
+import phishdet.account.IdpException.IdpUnavailable;
 import phishdet.log.EventLog;
 import phishdet.testing.StuckServer;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
 
-/** The SDK's real client, as the API and the first-admin job get it. */
+/** The SDK's real client and Cognito, as the API and the first-admin job get them. */
 @Timeout(90)
 class CognitoConfigTest {
 
@@ -133,6 +136,36 @@ class CognitoConfigTest {
             if (status == 200) {
                 client.serviceClientConfiguration().credentialsProvider().resolveIdentity().join();
                 assertThat(requests).as("they are kept for the first call").hasValue(1);
+            }
+        }
+    }
+
+    // --- every call ---
+
+    /** A wrong password sent twice would count twice towards Cognito's lockout. */
+    @Test
+    void aFailedCallIsNeverSentAgain() throws Exception {
+        var env = standIn(serve(500, ""), CLOSED);
+        try (var client = client(env, API); var calls = config.cognito(client, env, API).forSignIn("r1")) {
+            assertThatThrownBy(() -> calls.signIn("anna@acme", "a password")).isInstanceOf(IdpUnavailable.class);
+            assertThat(requests).hasValue(1);
+        }
+    }
+
+    /** The answer comes a byte at a time and would take 40 s: 2 s for the API, and 10 s for the job, where nobody waits. */
+    @ParameterizedTest
+    @CsvSource({"SAYS_NOTHING, false, 2", "BYTE_BY_BYTE, false, 2", "SAYS_NOTHING, true, 2", "BYTE_BY_BYTE, true, 10"})
+    void aStuckAnswerHoldsNobodyForLong(StuckServer.Behaviour behaviour, boolean job, int seconds) throws Exception {
+        client(standIn(CLOSED, CLOSED), API).close(); // a warm JVM
+        var as = job ? JOB : API;
+        try (var stuck = new StuckServer(behaviour)) {
+            var env = standIn(stuck.url(), CLOSED);
+            try (var client = client(env, as); Cognito.Calls calls = config.cognito(client, env, as).forSignIn("r1")) {
+                long start = System.nanoTime();
+                assertThatThrownBy(() -> calls.signIn("anna@acme", "a password")).isInstanceOf(IdpUnavailable.class);
+                assertThat(Duration.ofNanos(System.nanoTime() - start))
+                        .isBetween(Duration.ofSeconds(seconds).minusMillis(200), Duration.ofSeconds(seconds).plusMillis(700));
+                assertThat(stuck.requests).hasValue(1);
             }
         }
     }

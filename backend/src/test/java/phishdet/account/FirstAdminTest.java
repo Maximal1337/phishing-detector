@@ -2,6 +2,7 @@ package phishdet.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +32,7 @@ class FirstAdminTest {
     }
 
     private Result run(Map<String, String> settings) {
-        var job = new FirstAdmin(new Env(settings), new Cognito(fake, "pool", "client"));
+        var job = new FirstAdmin(new Env(settings), new Cognito(fake, "pool", "client", Duration.ofSeconds(10)));
         try (var log = EventLog.capture()) {
             job.run(null);
             assertThat(log.lines().toString()).doesNotContain(PASSWORD).doesNotContain("olga");

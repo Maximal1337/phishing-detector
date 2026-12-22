@@ -45,7 +45,7 @@ class CognitoTest {
 
     private final FakeCognito fake = new FakeCognito();
     private final AtomicLong now = new AtomicLong();
-    private final Cognito cognito = new Cognito(fake, "pool", "client", now::get);
+    private final Cognito cognito = new Cognito(fake, "pool", "client", Duration.ofSeconds(2), now::get);
 
     private static AwsServiceException error(AwsServiceException.Builder builder, Class<? extends AwsServiceException> type) {
         return FakeCognito.error(builder, CANARY, type);
@@ -319,6 +319,109 @@ class CognitoTest {
         }
         assertThatThrownBy(() -> cognito.forSignedIn("r")).isInstanceOf(IdpBusy.class);
         open.forEach(Cognito.Calls::close);
+    }
+
+    // --- 2 seconds at most ---
+
+    /** A call that never ends by itself, as when the answer comes a byte at a time; {@code release} ends it at last. */
+    private void neverEnds(CountDownLatch interrupted, CountDownLatch release) {
+        fake.on("AdminInitiateAuth", request -> {
+            boolean ended = false;
+            while (!ended) {
+                try {
+                    ended = release.await(20, TimeUnit.SECONDS);
+                } catch (InterruptedException stopped) {
+                    interrupted.countDown();
+                }
+            }
+            return FakeCognito.tokens("access", null);
+        });
+    }
+
+    @Test
+    void nobodyWaitsLongerThanTwoSecondsAndThePlaceComesBackOnceWhenTheCallHasEnded() throws Exception {
+        var interrupted = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        neverEnds(interrupted, release);
+        try (var log = EventLog.capture(); var callers = Executors.newFixedThreadPool(2)) {
+            var answers = new ArrayList<Future<?>>();
+            for (var id : List.of("r1", "r2")) {
+                var calls = cognito.forSignIn(id);
+                answers.add(callers.submit(() -> {
+                    long start = System.nanoTime();
+                    try (calls) {
+                        assertThatThrownBy(() -> calls.signIn("anna@acme", "pw")).isInstanceOf(IdpUnavailable.class);
+                    }
+                    calls.close(); // once more: that gives nothing back either
+                    assertThat(Duration.ofNanos(System.nanoTime() - start)).isBetween(Duration.ofMillis(1_900), Duration.ofMillis(2_500));
+                }));
+            }
+            for (var answer : answers) {
+                answer.get(10, TimeUnit.SECONDS);
+            }
+            assertThat(log.lines()).hasSize(2).allSatisfy(line -> assertThat(line).containsEntry("event", "idp_unavailable")
+                    .containsEntry("operation", "AdminInitiateAuth").containsEntry("error", "TimeoutException"));
+            assertThat(log.lines()).extracting(line -> line.get("request_id")).containsExactlyInAnyOrder("r1", "r2");
+        }
+        assertThat(interrupted.await(5, TimeUnit.SECONDS)).as("both calls were told to stop").isTrue();
+        now.addAndGet(Duration.ofSeconds(1).toNanos());
+        assertThatThrownBy(() -> cognito.forSignIn("r3")).as("they still run, so they still hold both places").isInstanceOf(IdpBusy.class);
+
+        release.countDown();
+        var open = new ArrayList<Cognito.Calls>();
+        await(() -> open.add(cognito.forSignIn("r4")));
+        await(() -> open.add(cognito.forSignIn("r5")));
+        assertThatThrownBy(() -> cognito.forSignIn("r6")).as("two places, no more").isInstanceOf(IdpBusy.class);
+        open.forEach(Cognito.Calls::close);
+    }
+
+    /** Tries again while there is no place: a call that has been released ends on its own thread. */
+    private static void await(Runnable open) throws InterruptedException {
+        for (int i = 0; i < 100; i++) {
+            try {
+                open.run();
+                return;
+            } catch (IdpBusy notYet) {
+                Thread.sleep(50);
+            }
+        }
+        throw new AssertionError("no place came back within 5 s");
+    }
+
+    @Test
+    void aCallerWhoIsStoppedStopsTheCallAndStaysInterrupted() throws Exception {
+        var interrupted = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        neverEnds(interrupted, release);
+        try (var log = EventLog.capture(); var calls = cognito.forSignIn("r1")) {
+            Thread.currentThread().interrupt();
+            assertThatThrownBy(() -> calls.signIn("anna@acme", "pw")).isInstanceOf(IdpUnavailable.class);
+            assertThat(Thread.interrupted()).as("the flag is kept").isTrue();
+            assertThat(log.events("idp_unavailable")).singleElement()
+                    .satisfies(e -> assertThat(e).containsEntry("error", "InterruptedException").containsEntry("request_id", "r1"));
+        }
+        assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue();
+        release.countDown();
+    }
+
+    @Test
+    void aCallWhoseThreadCannotStartHasEndedToo() {
+        var ended = new AtomicInteger();
+        assertThatThrownBy(() -> Deadline.call(task -> new Thread(task) {
+            @Override
+            public void start() {
+                throw new OutOfMemoryError("no thread");
+            }
+        }, Duration.ofSeconds(2), () -> "never", ended::incrementAndGet)).isInstanceOf(OutOfMemoryError.class);
+        assertThat(ended).hasValue(1);
+    }
+
+    @Test
+    void aClosedRequestMakesNoCall() {
+        var calls = cognito.forSignIn("r1");
+        calls.close();
+        assertThatThrownBy(() -> calls.signIn("anna@acme", "pw")).isInstanceOf(IllegalStateException.class);
+        assertThat(fake.operations()).isEmpty();
     }
 
     // --- only the operations the task roles allow ---

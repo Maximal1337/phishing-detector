@@ -1,9 +1,12 @@
 package phishdet.account;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
-import java.util.function.Supplier;
 
 import phishdet.account.IdpException.BadPassword;
 import phishdet.account.IdpException.IdpBusy;
@@ -15,7 +18,6 @@ import phishdet.account.IdpException.Taken;
 import phishdet.account.IdpException.TrackingOff;
 import phishdet.log.EventLog;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
-import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AttributeType;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AuthFlowType;
@@ -52,23 +54,28 @@ public final class Cognito {
     /** The most sessions one person can have; a further sign-in ends the one used least recently. */
     public static final int MAX_SESSIONS = 20;
     static final int PAGE = 60; // the most people Cognito lists in one answer
+    private static final String SIGN_IN = "AdminInitiateAuth"; // a refresh too
+    private static final String FIRST_PASSWORD = "AdminRespondToAuthChallenge";
     private static final String REVOKE = "AdminRevokeUserSession";
 
     private final CognitoIdentityProviderClient client;
     private final String poolId;
     private final String clientId;
+    private final Duration limit;
     private final Budget signIns;
     private final Budget signedIn;
     private final Budget admins;
 
-    public Cognito(CognitoIdentityProviderClient client, String poolId, String clientId) {
-        this(client, poolId, clientId, System::nanoTime);
+    /** {@code limit}: how long one call may take. */
+    public Cognito(CognitoIdentityProviderClient client, String poolId, String clientId, Duration limit) {
+        this(client, poolId, clientId, limit, System::nanoTime);
     }
 
-    Cognito(CognitoIdentityProviderClient client, String poolId, String clientId, LongSupplier nanoTime) {
+    Cognito(CognitoIdentityProviderClient client, String poolId, String clientId, Duration limit, LongSupplier nanoTime) {
         this.client = client;
         this.poolId = poolId;
         this.clientId = clientId;
+        this.limit = limit;
         signIns = new Budget(2, 5, nanoTime);
         signedIn = new Budget(4, Integer.MAX_VALUE, nanoTime);
         admins = new Budget(2, Integer.MAX_VALUE, nanoTime);
@@ -129,11 +136,15 @@ public final class Cognito {
     public record Page(List<Member> members, String next) {
     }
 
-    /** The calls of one HTTP request, or of the first-admin job. Closing it gives the budget's place back. */
+    /**
+     * The calls of one HTTP request, or of the first-admin job. The budget's place is given back once: when this is
+     * closed and no call is running any more, also one the request has stopped waiting for.
+     */
     public final class Calls implements AutoCloseable {
 
         private final Budget budget;
         private final String requestId;
+        private int holders = 1; // of the place: this, until it is closed, and every running call
         private boolean closed;
 
         private Calls(Budget budget, String requestId) {
@@ -142,17 +153,31 @@ public final class Cognito {
         }
 
         @Override
-        public void close() {
-            if (budget != null && !closed) {
+        public synchronized void close() {
+            if (!closed) {
+                closed = true;
+                release();
+            }
+        }
+
+        private synchronized void hold() {
+            if (closed) {
+                throw new IllegalStateException("a call after the request has ended");
+            }
+            holders++;
+        }
+
+        private synchronized void release() {
+            holders--;
+            if (holders == 0 && budget != null) {
                 budget.giveBack();
             }
-            closed = true;
         }
 
         // --- signing in and out ---
 
         public SignIn signIn(String username, String password) {
-            var answer = call("AdminInitiateAuth", () -> client.adminInitiateAuth(r -> r.userPoolId(poolId).clientId(clientId)
+            var answer = call(SIGN_IN, () -> client.adminInitiateAuth(r -> r.userPoolId(poolId).clientId(clientId)
                     .authFlow(AuthFlowType.ADMIN_USER_PASSWORD_AUTH)
                     .authParameters(Map.of("USERNAME", username, "PASSWORD", Passwords.normalised(password)))));
             return answer.challengeName() == ChallengeNameType.NEW_PASSWORD_REQUIRED
@@ -162,14 +187,14 @@ public final class Cognito {
 
         /** Answers {@link NewPasswordRequired}, in the name that just passed the password check. */
         public Tokens chooseFirstPassword(String username, NewPasswordRequired challenge, String password) {
-            var answer = call("AdminRespondToAuthChallenge", () -> client.adminRespondToAuthChallenge(r -> r.userPoolId(poolId)
+            var answer = call(FIRST_PASSWORD, () -> client.adminRespondToAuthChallenge(r -> r.userPoolId(poolId)
                     .clientId(clientId).challengeName(ChallengeNameType.NEW_PASSWORD_REQUIRED).session(challenge.session())
                     .challengeResponses(Map.of("USERNAME", username, "NEW_PASSWORD", Passwords.normalised(password)))));
             return tokens(answer.authenticationResult(), answer.challengeNameAsString());
         }
 
         public Tokens refresh(String refreshToken) {
-            var answer = call("AdminInitiateAuth", () -> client.adminInitiateAuth(r -> r.userPoolId(poolId).clientId(clientId)
+            var answer = call(SIGN_IN, () -> client.adminInitiateAuth(r -> r.userPoolId(poolId).clientId(clientId)
                     .authFlow(AuthFlowType.REFRESH_TOKEN_AUTH).authParameters(Map.of("REFRESH_TOKEN", refreshToken))));
             return tokens(answer.authenticationResult(), answer.challengeNameAsString());
         }
@@ -261,24 +286,28 @@ public final class Cognito {
             return new Tokens(result.accessToken(), result.refreshToken());
         }
 
-        private <T> T call(String operation, Supplier<T> call) {
+        private <T> T call(String operation, Callable<T> call) {
+            hold();
             try {
-                return call.get();
-            } catch (SdkException failed) {
-                throw answerTo(operation, failed);
+                return Deadline.call(limit, call, this::release);
+            } catch (ExecutionException failed) {
+                throw answerTo(operation, failed.getCause());
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                throw unavailable(operation, stopped);
+            } catch (TimeoutException | RuntimeException noAnswer) { // too late, or no thread could be started
+                throw unavailable(operation, noAnswer);
             }
         }
 
-        private IdpException answerTo(String operation, SdkException failed) {
-            if (operation.equals(REVOKE)) {
-                // By class, never by the error code or the HTTP status: IAM's own refusals look much like Cognito's, and
-                // "already ended" would then be said of a session that lives on.
-                if (failed instanceof ResourceNotFoundException || failed instanceof UserNotFoundException) {
-                    return new SessionGone();
-                }
-                if (failed instanceof NotAuthorizedException) {
-                    return unavailable(operation, failed);
-                }
+        private IdpException answerTo(String operation, Throwable failed) {
+            // By class, never by the error code or the HTTP status: IAM's own refusals look much like Cognito's, and
+            // "already ended" would then be said of a session that lives on.
+            if (operation.equals(REVOKE) && (failed instanceof ResourceNotFoundException || failed instanceof UserNotFoundException)) {
+                return new SessionGone();
+            }
+            if (operation.equals(REVOKE) && failed instanceof NotAuthorizedException) {
+                return unavailable(operation, failed);
             }
             return switch (failed) {
                 case NotAuthorizedException refused -> new Refused(reason(refused));
@@ -291,15 +320,17 @@ public final class Cognito {
                     yield new TrackingOff();
                 }
                 case FeatureUnavailableInTierException _ -> new PoolTier();
-                case TooManyRequestsException _, LimitExceededException _ -> {
-                    EventLog.warn("idp_busy", "operation", operation, "request_id", requestId);
-                    yield new IdpBusy();
-                }
+                case TooManyRequestsException _, LimitExceededException _ -> busy(operation);
                 default -> unavailable(operation, failed);
             };
         }
 
-        private IdpUnavailable unavailable(String operation, SdkException failed) {
+        private IdpBusy busy(String operation) {
+            EventLog.warn("idp_busy", "operation", operation, "request_id", requestId);
+            return new IdpBusy();
+        }
+
+        private IdpUnavailable unavailable(String operation, Throwable failed) {
             EventLog.error("idp_unavailable", "operation", operation, "error", EventLog.errorName(failed),
                     "request_id", requestId);
             return new IdpUnavailable();

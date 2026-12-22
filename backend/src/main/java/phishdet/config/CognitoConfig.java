@@ -52,8 +52,8 @@ public class CognitoConfig {
     }
 
     @Bean
-    Cognito cognito(CognitoIdentityProviderClient client, Env env) {
-        return new Cognito(client, env.get("COGNITO_USER_POOL_ID", ""), env.get("COGNITO_CLIENT_ID", ""));
+    Cognito cognito(CognitoIdentityProviderClient client, Env env, Environment spring) {
+        return new Cognito(client, env.get("COGNITO_USER_POOL_ID", ""), env.get("COGNITO_CLIENT_ID", ""), limit(spring));
     }
 
     private static Duration limit(Environment spring) {

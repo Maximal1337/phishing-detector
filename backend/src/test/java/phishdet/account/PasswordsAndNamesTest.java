@@ -2,6 +2,7 @@ package phishdet.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.stream.IntStream;
 
@@ -63,7 +64,7 @@ class PasswordsAndNamesTest {
     @Test
     void everyPasswordGoesToCognitoInOneForm() {
         var fake = new FakeCognito();
-        var cognito = new Cognito(fake, "pool", "client");
+        var cognito = new Cognito(fake, "pool", "client", Duration.ofSeconds(2));
         var decomposed = "cafe\u0301 au lait, s'il vous plai\u0302t";
         var composed = "caf\u00E9 au lait, s'il vous pla\u00EEt";
         try (var calls = cognito.forSignIn("r1")) {

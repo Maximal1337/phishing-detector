@@ -62,7 +62,7 @@ class CognitoIT {
         }
 
         Cognito cognito() {
-            return new Cognito(CLIENT, id, client);
+            return new Cognito(CLIENT, id, client, Duration.ofSeconds(10));
         }
 
         TokenVerifier verifier() {
