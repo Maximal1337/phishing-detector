@@ -5,9 +5,9 @@
 # module calls docker, and no container mounts the Docker socket.
 #
 #   scripts/contract.sh pytest     the Python suites (tests/) in the runner image
-#   scripts/contract.sh java       Java integration tests, then contract suite, differential (the API against what
-#                                  contract_tests/oracle.py says it must answer, with and without a cache), faults,
-#                                  smoke and logs
+#   scripts/contract.sh java       Java integration tests, then contract suite, sign-in with two instances, differential
+#                                  (the API against what contract_tests/oracle.py says it must answer, with and
+#                                  without a cache), faults, smoke and logs
 #   scripts/contract.sh load       load_test.py at 10 and 50 threads against the API (local numbers only)
 #   scripts/contract.sh fixtures   the contract suite, then its recorded responses into frontend/src/api/fixtures (the
 #                                  UI's type-guard tests read them)
@@ -26,9 +26,9 @@ COMPOSE=(docker compose -p phishdet-test -f "$ROOT/compose.test.yml")
 STEP=start
 say() { STEP=$*; printf '\n== %s\n' "$*"; }
 
-# The unroutable phase's two containers come from `compose run --name`, which `down` leaves behind: removed by name.
+# The unroutable phases' containers come from `compose run --name`, which `down` leaves behind: removed by name.
 down() {
-    docker rm -f phishdet-test-api-unroutable phishdet-test-migrate-unroutable >/dev/null 2>&1 || true
+    docker rm -f phishdet-test-api-unroutable phishdet-test-migrate-unroutable phishdet-test-api-no-idp >/dev/null 2>&1 || true
     "${COMPOSE[@]}" --profile tools down -v --timeout 10 >/dev/null 2>&1 || true
 }
 
@@ -78,6 +78,13 @@ check_events() {  # $1: the fault phase, then the services whose logs hold its e
             --events "/results/events-$phase.json"
 }
 
+# A script that takes its name and password from the environment, as a person starts it (scripts/smoke_test.py).
+as_olga() {
+    "${COMPOSE[@]}" run --rm -T -e PHISHDET_NAME=olga@acme runner sh -c \
+        'PHISHDET_PASSWORD=$(python -c "import json; print(json.load(open(\"/results/accounts.json\"))[\"olga@acme\"])") exec "$@"' \
+        as_olga "$@"
+}
+
 # A container's start time, state and restart count: the same before and after a phase means it never stopped.
 started_at() {  # $1: service
     docker inspect --format '{{.State.StartedAt}} {{.State.Running}} {{.RestartCount}}' \
@@ -105,16 +112,13 @@ cmd_pytest() {
     "${COMPOSE[@]}" run --rm -T runner python -m pytest -q -rs -p no:cacheprovider
 }
 
-# Waits until a phase running in the background has written this file into the results volume, at most about $2 s.
+# Waits until a phase running in the background has written this file into the results volume, at most $2 s. One
+# container for the whole wait: starting one for each look takes seconds on a busy machine.
 wait_for_result() {
-    local started=$SECONDS
-    until "${COMPOSE[@]}" run --rm -T runner test -e "/results/$1" >/dev/null 2>&1; do
-        if (( SECONDS - started >= $2 )); then
-            echo "no /results/$1 after $2 s" >&2
-            return 1
-        fi
-        sleep 1
-    done
+    if ! "${COMPOSE[@]}" run --rm -T runner timeout "$2" sh -c 'until [ -e "$1" ]; do sleep 0.2; done' wait "/results/$1"; then
+        echo "no /results/$1 after $2 s" >&2
+        return 1
+    fi
 }
 
 # Waits until a container started with "compose run -d" is healthy (its image's HEALTHCHECK), at most 60 s.
@@ -125,6 +129,14 @@ wait_healthy() {
     done
     echo "$1 did not become healthy" >&2
     return 1
+}
+
+# The people of the run, once after the stand-in for Cognito has started: globex, a second organisation, made with the
+# README's own command, then the two first admins choose their passwords (contract_tests/accounts.py).
+make_people() {
+    say "two organisations and their admins"
+    "${COMPOSE[@]}" run --rm -T -e ORG_NAME=globex -e ORG_ADMIN=gus first-admin
+    "${COMPOSE[@]}" run --rm -T runner python contract_tests/accounts.py
 }
 
 # Empty the database and the cache: a stop drops their tmpfs, a start initialises them again; migrate runs again
@@ -155,17 +167,28 @@ cmd_java() {
         echo "first-admin exited 0" >&2
         exit 1
     fi
+    make_people
     say "contract suite"
     local started
     started=$(started_at api)
     runner contract_tests/test_contract.py
     same_container api "$started"  # the anonymous 64 MiB forms and the chunked scans never stopped the JVM
 
+    say "sign-in: two browsers, two instances"
+    "${COMPOSE[@]}" up -d --wait api api-b >/dev/null
+    runner -e SESSIONS=all contract_tests/test_sessions.py
+    check_events sessions api
+    save_logs api contract  # before compose replaces the container
+    save_logs api-b second
+    "${COMPOSE[@]}" up -d --wait --force-recreate --no-deps api api-b >/dev/null
+    runner -e SESSIONS=restarted contract_tests/test_sessions.py
+    "${COMPOSE[@]}" stop api-b >/dev/null
+
     say "differential: the API from an empty database and cache, then without CACHE_URL; each against the oracle"
     reset_java
     runner -e DIFF_PHASE=record -e DIFF_LABEL=java-cache contract_tests/test_differential.py -s
     runner -e DIFF_PHASE=compare -e DIFF_A=java-cache -e DIFF_B=oracle contract_tests/test_differential.py -s
-    save_logs api contract  # before compose replaces the container for the run without a cache
+    save_logs api differential  # before compose replaces the container for the run without a cache
     reset_java_nocache
     runner -e DIFF_PHASE=record -e DIFF_LABEL=java-nocache contract_tests/test_differential.py -s
     runner -e DIFF_PHASE=compare -e DIFF_A=java-nocache -e DIFF_B=oracle-nocache contract_tests/test_differential.py -s
@@ -178,10 +201,12 @@ cmd_java() {
     runner -e FAULT=db_paused contract_tests/test_faults.py -s
     check_events db_paused api
     "${COMPOSE[@]}" unpause db-java >/dev/null
+    runner -e FAULT=db_repaired contract_tests/test_faults.py -s
     "${COMPOSE[@]}" stop db-java >/dev/null
     runner -e FAULT=db_down contract_tests/test_faults.py -s
     check_events db_down api
     reset_java  # the database comes back empty: migrate again
+    runner -e FAULT=db_repaired contract_tests/test_faults.py -s
     "${COMPOSE[@]}" pause cache-java >/dev/null
     runner -e FAULT=cache_paused contract_tests/test_faults.py -s
     check_events cache_paused api
@@ -194,6 +219,18 @@ cmd_java() {
     runner -e FAULT=detector_stopped contract_tests/test_faults.py -s
     check_events detector_stopped api
     "${COMPOSE[@]}" up -d --wait detector >/dev/null
+    runner -e FAULT=idp_before contract_tests/test_faults.py -s
+    "${COMPOSE[@]}" pause cognito >/dev/null
+    runner -e FAULT=idp_paused contract_tests/test_faults.py -s
+    check_events idp_paused api
+    "${COMPOSE[@]}" unpause cognito >/dev/null
+    runner -e FAULT=idp_repaired contract_tests/test_faults.py -s
+    runner -e FAULT=idp_before contract_tests/test_faults.py -s
+    "${COMPOSE[@]}" pause cognito db-java >/dev/null
+    runner -e FAULT=idp_and_db_paused contract_tests/test_faults.py -s
+    check_events idp_and_db_paused api
+    "${COMPOSE[@]}" unpause cognito db-java >/dev/null
+    runner -e FAULT=sign_in_flood contract_tests/test_faults.py -s
     local since=$(( $(date -u +%s) - 2 ))  # 2 s for clock skew; the detector's earlier lines don't count
     runner -e FAULT=slow_input contract_tests/test_faults.py -s
     # The detector's part: gunicorn's WORKER TIMEOUT line, the kill at 10 s, written during this phase.
@@ -202,7 +239,7 @@ cmd_java() {
     # detector's log shows which of the requests that failed on the client had reached the API (check_graceful.py).
     # The stop waits for the phase's first answer, however long the runner takes to start, and 2 s more, so every
     # client is in the middle of a scan.
-    runner -e FAULT=graceful_stop -e LOAD_SECONDS=15 contract_tests/test_faults.py -s &
+    runner -e FAULT=graceful_stop contract_tests/test_faults.py -s &
     local load=$!
     wait_for_result graceful-answered 60
     sleep 2
@@ -231,11 +268,25 @@ cmd_java() {
         | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_logs.py "migrate (DB_HOST=10.0.0.5)"
     docker rm phishdet-test-api-unroutable phishdet-test-migrate-unroutable >/dev/null
 
+    say "an instance that never reached Cognito (10.0.0.5)"
+    "${COMPOSE[@]}" up -d --wait api >/dev/null
+    runner -e FAULT=idp_before contract_tests/test_faults.py -s
+    "${COMPOSE[@]}" stop api >/dev/null
+    "${COMPOSE[@]}" run -d --use-aliases --name phishdet-test-api-no-idp -e COGNITO_ENDPOINT=http://10.0.0.5:5000 \
+        -e COGNITO_JWKS_URL=http://10.0.0.5:5000/keys api >/dev/null
+    wait_healthy phishdet-test-api-no-idp
+    runner -e FAULT=idp_unroutable contract_tests/test_faults.py -s
+    docker stop --time 20 phishdet-test-api-no-idp >/dev/null
+    docker logs phishdet-test-api-no-idp 2>&1 \
+        | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_logs.py "api (Cognito at 10.0.0.5)" \
+            --events /results/events-idp_unroutable.json
+    docker rm phishdet-test-api-no-idp >/dev/null
+
     say "smoke_test.py"
     reset_java
-    "${COMPOSE[@]}" run --rm -T runner python scripts/smoke_test.py http://api:8000
+    as_olga python scripts/smoke_test.py http://api:8000
 
-    say "log lines of api, migrate, first-admin and detector, from each of their containers"
+    say "log lines of api, api-b, migrate, first-admin and detector, from each of their containers"
     save_logs api faults
     save_logs migrate migrate
     save_logs first-admin first-admin
@@ -247,12 +298,14 @@ cmd_load() {
     build api detector cognito runner
     say "load_test.py, 10 and 50 threads, 30 s each: local Docker numbers, not comparable with AWS"
     reset_java
-    "${COMPOSE[@]}" run --rm -T runner python scripts/load_test.py http://api:8000 --steps 10,50 --step-seconds 30
+    make_people
+    as_olga python scripts/load_test.py http://api:8000 --steps 10,50 --step-seconds 30
 }
 
 cmd_fixtures() {
     build api detector cognito runner
     "${COMPOSE[@]}" up -d --wait api >/dev/null
+    make_people
     say "contract suite, recording its responses"
     runner contract_tests/test_contract.py
     rm -f frontend/src/api/fixtures/*.json

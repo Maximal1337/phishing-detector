@@ -2,7 +2,7 @@
 # CI job "images", and scripts/ci_local.sh: build one image, check that its own user is 10001, and start it with the
 # hardening flags (read-only root, /tmp in memory, no capabilities, no privilege gain) and with no database, cache or
 # detector. /healthz must answer exactly {"status":"ok"} and Docker's health status must become
-# healthy.
+# healthy. The API without any setting must also refuse every call: sign-in can't be left out by mistake.
 #
 #   scripts/ci_image_check.sh <name> <dockerfile> <container port>     (HOST_PORT overrides the published port)
 set -euo pipefail
@@ -56,5 +56,14 @@ done
 if [[ $status != healthy ]]; then
     echo "$name: health status $status" >&2
     exit 1
+fi
+
+# There is no way to run the API without sign-in: with nothing configured it is healthy, and refuses every call.
+if [[ $name == api ]]; then
+    body=$(curl -sS -w ' %{http_code}' "http://127.0.0.1:$host_port/api/version")
+    if [[ $body != '{"error":"sign-in is not configured"} 503' ]]; then
+        echo "$name: /api/version answered '$body' without any sign-in settings" >&2
+        exit 1
+    fi
 fi
 echo "$name: /healthz is exactly {\"status\":\"ok\"} and the container is healthy"

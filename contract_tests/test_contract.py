@@ -1,11 +1,11 @@
-"""The public contract of the API, checked over HTTP: health, auth, headers, scans, input paths, size limits, history,
-version, chunked bodies and the byte rules that decide each email's SHA-256. Most values were first pinned against the
+"""The public contract of the API, checked over HTTP: health, who may call, headers, scans, input paths, size limits,
+history, version, chunked bodies and the byte rules that decide each email's SHA-256 (test_sessions.py has signing in
+and out). Most values were first pinned against the
 submitted Flask app (the tag `submission`) on 2026-12-18; where the API answers otherwise on purpose, the test says
 what it does instead."""
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import re
 import socket
@@ -15,7 +15,7 @@ from urllib.parse import quote, urlencode
 
 import pytest
 
-from conftest import (AUTH, EMPTY_INPUT_ERROR, RULES_VERSION, SAMPLES, TARGET, assert_security_headers, basic,
+from conftest import (DEFAULT, EMPTY_INPUT_ERROR, OLGA, RULES_VERSION, SAMPLES, TARGET, assert_security_headers, default_browser,
                       multipart, raw_bytes, raw_request, record_fixture, request, scan_file, scan_text)  # fmt: skip
 from helpers import make_email, nested_email
 
@@ -31,9 +31,9 @@ EXPECTED = {
 RESULT_KEYS = {"input_type", "verdict", "score", "indicators", "notes", "sender_domain", "email_sha256", "history_status",
                "raised_from", "raise_reason", "cached"}  # fmt: skip
 UNAUTHORIZED = {"error": "authentication required"}
-WWW_AUTHENTICATE = 'Basic realm="phishing-detector", charset="UTF-8"'
 URLENCODED = {"Content-Type": "application/x-www-form-urlencoded"}
 MIB = 1024 * 1024
+RUN = uuid.uuid4().hex  # makes a mail of this run a new one
 # Mail nested too deeply for Python's email parser: the analysis fails, by design (README, "Known limitations").
 CRASHING_EMAIL = nested_email()
 
@@ -51,71 +51,42 @@ def assert_error_body(response, status: int):
 # --- health --------------------------------------------------------------------------------------------------------
 
 
-def test_healthz_is_exactly_status_ok_without_auth():
-    response = request("GET", "/healthz", auth=None)
+def test_healthz_is_exactly_status_ok_for_anybody():
+    response = request("GET", "/healthz", browser=None)
     assert response.status == 200 and response.body in (b'{"status":"ok"}', b'{"status":"ok"}\n')
     assert response.json() == {"status": "ok"} and response.header("Content-Type").startswith("application/json")
     assert_security_headers(response)
-    head = request("HEAD", "/healthz", auth=None)
+    head = request("HEAD", "/healthz", browser=None)
     assert head.status == 200 and head.body == b""
 
 
-def test_healthz_is_exempt_by_exact_path_only():
-    assert request("GET", "/healthz/", auth=None).status == 401
-    assert_error_body(request("POST", "/healthz", auth=None), 405)
+def test_healthz_only_reads():
+    assert_error_body(request("POST", "/healthz", browser=None), 405)
 
 
-# --- auth ----------------------------------------------------------------------------------------------------------
-
-USER, PASSWORD = base64.b64decode(AUTH.split()[1]).decode().split(":", 1)
-REFUSED = {
-    "missing": None,
-    "wrong user": basic("not-the-user", PASSWORD),
-    "wrong password": basic(USER, "not-the-password"),
-    "bearer": "Bearer x",
-    "bad base64": "Basic !!!!",
-    "no padding": "Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode().rstrip("="),
-    "two spaces": "Basic  " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode(),
-    "colon in the password": basic(USER, PASSWORD + ":x"),  # split at the first colon
-    "not UTF-8": "Basic " + base64.b64encode(USER.encode() + b":" + PASSWORD.encode() + b"\xe9").decode(),
-    # The right credentials in latin-1: the password's non-ASCII letter is one byte, not UTF-8's two.
-    "latin-1": "Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode("latin-1", errors="replace")).decode(),
-}
+# --- who may call --------------------------------------------------------------------------------------------------
 
 
-def test_a_password_with_a_colon_and_a_non_ascii_letter_is_accepted():
-    # The test placeholder has both, so the accepted case proves the split at the first colon and UTF-8 decoding.
-    assert ":" in PASSWORD and not PASSWORD.isascii() and PASSWORD.encode("latin-1", errors="replace") != PASSWORD.encode()
-    response = request("GET", "/api/version", auth=basic(USER, PASSWORD))
-    assert response.status == 200
+@pytest.mark.parametrize(("method", "path"), [("GET", "/api/version"), ("GET", "/api/history"), ("POST", "/api/scan"),
+                                              ("GET", "/api/session"), ("GET", "/api/no/such/path")])  # fmt: skip
+def test_everything_under_api_needs_a_person(method, path):
+    response = request(method, path, browser=None)
+    assert (response.status, response.json()) == (401, UNAUTHORIZED)
+    assert response.header("WWW-Authenticate") is None  # it would open the browser's own password box
+    assert_security_headers(response)
 
 
-@pytest.mark.parametrize("header", REFUSED.values(), ids=REFUSED.keys())
-def test_wrong_credentials_get_401_with_the_challenge(header):
-    for method, path in (("GET", "/api/version"), ("GET", "/api/history"), ("GET", "/"), ("POST", "/api/scan")):
-        response = request(method, path, headers={"Authorization": header} if header else {}, auth=None)
-        assert response.status == 401, (method, path)
-        assert response.json() == UNAUTHORIZED and response.header("WWW-Authenticate") == WWW_AUTHENTICATE
-        assert_security_headers(response)
-
-
-@pytest.mark.parametrize("scheme", ["Basic", "basic", "BASIC"])
-def test_the_scheme_is_case_insensitive(scheme):
-    assert request("GET", "/api/version", auth=AUTH.replace("Basic", scheme, 1)).status == 200
-
-
-def test_unknown_paths_need_auth_before_they_are_404():
-    for path in ("/no/such/path", "/error"):  # /error: Spring's error path, which a request can't call directly
-        assert request("GET", path, auth=None).status == 401, path
+def test_unknown_paths_are_404():
+    for path in ("/no/such/path", "/error", "/api/no/such/path"):  # /error: Spring's error path, never served directly
         response = request("GET", path)
         assert_error_body(response, 404)
         assert_security_headers(response)
+    assert_error_body(request("GET", "/no/such/path", browser=None), 404)
 
 
-@pytest.mark.parametrize("path", ["/history", "/dashboard"])
-def test_the_ui_pages(path):
-    assert request("GET", path, auth=None).status == 401
-    response = request("GET", path)  # the UI's own pages serve its index.html
+@pytest.mark.parametrize("path", ["/", "/history", "/dashboard", "/password"])
+def test_the_ui_pages_are_the_same_file_for_anybody(path):
+    response = request("GET", path, browser=None)  # it asks who is signed in, and shows the sign-in form to nobody
     assert response.status == 200 and response.header("Content-Type").startswith("text/html")
     assert response.body == request("GET", "/").body
     assert_security_headers(response)
@@ -129,9 +100,9 @@ def test_wrong_methods_are_405():
 
 
 def test_trace_is_refused():
-    # Tomcat refuses TRACE with 405 before any filter runs, so before auth. TRACE stays off on the API, which is
+    # Tomcat refuses TRACE with 405 before any filter runs. TRACE stays off on the API, which is
     # Tomcat's default; no client needs it.
-    assert_error_body(request("TRACE", "/api/version", auth=None), 405)
+    assert_error_body(request("TRACE", "/api/version", browser=None), 405)
     assert_error_body(request("TRACE", "/api/version"), 405)
 
 
@@ -301,14 +272,14 @@ def test_a_large_body_elsewhere_is_not_read(method, path, status):
     assert_security_headers(response)
 
 
-# Nothing reads a body before the credentials are checked: an anonymous 64 MiB form gets its 401 after only the
+# Nothing reads a body before the cookies are checked: an anonymous 64 MiB form gets its 401 after only the
 # headers, and the app is still up afterwards (scripts/contract.sh also checks that the container never restarted).
 @pytest.mark.parametrize(("method", "chunked"), [("PUT", False), ("PATCH", False), ("DELETE", False), ("PUT", True)],
                          ids=["PUT", "PATCH", "DELETE", "PUT chunked"])  # fmt: skip
 def test_an_anonymous_64_mib_form_is_refused_before_it_is_read(method, chunked):
-    response = raw_request(method, "/api/scan", b"a" * (64 * MIB), URLENCODED, auth=None, chunked=chunked, early=True)
+    response = raw_request(method, "/api/scan", b"a" * (64 * MIB), URLENCODED, browser=None, chunked=chunked, early=True)
     assert (response.status, response.json()) == (401, UNAUTHORIZED)
-    assert request("GET", "/healthz", auth=None).status == 200
+    assert request("GET", "/healthz", browser=None).status == 200
 
 
 # --- chunked bodies (Transfer-Encoding: chunked, so no Content-Length to check first) --------------------------------
@@ -337,7 +308,7 @@ def test_sixteen_bodies_of_short_pairs_at_once_leave_the_api_up():
     with ThreadPoolExecutor(16) as pool:
         answers = list(pool.map(lambda _: request("POST", "/api/scan", body, URLENCODED, timeout=60), range(16)))
     assert [(a.status, a.json()) for a in answers] == [(400, {"error": EMPTY_INPUT_ERROR})] * 16
-    assert request("GET", "/healthz", auth=None).status == 200
+    assert request("GET", "/healthz", browser=None).status == 200
 
 
 def test_a_chunked_64_mib_scan_leaves_the_app_up():
@@ -346,7 +317,7 @@ def test_a_chunked_64_mib_scan_leaves_the_app_up():
     # then the answer is lost.
     print(f"chunked 64 MiB scan: {'connection closed, no answer' if response is None else response.status}")
     assert response is None or response.status in (200, 413)
-    assert request("GET", "/healthz", auth=None).status == 200
+    assert request("GET", "/healthz", browser=None).status == 200
 
 
 def test_chunked_multipart_bodies_have_the_same_limits():
@@ -450,7 +421,7 @@ def test_a_text_part_of_500000_invalid_bytes_triples_when_decoded():
 def at_least_101_rows():
     rows = request("GET", "/api/history?limit=100").json()["scans"]
     for n in range(max(0, 101 - len(rows))):
-        assert scan_text(f"History fill {n} {hashlib.sha256(AUTH.encode()).hexdigest()[:6]}.").status == 200
+        assert scan_text(f"History fill {n} {RUN[:6]}.").status == 200
 
 
 @pytest.mark.parametrize(("limit", "rows"), [(None, 20), ("0", 20), ("-3", 1), ("abc", 20), ("7", 7), ("500", 100)])
@@ -475,20 +446,21 @@ def test_history_limit_that_only_python_parses(at_least_101_rows, limit):
 
 
 def test_history_rows_are_newest_first_with_exactly_the_stored_columns(at_least_101_rows):
-    raw = make_email(subject="Newest", text=f"Newest row {hashlib.sha256(AUTH.encode()).hexdigest()[:10]}.\n")
+    raw = make_email(subject="Newest", text=f"Newest row {RUN[:10]}.\n")
     sha = scan_file(raw).json()["email_sha256"]
     body = request("GET", "/api/history?limit=100").json()
     assert set(body) == {"scans"}
     scans = body["scans"]
     assert scans[0]["email_sha256"] == sha
-    assert all(set(r) == {"scanned_at", "email_sha256", "sender_domain", "verdict", "score", "signals"} for r in scans)
+    assert all(set(r) == {"scanned_at", "email_sha256", "sender_domain", "verdict", "score", "signals", "scanned_by"} for r in scans)
+    assert {r["scanned_by"] for r in scans} == {OLGA.split("@")[0]}
     assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{6})?\+00:00", r["scanned_at"]) for r in scans)
     assert [r["scanned_at"] for r in scans] == sorted((r["scanned_at"] for r in scans), reverse=True)
     assert all(isinstance(s, str) for r in scans for s in r["signals"])
     record_fixture("history", body)
 
 
-# --- the old UI and cross-site POSTs ------------------------------------------------------------------------------------
+# --- the submitted version's UI and cross-site POSTs ------------------------------------------------------------------
 
 
 def test_the_old_static_ui():
@@ -518,16 +490,16 @@ TARGET_HOST = TARGET.netloc
 FORM_BODY = b'--b\r\nContent-Disposition: form-data; name="text"\r\n\r\nhello\r\n--b--\r\n'
 
 
-def _scan_head(*headers: str, auth: str | None = AUTH) -> list[str]:
-    return ["POST /api/scan HTTP/1.1", f"Host: {TARGET_HOST}", *([f"Authorization: {auth}"] if auth else []), *headers]
+def _scan_head(*headers: str) -> list[str]:
+    return ["POST /api/scan HTTP/1.1", f"Host: {TARGET_HOST}", *headers]
 
 
-def test_a_repeated_single_value_header_is_400_before_auth():
+def test_a_repeated_single_value_header_is_400_for_anybody():
     # The API's outermost filter refuses a second Content-Type, and Tomcat a second Host or Content-Length.
-    for auth in (AUTH, None):
+    for browser in (DEFAULT, None):
         response = raw_bytes(_scan_head("Content-Type: multipart/form-data; boundary=b", "Content-Type: text/plain",
-                                         f"Content-Length: {len(FORM_BODY)}", auth=auth), FORM_BODY)
-        assert response is not None and response.status == 400, auth
+                                         f"Content-Length: {len(FORM_BODY)}"), FORM_BODY, browser=browser)
+        assert response is not None and response.status == 400, browser
     response = raw_bytes(["GET /healthz HTTP/1.1", f"Host: {TARGET_HOST}", "Host: other.example"])
     assert response is not None and response.status == 400
     response = raw_bytes(_scan_head("Content-Type: multipart/form-data; boundary=b", f"Content-Length: {len(FORM_BODY)}",
@@ -535,17 +507,16 @@ def test_a_repeated_single_value_header_is_400_before_auth():
     assert response is not None and response.status == 400
 
 
-@pytest.mark.parametrize(("auth", "escaped_status"), [(AUTH, 200), (None, 401)], ids=["login", "no login"])
-def test_a_raw_pipe_in_the_query(at_least_101_rows, auth, escaped_status):
+@pytest.mark.parametrize(("browser", "escaped_status"), [(DEFAULT, 200), (None, 401)], ids=["signed in", "nobody"])
+def test_a_raw_pipe_in_the_query(at_least_101_rows, browser, escaped_status):
     # "|" must be percent-encoded in a URL. Tomcat refuses the request line with its own page, before any filter of the
     # app runs, so without the app's JSON or headers.
-    head = ["GET /api/history?limit=7|8 HTTP/1.1", f"Host: {TARGET_HOST}", *([f"Authorization: {auth}"] if auth else [])]
-    response = raw_bytes(head)
+    response = raw_bytes(["GET /api/history?limit=7|8 HTTP/1.1", f"Host: {TARGET_HOST}"], browser=browser)
     assert response is not None
     assert response.status == 400 and response.header("Content-Type").startswith("text/html")
     assert response.header("X-Request-Id") is None and response.header("Content-Security-Policy") is None
     assert b"7|8" not in response.body and b"Tomcat" not in response.body  # nothing of the request, no server name
-    escaped = request("GET", "/api/history?limit=7%7C8", auth=auth)  # percent-encoded, an ordinary limit
+    escaped = request("GET", "/api/history?limit=7%7C8", browser=browser)  # percent-encoded, an ordinary limit
     assert escaped.status == escaped_status
 
 
@@ -582,7 +553,7 @@ def test_after_chunked_with_a_content_length_the_connection_is_closed():
     # shorter than the chunks: a server that read by it would take the rest as a second request and answer twice.
     chunked = f"{len(FORM_BODY):x}\r\n".encode() + FORM_BODY + b"\r\n0\r\n\r\n"
     first = "\r\n".join(_scan_head("Content-Type: multipart/form-data; boundary=b", "Transfer-Encoding: chunked",
-                                    "Content-Length: 5")) + "\r\n\r\n"
+                                    "Content-Length: 5", f"Cookie: {default_browser().header()}")) + "\r\n\r\n"
     second = f"GET /healthz HTTP/1.1\r\nHost: {TARGET_HOST}\r\n\r\n"
     sock = socket.create_connection((TARGET.hostname, TARGET.port or 80), timeout=10)
     try:

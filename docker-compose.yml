@@ -47,17 +47,20 @@ services:
     environment:
       DB_HOST: db
       DB_NAME: phishdet
-      DB_USER: phishdet_app  # SELECT and INSERT on scans only (db/init/10-app-login.sh, V3__app_role.sql)
+      # SELECT and INSERT on scans only (V3__app_role.sql), the rows of one organisation at a time (V5)
+      DB_USER: phishdet_app
       DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
       CACHE_URL: redis://cache:6379/0
       DETECTOR_URL: http://detector:8080
-      BASIC_AUTH_USER: ${BASIC_AUTH_USER:-}
-      BASIC_AUTH_PASSWORD: ${BASIC_AUTH_PASSWORD:-}
+      <<: *cognito
+      ACCESS_TOKEN_MAX_AGE: "300"  # seconds until a sign-in is checked again: a sign-out or a disable counts by then
+      COOKIE_KEY: ${COOKIE_KEY:?set COOKIE_KEY in .env}
     mem_limit: 768m
     stop_grace_period: 30s  # Spring's graceful shutdown waits up to 25 s for requests in flight
     networks:
       - edge
       - backend
+      - idp
     depends_on:
       migrate:
         condition: service_completed_successfully

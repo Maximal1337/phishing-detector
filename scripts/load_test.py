@@ -5,9 +5,13 @@
 
 Every worker thread keeps one connection (HTTPS for an https:// URL, plain HTTP for http://) and posts the synthetic
 samples to /api/scan. 80 % of the scans are unique (a random X-Load-Test header changes the email's SHA-256: a cache
-miss and a new history row), 20 % repeat a sample unchanged (cache hits after the first one). Reads the Basic-auth
-credentials from BASIC_AUTH_USER and BASIC_AUTH_PASSWORD (smoke_test.env_auth) and never prints them. The unavailable
-column counts results with history_status "unavailable". At most 50 threads; only for your own deployment.
+miss and a new history row), 20 % repeat a sample unchanged (cache hits after the first one). The unavailable column
+counts results with history_status "unavailable", busy the 503s that ask to try again in a few seconds (many workers
+refreshing their sign-in at once): the worker waits and goes on. At most 50 threads; only for your own deployment.
+
+Every worker signs in for itself as PHISHDET_NAME with PHISHDET_PASSWORD (from the environment, as smoke_test.py),
+before the step's time starts, and signs out after it. Use a person kept for load tests: with more than 20 sessions
+Cognito ends the ones that person used least recently, their own browsers' among them.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from smoke_test import SAMPLES, env_auth, multipart  # noqa: E402
+from smoke_test import SAMPLES, cookie_header, credentials, multipart, refuse_temporary_password, take_cookies  # noqa: E402
 
 MAX_THREADS = 50
 UNIQUE_SHARE = 0.8
@@ -44,7 +48,31 @@ def connect(url) -> http.client.HTTPConnection:
     return http.client.HTTPSConnection(url.hostname, url.port or 443, timeout=30)
 
 
-def worker(url, auth: str, samples: list[bytes], end: float, results: list, lock: threading.Lock) -> None:
+def sign_in(url, who: bytes, cookies: dict[str, str]) -> None:
+    for _ in range(20):  # more than 5 a second is more than one instance signs in
+        conn = connect(url)
+        conn.request("POST", "/api/session", body=who, headers={"Content-Type": "application/json"})
+        response = conn.getresponse()
+        answer = response.read()
+        conn.close()
+        if response.status == 200:
+            refuse_temporary_password(answer)
+            take_cookies(cookies, response.headers.get_all("Set-Cookie") or [])
+            return
+        if response.status != 503:
+            break
+        time.sleep(float(response.headers.get("Retry-After") or 2))
+    sys.exit(f"the sign-in answered {response.status}")
+
+
+def sign_out(url, cookies: dict[str, str]) -> None:
+    conn = connect(url)
+    conn.request("DELETE", "/api/session", headers={"Cookie": cookie_header(cookies)})
+    conn.getresponse().read()
+    conn.close()
+
+
+def worker(url, cookies: dict[str, str], samples: list[bytes], end: float, results: list, lock: threading.Lock) -> None:
     rng = random.Random()
     conn = connect(url)
     while time.time() < end:
@@ -54,10 +82,14 @@ def worker(url, auth: str, samples: list[bytes], end: float, results: list, lock
         body, content_type = multipart("mail.eml", raw)
         started = time.perf_counter()
         try:
-            conn.request("POST", "/api/scan", body=body, headers={"Authorization": auth, "Content-Type": content_type})
+            conn.request("POST", "/api/scan", body=body, headers={"Cookie": cookie_header(cookies), "Content-Type": content_type})
             response = conn.getresponse()
             data = response.read()
             status = response.status
+            take_cookies(cookies, response.headers.get_all("Set-Cookie") or [])
+            if status == 503 and response.headers.get("Retry-After"):
+                status = "busy"
+                time.sleep(float(response.headers["Retry-After"]))
             result = json.loads(data) if status == 200 else {}
             cached, unavailable = result.get("cached"), result.get("history_status") == "unavailable"
         except (OSError, http.client.HTTPException, ValueError) as exc:
@@ -69,16 +101,21 @@ def worker(url, auth: str, samples: list[bytes], end: float, results: list, lock
     conn.close()
 
 
-def run_step(url, auth: str, samples: list[bytes], threads: int, seconds: int) -> dict:
+def run_step(url, who: bytes, samples: list[bytes], threads: int, seconds: int) -> dict:
     results: list = []
     lock = threading.Lock()
+    browsers: list[dict[str, str]] = [{} for _ in range(threads)]
+    for cookies in browsers:
+        sign_in(url, who, cookies)
     started, end = time.time(), time.time() + seconds
-    pool = [threading.Thread(target=worker, args=(url, auth, samples, end, results, lock)) for _ in range(threads)]
+    pool = [threading.Thread(target=worker, args=(url, cookies, samples, end, results, lock)) for cookies in browsers]
     for t in pool:
         t.start()
     for t in pool:
         t.join()
     duration = time.time() - started
+    for cookies in browsers:
+        sign_out(url, cookies)
     ok = [r for r in results if r[1] == 200]
     hits = [ms for ms, _, cached, _ in ok if cached]
     misses = [ms for ms, _, cached, _ in ok if cached is False]
@@ -90,7 +127,8 @@ def run_step(url, auth: str, samples: list[bytes], threads: int, seconds: int) -
         "p50": percentile([r[0] for r in ok], 0.50),
         "p95": percentile([r[0] for r in ok], 0.95),
         "p99": percentile([r[0] for r in ok], 0.99),
-        "errors": dict(Counter(str(r[1]) for r in results if r[1] != 200)),
+        "errors": dict(Counter(str(r[1]) for r in results if r[1] not in (200, "busy"))),
+        "busy": sum(r[1] == "busy" for r in results),
         "unavailable": sum(r[3] for r in results),
         "cached": (len(hits), percentile(hits, 0.50), percentile(hits, 0.95)),
         "uncached": (len(misses), percentile(misses, 0.50), percentile(misses, 0.95)),
@@ -107,15 +145,15 @@ def main(argv: list[str] | None = None) -> int:
     if max(steps) > MAX_THREADS:
         parser.error(f"at most {MAX_THREADS} threads")
     url = urlsplit(args.url)
-    auth, _ = env_auth()
+    who = credentials()
     samples = [p.read_bytes() for p in sorted(SAMPLES.iterdir())]
 
-    print("threads | start | requests | req/s | p50 ms | p95 ms | p99 ms | errors | unavailable | cached n / p50 / p95 | uncached n / p50 / p95")
+    print("threads | start | requests | req/s | p50 ms | p95 ms | p99 ms | errors | busy | unavailable | cached n / p50 / p95 | uncached n / p50 / p95")
     for threads in steps:
-        r = run_step(url, auth, samples, threads, args.step_seconds)
+        r = run_step(url, who, samples, threads, args.step_seconds)
         print(
             f"{r['threads']} | {r['start']} | {r['requests']} | {r['rps']:.1f} | {r['p50']:.0f} | {r['p95']:.0f} | {r['p99']:.0f} | "
-            f"{r['errors'] or 0} | {r['unavailable']} | {r['cached'][0]} / {r['cached'][1]:.0f} / {r['cached'][2]:.0f} | "
+            f"{r['errors'] or 0} | {r['busy']} | {r['unavailable']} | {r['cached'][0]} / {r['cached'][1]:.0f} / {r['cached'][2]:.0f} | "
             f"{r['uncached'][0]} / {r['uncached'][1]:.0f} / {r['uncached'][2]:.0f}",
             flush=True,
         )

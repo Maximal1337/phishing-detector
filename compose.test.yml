@@ -1,5 +1,6 @@
 # The test stack (project phishdet-test), driven only by scripts/contract.sh:
 #   api, migrate  the Spring Boot API and its one-shot Flyway job (backend/Dockerfile), with their own PostgreSQL and Valkey
+#   api-b         a second instance of the API, as behind a load balancer: only for the sign-in tests
 #   detector      the Python detector as an internal service (detector_service/Dockerfile)
 #   runner        the Python test runner (tests.Dockerfile): pytest suites and the HTTP contract suite
 #   java-tests    the Java integration tests (backend/Dockerfile, stage test) against db-it, cache-it and cognito
@@ -7,8 +8,7 @@
 # Databases and caches keep their data on tmpfs at the images' VOLUME paths, so a stop empties them; the only volume
 # is the runner's `results` (phishdet-test_results), removed by `down -v`. Nothing is published to the host, the
 # networks have no route out, and no container mounts the Docker socket. Credentials are fixed placeholders for
-# throwaway test data. The Basic password has a colon and a non-ASCII letter, so the
-# contract suite can check that the user name ends at the first colon and that the credentials are read as UTF-8.
+# throwaway test data; the people's own passwords are made up in each run (contract_tests/accounts.py).
 name: phishdet-test
 
 x-app: &app
@@ -63,7 +63,7 @@ x-valkey: &valkey
     - backend
 
 services:
-  api:
+  api: &api
     <<: *app
     build: &api-build
       context: .
@@ -76,13 +76,17 @@ services:
     environment:
       DB_HOST: db-java
       DB_NAME: phishdet
-      DB_USER: phishdet_app  # SELECT and INSERT on scans only
+      DB_USER: phishdet_app  # SELECT and INSERT on scans only, the rows of one organisation at a time
       DB_PASSWORD: ci-only-app
       # Empty for the differential run without a cache (scripts/contract.sh sets JAVA_CACHE_URL=).
       CACHE_URL: ${JAVA_CACHE_URL-redis://cache-java:6379/0}
       DETECTOR_URL: http://detector:8080
-      BASIC_AUTH_USER: reviewer
-      BASIC_AUTH_PASSWORD: "ci:only-pässwort"
+      <<: *cognito
+      ACCESS_TOKEN_MAX_AGE: "30"  # seconds, so that a run sees tokens go stale; 300 outside the tests
+      COOKIE_KEY: test-only-key-of-the-contract-suite-00000000  # encrypts nothing but the test people's cookies
+    networks:
+      - backend
+      - idp
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -92,6 +96,8 @@ services:
         condition: service_healthy
       cache-java:
         condition: service_healthy
+
+  api-b: *api
 
   migrate:
     <<: *app
@@ -215,9 +221,11 @@ services:
       # The differential run records each phase here and compares them at the end (removed by `down -v`).
       - results:/results
     environment:
-      BASIC_AUTH_USER: reviewer
-      BASIC_AUTH_PASSWORD: "ci:only-pässwort"
+      <<: *cognito  # contract_tests/stand_in.py makes and changes people there
       PYTHONDONTWRITEBYTECODE: "1"
+    networks:
+      - backend
+      - idp
 
 networks:
   backend:

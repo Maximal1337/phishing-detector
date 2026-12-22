@@ -1,9 +1,16 @@
 """The fault run: what a scan does while a dependency is down. scripts/contract.sh breaks the dependency (docker
 compose pause/stop), runs one phase here with FAULT set, and repairs it; no test here touches docker.
 
-    db_paused        history unavailable: the cautious raise, nothing cached, /api/history 503
+    db_paused        history unavailable: the cautious raise, nothing cached, /api/history 503; signing in still works
     db_down          the same with the database stopped
     db_unroutable    the same with DB_HOST=10.0.0.5, an address nothing answers on
+    db_repaired      the cookies of the outage read the history
+    idp_before       Cognito still answers: signs two browsers in for the next phase
+    idp_paused       who is signed in works on until the token is stale; the rest is a quick 503, and no cookie is lost
+    idp_repaired     the same cookies work again
+    idp_unroutable   an instance that never had Cognito's keys, both addresses 10.0.0.5: 503, never signed out
+    idp_and_db_paused both at once: a scan with the cautious verdict
+    sign_in_flood    20 clients guess passwords: nobody who is signed in notices
     cache_paused     a scan still answers with the same verdicts within 5 s, and the history still flags a domain
     cache_stopped    the same
     detector_stopped 503 JSON for a scan, /healthz still 200
@@ -23,10 +30,13 @@ import json
 import os
 import threading
 import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from conftest import AUTH, RESULTS, SAMPLES, TARGET, assert_security_headers, request, scan_file, scan_text
+from conftest import (ACCESS, CLEARED, OLGA, RESULTS, SAMPLES, TARGET, Browser, assert_security_headers, never_logged,
+                      password_of, post_json, request, scan_file, scan_text, sign_in)  # fmt: skip
 from helpers import make_email
 from scenarios import LOOKALIKE, shop_mail
 
@@ -37,6 +47,8 @@ EXPECTED_EVENTS: list[dict] = []
 _ids = iter(range(10_000))
 
 
+STALE = 31  # seconds after a sign-in at which its access token must be refreshed (ACCESS_TOKEN_MAX_AGE, compose.test.yml)
+UNAVAILABLE = {"error": "the sign-in service is unavailable, try again in a minute"}
 ANSWERED = "graceful-answered"  # graceful_stop writes it into RESULTS on its first answer; scripts/contract.sh waits for it
 
 
@@ -64,6 +76,20 @@ def expected_events_file():
 def _unique_urgent_mail() -> bytes:
     nonce = hashlib.sha256(f"{time.time_ns()}".encode()).hexdigest()[:12]
     return make_email(subject=f"Reply {nonce}", text=f"Please reply within 24 hours ({nonce}).\n")  # urgency only: 10
+
+
+def keep(name: str, *browsers: Browser) -> None:
+    """For the next phase, with the time: how old the tokens are decides what it may expect."""
+    kept = {"at": time.time(), "cookies": [browser.cookies for browser in browsers]}
+    (RESULTS / f"browsers-{name}.json").write_text(json.dumps(kept), encoding="utf-8")
+
+
+def kept(name: str) -> list[Browser]:
+    return [Browser(cookies) for cookies in _kept(name)["cookies"]]
+
+
+def _kept(name: str) -> dict:
+    return json.loads((RESULTS / f"browsers-{name}.json").read_text(encoding="utf-8"))
 
 
 def flagged(body: dict) -> bool:
@@ -97,6 +123,20 @@ def test_database_down_gives_the_cautious_verdict_and_caches_nothing():
         expect("history_write_failed", request_id)
     expect("history_read_failed", history_id)
     expect("history_write_failed", body_only_id)
+
+
+@pytest.mark.skipif(FAULT not in ("db_paused", "db_down", "db_unroutable"), reason="database phases only")
+def test_signing_in_and_staying_signed_in_need_no_database():
+    browser = sign_in(OLGA)
+    time.sleep(STALE)
+    refreshed = request("GET", "/api/session", browser=browser)
+    assert refreshed.status == 200 and [text.partition("=")[0] for text in refreshed.set_cookies] == [ACCESS]
+    keep("db", browser)
+
+
+@only("db_repaired")
+def test_the_cookies_of_the_outage_read_the_history():
+    assert request("GET", "/api/history", browser=kept("db")[0]).status == 200
 
 
 CACHE_PHASES = pytest.mark.skipif(FAULT not in ("cache_paused", "cache_stopped"), reason="cache phases only")
@@ -136,7 +176,7 @@ def test_detector_stopped_gives_503_json_and_health_stays_up():
     response = scan_file((SAMPLES / "legit_receipt.eml").read_bytes(), headers={"X-Request-Id": request_id})
     assert (response.status, response.json()) == (503, {"error": "the analysis service is unavailable"})
     assert_security_headers(response, request_id=request_id)
-    assert request("GET", "/healthz", auth=None).status == 200
+    assert request("GET", "/healthz", browser=None).status == 200
     assert request("GET", "/api/history").status == 200
     expect("detector_unavailable", request_id)
 
@@ -146,6 +186,141 @@ def _slow_input() -> bytes:
     grows with the square of its length. Not shorter than this: a header of 200 to 300 KB fills the detector's memory
     before the 10 s are over, so its worker dies without the WORKER TIMEOUT line this phase looks for."""
     return b"From: alice@example.com\nContent-Type: text/plain" + b"; a=b" * 180_000 + b"\n\nhi\n"
+
+
+# --- Cognito down, and a flood of sign-ins -------------------------------------------------------------------------------
+
+
+class Health:
+    """/healthz every 0.2 s while the block runs: each answer must come within a second."""
+
+    def __enter__(self):
+        self.done, self.slowest, self.count = threading.Event(), 0.0, 0
+        self.thread = threading.Thread(target=self._ask)
+        self.thread.start()
+        return self
+
+    def _ask(self):
+        while not self.done.wait(0.2):
+            response = request("GET", "/healthz", browser=None)
+            self.count += 1
+            self.slowest = max(self.slowest, response.seconds if response.status == 200 else 999)
+
+    def __exit__(self, *failure):
+        self.done.set()
+        self.thread.join()
+        print(f"/healthz {self.count} times, the slowest in {self.slowest:.2f} s")
+        if failure == (None, None, None):
+            assert self.count and self.slowest < 1
+
+
+def try_to_sign_in(password: str, **options):
+    return post_json("/api/session", {"name": OLGA, "password": password}, None, **options)
+
+
+def together(count: int, call) -> list:
+    with ThreadPoolExecutor(count) as pool:
+        return [answer.result() for answer in [pool.submit(call, n) for n in range(count)]]
+
+
+def assert_sign_in_is_unavailable():
+    request_id = new_id()
+    response = try_to_sign_in(password_of(OLGA), headers={"X-Request-Id": request_id})
+    print(f"sign-in: {response.status} in {response.seconds:.2f} s")
+    assert (response.status, response.json(), response.set_cookies) == (503, UNAVAILABLE, [])
+    assert response.seconds < 3
+    return request_id
+
+
+@only("idp_before")
+def test_two_browsers_sign_in():
+    keep("idp", sign_in(OLGA), sign_in(OLGA))
+
+
+@only("idp_paused")
+def test_cognito_down_leaves_who_is_signed_in_alone():
+    signed_in_at = _kept("idp")["at"]
+    browser, leaving = kept("idp")
+    cookies = dict(browser.cookies)
+    mail = (SAMPLES / "legit_receipt.eml").read_bytes()
+    answers = [scan_file(mail, browser=browser).status, request("GET", "/api/history", browser=browser).status]
+    assert time.time() - signed_in_at < STALE - 1, "the tokens were stale already: this proves nothing"
+    assert answers == [200, 200]
+
+    expect("idp_unavailable", assert_sign_in_is_unavailable())
+    request_id = new_id()
+    left = request("DELETE", "/api/session", browser=leaving, headers={"X-Request-Id": request_id})
+    assert left.status == 503 and left.set_cookies == CLEARED and left.header("Retry-After") is None
+    assert left.json()["error"].startswith("this browser is signed out, but") and left.seconds < 3
+    expect("idp_unavailable", request_id)
+
+    with Health():
+        guesses = together(20, lambda n: try_to_sign_in(f"a wrong password {n}", patient=False))
+        assert {response.status for response in guesses} == {503}
+        time.sleep(max(0, signed_in_at + STALE + 4 - time.time()))
+        stale = together(20, lambda n: request("GET", "/api/version", browser=browser.copy(), patient=False))
+    assert {(response.status, len(response.set_cookies)) for response in stale} == {(503, 0)}
+    request_id = new_id()
+    alone = request("GET", "/api/version", browser=browser, headers={"X-Request-Id": request_id})
+    assert (alone.status, alone.json(), browser.cookies) == (503, UNAVAILABLE, cookies)
+    expect("idp_unavailable", request_id)
+
+
+@only("idp_repaired")
+def test_the_cookies_of_the_outage_work_again():
+    assert request("GET", "/api/session", browser=kept("idp")[0]).status == 200
+    sign_in(OLGA)
+
+
+@only("idp_unroutable")
+def test_an_instance_without_the_keys_signs_nobody_out():
+    browser = kept("idp")[0]
+    cookies = dict(browser.cookies)
+    with Health():
+        for _ in range(4):  # the third one within 30 s makes no fetch at all
+            request_id = new_id()
+            response = request("GET", "/api/version", browser=browser, headers={"X-Request-Id": request_id})
+            assert (response.status, response.json(), browser.cookies) == (503, UNAVAILABLE, cookies)
+            assert_security_headers(response, request_id=request_id)
+        request_id = assert_sign_in_is_unavailable()
+    expect("jwks_unavailable")
+    expect("idp_unavailable", request_id)
+
+
+@only("idp_and_db_paused")
+def test_cognito_and_the_database_down():
+    browser = kept("idp")[0]
+    scan = scan_file(_unique_urgent_mail(), browser=browser)
+    assert time.time() - _kept("idp")["at"] < STALE - 1, "the token was stale already: this proves nothing"
+    assert scan.status == 200
+    assert (scan.json()["history_status"], scan.json()["verdict"]) == ("unavailable", "suspicious")
+    assert request("GET", "/api/history", browser=browser).json() == {"error": "the scan history is unavailable"}
+    expect("idp_unavailable", assert_sign_in_is_unavailable())
+
+
+@only("sign_in_flood")
+def test_a_flood_of_sign_ins_stops_nobody_who_is_signed_in():
+    browser, end = sign_in(OLGA), time.time() + 40  # through at least one refresh of the scanning person's token
+    mail, scans, refreshes = (SAMPLES / "legit_receipt.eml").read_bytes(), [], 0
+    never_logged(f"nobody-{RUN}")
+
+    def guess(n: int) -> Counter:
+        statuses = Counter()
+        while time.time() < end:
+            name = f"nobody-{RUN}-{n}@acme"  # nobody's: the real Cognito would lock a real one
+            statuses[post_json("/api/session", {"name": name, "password": f"guess {n}"}, None, patient=False).status] += 1
+        return statuses
+
+    with Health(), ThreadPoolExecutor(20) as pool:
+        guesses = [pool.submit(guess, n) for n in range(20)]
+        while time.time() < end:
+            response = scan_file(mail, browser=browser, patient=False)
+            scans.append(response.status)
+            refreshes += bool(response.set_cookies)
+            time.sleep(1)
+    guessed = sum((g.result() for g in guesses), Counter())
+    print(f"{sum(guessed.values())} guesses {dict(guessed)}; {len(scans)} scans {dict(Counter(scans))}, {refreshes} refreshes")
+    assert set(scans) == {200} and refreshes and set(guessed) == {401, 503}
 
 
 @only("slow_input")
@@ -182,16 +357,17 @@ def test_scans_in_flight_while_the_api_stops_all_complete():
     A request that reached the API (its request line, or the detector's line for its analysis) was in flight: its
     client must have its answer. A request that failed and left no line in either log didn't reach the app (a
     connection the kernel had queued when the listener closed, or one refused outright), so it doesn't count."""
-    deadline = time.time() + float(os.environ.get("LOAD_SECONDS", "15"))
-    lock, completed, failed, refused = threading.Lock(), [], [], []
+    # Until 2 s after the first refusal, however long the stop takes to come; at most while the token stays fresh.
+    lock, completed, failed, refused, end = threading.Lock(), [], [], [], time.time() + STALE - 5
     raw = (SAMPLES / "legit_receipt.eml").read_bytes()
-    RESULTS.mkdir(parents=True, exist_ok=True)
+    cookie = sign_in(OLGA).header()
 
     def worker(n: int):
+        nonlocal end
         from conftest import multipart
 
         sent = 0
-        while time.time() < deadline:
+        while time.time() < end:
             request_id = f"gs-{n}-{sent}"
             sent += 1
             body, content_type = multipart([("email", raw, "mail.eml")])
@@ -200,12 +376,14 @@ def test_scans_in_flight_while_the_api_stops_all_complete():
                 connection.connect()
             except OSError:
                 with lock:
+                    if not refused:
+                        end = min(end, time.time() + 2)
                     refused.append(request_id)
                 time.sleep(0.2)
                 continue
             try:
                 connection.request("POST", "/api/scan", body,
-                                   {"Content-Type": content_type, "Authorization": AUTH, "X-Request-Id": request_id})  # fmt: skip
+                                   {"Content-Type": content_type, "Cookie": cookie, "X-Request-Id": request_id})  # fmt: skip
                 status = connection.getresponse().status
                 with lock:
                     (completed if status == 200 else failed).append((request_id, str(status)))

@@ -2,21 +2,23 @@
 (scripts/contract.sh starts and stops everything).
 
     TARGET_URL    the API, http://api:8000 unless set
-    BASIC_AUTH_USER, BASIC_AUTH_PASSWORD   the stack's Basic-auth placeholders; read here, never printed
-    RESULTS_DIR   where recordings go (the differential run, and response fixtures for the UI tests)
+    RESULTS_DIR   where recordings go (the differential run, and response fixtures for the UI tests), and what the
+                  phases hand on: accounts.json, the names and passwords that accounts.py made, and secrets.txt, every
+                  cookie value seen, which check_logs.py then looks for in the logs
 
 Only the standard library talks HTTP (http.client, and a raw socket for chunked bodies and early answers), so nothing
-between the suite and the server rewrites requests.
+between the suite and the server rewrites requests. A request is made as OLGA unless a test names another Browser, or
+None for nobody.
 """
 
 from __future__ import annotations
 
-import base64
 import http.client
 import json
 import os
 import socket
 import sys
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -44,11 +46,70 @@ EMPTY_INPUT_ERROR = "send an email file (field 'email') or pasted text (field 't
 PHASE_VARIABLES = ("FAULT", "DIFF_PHASE")
 
 
-def basic(user: str, password: str) -> str:
-    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+OLGA = "olga@acme"  # an admin; GUS is one too, of another organisation (scripts/contract.sh, accounts.py)
+GUS = "gus@globex"
+ACCESS, REFRESH = "__Host-Http-access", "__Host-Http-refresh"
+CLEARED = [f"{name}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict" for name in (ACCESS, REFRESH)]
 
 
-AUTH = basic(os.environ.get("BASIC_AUTH_USER", ""), os.environ.get("BASIC_AUTH_PASSWORD", ""))
+class Browser:
+    """One browser's cookies: each request sends them, and every Set-Cookie of an answer changes them. (Python's own
+    cookie jar doesn't send Secure cookies over plain http, which browsers do for the local address.)"""
+
+    def __init__(self, cookies: dict[str, str] | None = None):
+        self.cookies = dict(cookies or {})
+
+    def header(self) -> str:
+        return "; ".join(f"{name}={value}" for name, value in self.cookies.items())
+
+    def take(self, set_cookies: list[str]) -> None:
+        for text in set_cookies:
+            name, _, value = text.partition(";")[0].partition("=")
+            if value:
+                never_logged(value)
+                self.cookies[name] = value
+            else:
+                self.cookies.pop(name, None)
+
+    def copy(self) -> Browser:
+        return Browser(self.cookies)
+
+
+def never_logged(*texts: str) -> None:
+    """check_logs.py fails when a saved log holds one of these."""
+    with (RESULTS / "secrets.txt").open("a", encoding="utf-8") as file:
+        file.write("".join(text + "\n" for text in texts))
+
+
+def password_of(name: str) -> str:
+    return json.loads((RESULTS / "accounts.json").read_text(encoding="utf-8"))[name]
+
+
+def sign_in(name: str, password: str | None = None, target=TARGET) -> Browser:
+    browser = Browser()
+    response = post_json("/api/session", {"name": name, "password": password or password_of(name)}, browser, target=target)
+    assert response.status == 200 and set(browser.cookies) == {ACCESS, REFRESH}, (response.status, response.body)
+    return browser
+
+
+_signing_in = threading.Lock()
+_default: Browser | None = None
+
+
+def default_browser() -> Browser:
+    """OLGA's, signed in when first needed."""
+    global _default
+    with _signing_in:
+        if _default is None:
+            _default = sign_in(OLGA)
+        return _default
+
+
+DEFAULT = object()
+
+
+def _browser(given) -> Browser:
+    return default_browser() if given is DEFAULT else given or Browser()
 
 
 @dataclass
@@ -57,6 +118,7 @@ class Response:
     headers: dict[str, str]  # lower-case names
     body: bytes
     seconds: float
+    set_cookies: list[str]
 
     def json(self):
         return json.loads(self.body)
@@ -65,13 +127,30 @@ class Response:
         return self.headers.get(name.lower())
 
 
-def request(method: str, path: str, body: bytes | None = None, headers: dict | None = None, auth: str | None = AUTH,
-            timeout: float = 30) -> Response:  # fmt: skip
-    """One request on a fresh connection. auth=None sends no Authorization header."""
-    sent = dict(headers or {})
-    if auth is not None:
-        sent.setdefault("Authorization", auth)
-    connection = http.client.HTTPConnection(TARGET.hostname, TARGET.port or 80, timeout=timeout)
+def _response(answer: http.client.HTTPResponse, started: float, browser: Browser) -> Response:
+    data, headers = answer.read(), answer.getheaders()
+    set_cookies = [value for name, value in headers if name.lower() == "set-cookie"]
+    browser.take(set_cookies)
+    return Response(answer.status, {k.lower(): v for k, v in headers}, data, time.perf_counter() - started, set_cookies)
+
+
+def request(method: str, path: str, body: bytes | None = None, headers: dict | None = None, browser=DEFAULT,
+            timeout: float = 30, target=TARGET, patient: bool = True) -> Response:  # fmt: skip
+    """One request on a fresh connection. browser=None: without a cookie. patient: when sign-in is busy (503 with a
+    short Retry-After), ask again after that time, as the page's user would."""
+    browser = _browser(browser)
+    for _ in range(10):
+        response = _request(method, path, body, headers, browser, timeout, target)
+        wait = int(response.header("Retry-After") or 0)
+        if not patient or response.status != 503 or not 0 < wait < 5:
+            break
+        time.sleep(wait)
+    return response
+
+
+def _request(method, path, body, headers, browser, timeout, target) -> Response:
+    sent = {**({"Cookie": browser.header()} if browser.cookies else {}), **(headers or {})}
+    connection = http.client.HTTPConnection(target.hostname, target.port or 80, timeout=timeout)
     started = time.perf_counter()
     try:
         try:
@@ -79,11 +158,13 @@ def request(method: str, path: str, body: bytes | None = None, headers: dict | N
         except (BrokenPipeError, ConnectionResetError):
             # The server may answer (413) and close before a large body is fully sent: read what it answered.
             pass
-        response = connection.getresponse()
-        data = response.read()
-        return Response(response.status, {k.lower(): v for k, v in response.getheaders()}, data, time.perf_counter() - started)
+        return _response(connection.getresponse(), started, browser)
     finally:
         connection.close()
+
+
+def post_json(path: str, data, browser=DEFAULT, method: str = "POST", headers: dict | None = None, **options) -> Response:
+    return request(method, path, json.dumps(data).encode(), {"Content-Type": "application/json", **(headers or {})}, browser, **options)
 
 
 CHUNK = 64 * 1024  # bytes per chunk of a chunked body
@@ -92,7 +173,7 @@ CONNECTION_LOST = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError
 
 
 def raw_request(method: str, path: str, body: bytes = b"", headers: dict | None = None, *, chunked: bool = False,
-                auth: str | None = AUTH, early: bool = False, timeout: float = 30) -> Response | None:  # fmt: skip
+                browser=DEFAULT, early: bool = False, timeout: float = 30) -> Response | None:  # fmt: skip
     """One request written to a raw socket, for what http.client doesn't send: a chunked body (Transfer-Encoding:
     chunked, no Content-Length), or an answer read after only the headers.
 
@@ -100,18 +181,19 @@ def raw_request(method: str, path: str, body: bytes = b"", headers: dict | None 
     anyway, so the server has to drop or swallow it, and the early answer is returned. Otherwise the whole body is
     sent first. Returns None when the connection was lost with no answer (the server may close it while a large
     body is still being sent)."""
+    browser = _browser(browser)
     sock = socket.create_connection((TARGET.hostname, TARGET.port or 80), timeout=timeout)
     started = time.perf_counter()
     try:
         lines = [f"{method} {path} HTTP/1.1", f"Host: {TARGET.netloc}", "Connection: close"]
-        sent = {**({"Authorization": auth} if auth else {}), **(headers or {})}
+        sent = {**({"Cookie": browser.header()} if browser.cookies else {}), **(headers or {})}
         lines += [f"{name}: {value}" for name, value in sent.items()]
         lines.append("Transfer-Encoding: chunked" if chunked else f"Content-Length: {len(body)}")
         sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
         if early:
             sock.settimeout(EARLY_WAIT)
             try:
-                answer = _read_answer(sock, method, started)
+                answer = _read_answer(sock, method, started, browser)
             except TimeoutError:
                 raise AssertionError(f"{method} {path}: no answer within {EARLY_WAIT} s, before the body") from None
             sock.settimeout(timeout)
@@ -125,26 +207,29 @@ def raw_request(method: str, path: str, body: bytes = b"", headers: dict | None 
         except CONNECTION_LOST:
             pass  # the server may answer and close before a large body is fully sent: read what it answered
         try:
-            return _read_answer(sock, method, started)
+            return _read_answer(sock, method, started, browser)
         except CONNECTION_LOST:
             return None
     finally:
         sock.close()
 
 
-def raw_bytes(head: list[str], body: bytes = b"", *, half_close: bool = False, timeout: float = 30) -> Response | None:
+def raw_bytes(head: list[str], body: bytes = b"", *, browser=DEFAULT, half_close: bool = False,
+              timeout: float = 30) -> Response | None:  # fmt: skip
     """Exact bytes on a raw socket, for requests no client library sends: repeated headers, broken chunk framing, a
-    body shorter than its Content-Length. `head` is the request line and the header lines; the Host, Connection: close
+    body shorter than its Content-Length. `head` is the request line and the header lines; the Cookie, Connection: close
     and nothing else are added. half_close: the client shuts its sending side after the body, as a client that sent
     less than it announced and stopped. Returns None when the connection closed with no answer."""
+    browser = _browser(browser)
+    cookie = [f"Cookie: {browser.header()}"] if browser.cookies else []
     sock = socket.create_connection((TARGET.hostname, TARGET.port or 80), timeout=timeout)
     started = time.perf_counter()
     try:
-        sock.sendall(("\r\n".join([*head, "Connection: close"]) + "\r\n\r\n").encode("latin-1") + body)
+        sock.sendall(("\r\n".join([*head, *cookie, "Connection: close"]) + "\r\n\r\n").encode("latin-1") + body)
         if half_close:
             sock.shutdown(socket.SHUT_WR)
         try:
-            return _read_answer(sock, head[0].split()[0], started)
+            return _read_answer(sock, head[0].split()[0], started, browser)
         except CONNECTION_LOST:
             return None
     finally:
@@ -159,11 +244,10 @@ def _send_body(sock: socket.socket, body: bytes, chunked: bool) -> None:
         sock.sendall(b"0\r\n\r\n")
 
 
-def _read_answer(sock: socket.socket, method: str, started: float) -> Response:
+def _read_answer(sock: socket.socket, method: str, started: float, browser: Browser) -> Response:
     answer = http.client.HTTPResponse(sock, method=method)  # reads by Content-Length or chunks, not until close
     answer.begin()
-    data = answer.read()
-    return Response(answer.status, {k.lower(): v for k, v in answer.getheaders()}, data, time.perf_counter() - started)
+    return _response(answer, started, browser)
 
 
 def assert_security_headers(response: Response, *, request_id: str | None = None) -> None:
@@ -184,14 +268,14 @@ def multipart(fields: list[tuple[str, bytes, str | None]]) -> tuple[bytes, str]:
     return body + f"--{boundary}--\r\n".encode(), f"multipart/form-data; boundary={boundary}"
 
 
-def scan_file(raw: bytes, filename: str = "mail.eml", headers: dict | None = None, timeout: float = 30) -> Response:
+def scan_file(raw: bytes, filename: str = "mail.eml", headers: dict | None = None, **options) -> Response:
     body, content_type = multipart([("email", raw, filename)])
-    return request("POST", "/api/scan", body, {"Content-Type": content_type, **(headers or {})}, timeout=timeout)
+    return request("POST", "/api/scan", body, {"Content-Type": content_type, **(headers or {})}, **options)
 
 
-def scan_text(text: str, headers: dict | None = None, timeout: float = 30) -> Response:
+def scan_text(text: str, headers: dict | None = None, **options) -> Response:
     body, content_type = multipart([("text", text.encode("utf-8"), None)])
-    return request("POST", "/api/scan", body, {"Content-Type": content_type, **(headers or {})}, timeout=timeout)
+    return request("POST", "/api/scan", body, {"Content-Type": content_type, **(headers or {})}, **options)
 
 
 def record_fixture(name: str, data) -> None:

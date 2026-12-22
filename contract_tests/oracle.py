@@ -3,8 +3,8 @@ memory, instead of a second app to compare with. test_differential.py compares t
 
 It answers each step as the API does: the result with `cached` (true when the same bytes were scanned before and a
 cache is used), a 500 with the API's JSON error when the detector fails, and after the last step the history,
-newest first. The API reads at most FLAG_SHAS earlier flags of a domain and the library counts them all: the two
-agree only while no step has more, so a sequence with more is refused here.
+newest first, as OLGA sees it, who makes every scan. The API reads at most FLAG_SHAS earlier flags of a domain and
+the library counts them all: the two agree only while no step has more, so a sequence with more is refused here.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
+from conftest import OLGA
 from phishing_detector.checks.history import InMemoryHistory
 from phishing_detector.scoring import analyze
 from scenarios import sequence
@@ -38,5 +39,5 @@ def recording(cache: bool) -> dict:
         seen.add(result.email_sha256)
         rows.append({"scanned_at": datetime.now(timezone.utc).isoformat(), "email_sha256": result.email_sha256,
                      "sender_domain": result.sender_domain, "verdict": result.verdict, "score": result.score,
-                     "signals": [s["id"] for s in result.signals()]})  # fmt: skip
+                     "signals": [s["id"] for s in result.signals()], "scanned_by": OLGA.split("@")[0]})  # fmt: skip
     return {"steps": steps, "history_status": 200, "history": {"scans": rows[::-1][:100]}}

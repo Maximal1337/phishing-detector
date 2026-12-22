@@ -1,9 +1,9 @@
 """Check a service's log lines (read from stdin, as `docker compose logs --no-log-prefix <service>` prints them):
 
 - every line is a JSON object with a string "event";
-- no line holds the unroutable test DB host, text from the samples, or a test secret:
-  the databases' passwords, the Basic password, or the Authorization value it makes;
-- failure events carry only the error class and the request id (plus ts, level and reason);
+- no line holds the unroutable test host, text from the samples, a token, or a secret of the run: the databases'
+  passwords, and every person's login, password and cookie (accounts.json and secrets.txt, see conftest.py);
+- failure events carry only the error class and the request id (plus ts, level, operation and reason);
 - with --phase, the log holds at least the lines that phase writes, so a log that missed a phase fails instead of
   passing quietly; with --events, it holds every (event, request id) a fault phase recorded; with --absent, it holds
   none of these events.
@@ -18,30 +18,35 @@ that phase's minimum.
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import os
+import re
 import sys
 from collections import Counter
 from pathlib import Path
 
-# The unroutable DB host of the DB_HOST=10.0.0.5 runs, and text from the samples.
-FORBIDDEN = ("10.0.0.5", "unusual sign-in", "examp1ebank", "203.0.113", "Subject")
+RESULTS = Path(os.environ.get("RESULTS_DIR", "/results"))
+# The unroutable host of the 10.0.0.5 runs, how every token begins, and text from the samples.
+FORBIDDEN = ("10.0.0.5", "eyJ", "unusual sign-in", "examp1ebank", "203.0.113", "Subject")
 FAILURE_EVENTS = {"history_read_failed", "history_write_failed", "cache_failed", "cache_decode_failed", "detector_unavailable",
-                  "analysis_failed", "unhandled_error"}  # fmt: skip
-FAILURE_KEYS = {"event", "error", "request_id", "ts", "level", "reason"}
+                  "analysis_failed", "unhandled_error", "idp_unavailable", "idp_busy", "jwks_unavailable",
+                  "session_tracking_off"}  # fmt: skip
+FAILURE_KEYS = {"event", "error", "request_id", "ts", "level", "operation", "reason"}
 
 # The least each phase's log holds: (event, status or None) -> lines. Counted from what the phase sends.
 PHASES = {
-    # the contract suite, then the differential runs with a cache, on one app container
-    "contract": {("request", 200): 101, ("request", 400): 10, ("request", 401): 40, ("request", 404): 3,
-                 ("request", 405): 5, ("request", 413): 6, ("request", 500): 2},
+    # the contract suite, then the sign-in suite, on one app container
+    "contract": {("sign_in_stand_in", None): 1, ("sign_in_warmed_up", None): 1, ("request", 200): 160,
+                 ("request", 400): 35, ("request", 401): 18, ("request", 403): 4, ("request", 404): 6, ("request", 405): 7,
+                 ("request", 413): 10, ("request", 415): 1, ("request", 500): 1},
+    # the second instance, which only the sign-in suite calls
+    "second": {("request", 200): 5, ("request", 401): 9},
     # one differential run (the sequence has 46 steps, one of them the crashing email)
     "differential": {("request", 200): 36, ("request", 500): 1},
-    # the database, cache and detector faults, the graceful stop and the smoke test (which also sends a wrong
-    # password): the API's last container
-    "faults": {("history_read_failed", None): 6, ("history_write_failed", None): 6, ("cache_failed", None): 12,
-               ("detector_unavailable", None): 2, ("request", 503): 3, ("request", 401): 1, ("request", 200): 50},
+    # every fault phase but the unroutable ones, the graceful stop and the smoke test: the API's last container
+    "faults": {("history_read_failed", None): 8, ("history_write_failed", None): 7, ("cache_failed", None): 12,
+               ("detector_unavailable", None): 2, ("idp_unavailable", None): 10, ("request", 503): 48, ("request", 401): 1,
+               ("request", 200): 50},
     # the detector: every scan through the API calls it
     "detector": {("detector_request", None): 100},
     # the migrate job: it ran and finished at least once
@@ -52,18 +57,20 @@ PHASES = {
 
 
 def secrets() -> list[str]:
-    """The test placeholders (compose.test.yml) that must never reach a log line."""
-    found = ["ci-only"]  # the test databases' passwords all start with it
-    user, password = os.environ.get("BASIC_AUTH_USER", ""), os.environ.get("BASIC_AUTH_PASSWORD", "")
-    if password:
-        found += [password, base64.b64encode(f"{user}:{password}".encode()).decode()]
+    """What must never reach a log line."""
+    found = ["ci-only"]  # the test databases' passwords and the first temporary password all start with it
+    accounts, seen = RESULTS / "accounts.json", RESULTS / "secrets.txt"
+    if accounts.exists():
+        for name, password in json.loads(accounts.read_text(encoding="utf-8")).items():
+            found += [name.split("@")[0], password]
+    if seen.exists():
+        found += set(seen.read_text(encoding="utf-8").splitlines())
     return found
 
 
 def matches(record: dict, wanted: dict) -> bool:
-    return (record.get("event") == wanted["event"]
-            and ("request_id" not in wanted or record.get("request_id") == wanted["request_id"])
-            and ("message" not in wanted or wanted["message"] in str(record.get("message", ""))))  # fmt: skip
+    """Every field as wanted; of a message only a part."""
+    return all(value in str(record.get(key, "")) if key == "message" else record.get(key) == value for key, value in wanted.items())
 
 
 def check(lines, name: str, phase: str | None = None, events_file: str | None = None,
@@ -92,6 +99,8 @@ def check(lines, name: str, phase: str | None = None, events_file: str | None = 
                 problems.append(f"line {number}: holds a forbidden string ({record['event']})")
         if record["event"] in FAILURE_EVENTS and not set(record) <= FAILURE_KEYS:
             problems.append(f"line {number}: {record['event']} has extra fields {sorted(set(record) - FAILURE_KEYS)}")
+        if record["event"] in FAILURE_EVENTS and not re.fullmatch(r"\w+", str(record.get("error"))):
+            problems.append(f"line {number}: {record['event']} has more than a class name in its error field")
     requests = {status: n for (event, status), n in sorted(statuses.items(), key=str) if event == "request"}
     print(f"{name}: {sum(events.values())} JSON lines, events {dict(sorted(events.items()))}; "
           f"request statuses {requests}")
