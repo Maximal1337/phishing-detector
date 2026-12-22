@@ -1,6 +1,7 @@
-# Local run of the triage service, phase 1 (README, "Run locally"): the API with its UI, the detector as an internal
-# service, a one-shot migration job, PostgreSQL and Valkey. Values come from a git-ignored .env next to this file
-# (copy .env.example). Run it only with its project name and this file:
+# Local run of the triage service (README, "Run locally"): the API with its UI, the detector as an internal service,
+# PostgreSQL and Valkey, a stand-in for Amazon Cognito, and two one-shot jobs, the migrations and the first admin.
+# Values come from a git-ignored .env next to this file (copy .env.example). Run it only with its project name and this
+# file:
 #   docker compose -p phishdet-triage -f <repository>/docker-compose.yml up -d --build --wait
 # The project name is phishdet-triage, not phishing-detector, the submitted version's (tag submission), so it never
 # shares containers or a database volume with a clone of that version: its volume phishing-detector_db-data is neither
@@ -19,6 +20,18 @@ x-app: &app
     - no-new-privileges:true
   user: "10001"
   pids_limit: 256
+
+x-cognito: &cognito
+  # Where people sign in: the local stand-in for Amazon Cognito (standin/), whose ids are the same at every start.
+  # When its settings change, it stops and prints the new ids for these lines.
+  COGNITO_REGION: eu-north-1
+  COGNITO_USER_POOL_ID: &pool eu-north-1_bec210559835e7e20c366eaddd483cf95c299d9e8dcd
+  COGNITO_CLIENT_ID: &client 24a3b82ab286ac5b9951db1e57
+  COGNITO_ISSUER: https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_bec210559835e7e20c366eaddd483cf95c299d9e8dcd
+  COGNITO_JWKS_URL: http://cognito:5000/eu-north-1_bec210559835e7e20c366eaddd483cf95c299d9e8dcd/.well-known/jwks.json
+  COGNITO_ENDPOINT: http://cognito:5000
+  AWS_CONFIG_FILE: /dev/null
+  AWS_SHARED_CREDENTIALS_FILE: /dev/null
 
 services:
   api:
@@ -48,6 +61,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      first-admin:
+        condition: service_completed_successfully
       detector:
         condition: service_healthy
       cache:
@@ -70,6 +85,42 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  # Every "up" runs it: it makes the first admin again after the stand-in has lost its memory, and otherwise changes nothing.
+  first-admin:
+    <<: *app
+    image: phishdet-triage-api  # the api image with the first-admin profile: no web server, no database
+    pull_policy: never  # as migrate
+    command: ["--spring.profiles.active=first-admin"]
+    restart: "no"
+    environment:
+      <<: *cognito
+      ORG_NAME: ${ORG_NAME:-local}
+      ORG_ADMIN: ${ORG_ADMIN:-admin}
+      ORG_ADMIN_PASSWORD: ${ORG_ADMIN_PASSWORD:?set ORG_ADMIN_PASSWORD in .env}
+    mem_limit: 512m
+    networks:
+      - idp
+    depends_on:
+      cognito:
+        condition: service_healthy
+
+  # Plays Amazon Cognito (standin/start.py). It signs with a public test key and checks no caller, so it is only on the
+  # network idp and publishes no port. It keeps everybody in memory: a restart forgets them.
+  cognito:
+    <<: *app
+    build: standin
+    image: phishdet-triage-cognito
+    environment:
+      EXPECTED_POOL_ID: *pool
+      EXPECTED_CLIENT_ID: *client
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 2s
+      retries: 30
+    mem_limit: 256m
+    networks:
+      - idp
 
   detector:
     <<: *app
@@ -116,6 +167,8 @@ networks:
   edge: {}
   backend:
     internal: true  # no route out: the detector, the database and the cache reach nothing outside the stack
+  idp:
+    internal: true  # the stand-in and those that may talk to it; never the detector
 
 volumes:
   pgdata: {}  # phishdet-triage_pgdata

@@ -140,11 +140,11 @@ reset_java_nocache() {  # the API recreated with CACHE_URL empty (compose reads 
 }
 
 cmd_java() {
-    build api detector java-tests runner
+    build api detector cognito java-tests runner
     LOGDIR=logs-java
 
-    say "java integration tests (PostgreSQL db-it, Valkey cache-it, the detector)"
-    "${COMPOSE[@]}" up -d --wait db-it cache-it detector >/dev/null
+    say "java integration tests (PostgreSQL db-it, Valkey cache-it, the detector, the stand-in for Cognito)"
+    "${COMPOSE[@]}" up -d --wait db-it cache-it detector cognito >/dev/null
     "${COMPOSE[@]}" run --rm -T java-tests
 
     "${COMPOSE[@]}" up -d --wait api >/dev/null
@@ -228,22 +228,23 @@ cmd_java() {
     reset_java
     "${COMPOSE[@]}" run --rm -T runner python scripts/smoke_test.py http://api:8000
 
-    say "log lines of api, migrate and detector, from each of their containers"
+    say "log lines of api, migrate, first-admin and detector, from each of their containers"
     save_logs api faults
     save_logs migrate migrate
+    save_logs first-admin first-admin
     save_logs detector detector
     check_saved_logs
 }
 
 cmd_load() {
-    build api detector runner
+    build api detector cognito runner
     say "load_test.py, 10 and 50 threads, 30 s each: local Docker numbers, not comparable with AWS"
     reset_java
     "${COMPOSE[@]}" run --rm -T runner python scripts/load_test.py http://api:8000 --steps 10,50 --step-seconds 30
 }
 
 cmd_fixtures() {
-    build api detector runner
+    build api detector cognito runner
     "${COMPOSE[@]}" up -d --wait api >/dev/null
     say "contract suite, recording its responses"
     runner contract_tests/test_contract.py

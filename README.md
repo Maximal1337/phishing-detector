@@ -199,13 +199,14 @@ python -m phishing_detector scan samples/plain_phishing.txt --json
 
 ### The service with docker compose
 
-The API with its UI, the detector service, a one-shot migration job, PostgreSQL 18 and Valkey 8. Every image is pinned
-by digest, and every build and test runs in Docker: nothing is installed on the host but Docker.
+The API with its UI, the detector service, PostgreSQL 18, Valkey 8, a stand-in for Amazon Cognito and two one-shot jobs
+(the migrations and the first admin). Every image is pinned by digest, and every build and test runs in Docker: nothing
+is installed on the host but Docker.
 
 ```bash
-cp .env.example .env        # then set your own POSTGRES_PASSWORD and APP_DB_PASSWORD (and BASIC_AUTH_* to turn on auth)
+cp .env.example .env        # then set your own POSTGRES_PASSWORD, APP_DB_PASSWORD and ORG_ADMIN_PASSWORD (and BASIC_AUTH_* to turn on auth)
 docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" up -d --build --wait
-docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" ps -a   # migrate "exited (0)"; api, detector, db, cache healthy
+docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" ps -a   # migrate and first-admin "exited (0)"; the others healthy
 ```
 
 The first build downloads the JDK, Node and Gradle with the locked dependencies (about 0.7 GB) and runs the UI checks
@@ -299,6 +300,9 @@ Network on; each lock lists only releases at least 7 days old.
   # detector_service/requirements.lock (the detector's image and the test runner), from its requirements.txt:
   docker run --rm -v "$(pwd):/src:ro" -v "$(pwd)/build:/out" $IMAGE $PIP -r /src/detector_service/requirements.txt
   python scripts/lock_requirements.py build/report.json detector_service/requirements.txt > detector_service/requirements.lock
+  # standin/requirements.lock (the local stand-in for Cognito, never shipped), from its requirements.in:
+  docker run --rm -v "$(pwd):/src:ro" -v "$(pwd)/build:/out" $IMAGE $PIP -r /src/standin/requirements.in
+  python scripts/lock_requirements.py build/report.json standin/requirements.in > standin/requirements.lock
   # requirements-dev.lock (the test tools), from pytest alone:
   docker run --rm -v "$(pwd):/src:ro" -v "$(pwd)/build:/out" $IMAGE $PIP pytest==9.2.0
   python scripts/lock_requirements.py build/report.json "pytest==9.2.0" > requirements-dev.lock
