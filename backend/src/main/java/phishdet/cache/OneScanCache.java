@@ -4,14 +4,9 @@ import java.io.Serial;
 
 /**
  * The cache as one scan sees it: after the first call that fails because the cache can't be reached, the scan's other
- * calls are skipped at once instead of each waiting for its own timeout. A scan makes up to five cache calls (the
- * static entry, the mark, the new entry, and the mark's read-modify-write); with Valkey paused and 1 s timeouts that
- * would be about 5 s, and a scan must finish in under 5 s while the cache is down. An unreadable entry
+ * calls are skipped at once instead of each waiting for its own timeout. A scan reads one entry and writes one, so a
+ * cache that is down costs it one timeout, not two, and logs at most one cache_failed line. An unreadable entry
  * (CacheDecodeException) is not a failure of the cache and skips nothing.
- *
- * <p>So a scan logs at most one cache_failed line, and after a transient error the scan doesn't read the reputation
- * mark: if the database fails in the same scan, the history is reported unavailable, though the mark might have
- * flagged the domain.
  */
 public final class OneScanCache implements Cache {
 

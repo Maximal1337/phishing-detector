@@ -12,15 +12,17 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import phishdet.account.Account;
+import phishdet.account.Role;
 import phishdet.cache.Cache;
 import phishdet.cache.NoCache;
 import phishdet.detector.DetectorClient;
 import phishdet.detector.DetectorException;
-import phishdet.history.MemoryScanStore;
 import phishdet.history.ScanStore;
 import phishdet.log.EventLog;
 import phishdet.testing.Emails;
 import phishdet.testing.FakeDetector;
+import phishdet.testing.MemoryScanStore;
 import phishdet.testing.Fakes.BrokenCache;
 import phishdet.testing.Fakes.BrokenStore;
 import phishdet.testing.Fakes.DictCache;
@@ -33,6 +35,8 @@ import tools.jackson.databind.json.JsonMapper;
  * test here has the name of the one it ports), plus the redo and failure rules of the detector's internal API.
  */
 class ScanServiceTest {
+
+    private static final Account ANNA = new Account("sub-anna", "acme", "anna", Role.ANALYST);
 
     private FakeDetector detector;
     private EventLog.Capture log;
@@ -58,11 +62,11 @@ class ScanServiceTest {
     }
 
     private static MemoryScanStore memory() {
-        return new MemoryScanStore(() -> FakeDetector.TRUSTED);
+        return new MemoryScanStore();
     }
 
     private static JsonNode scan(ScanService service, byte[] raw) {
-        return service.scan(raw, "rid-1").body();
+        return service.scan(ANNA, raw, "rid-1").body();
     }
 
     private static boolean flagged(JsonNode body) {
@@ -76,7 +80,7 @@ class ScanServiceTest {
         var body = scan(service(store, new DictCache()), Emails.shop("dmarc"));
         assertThat(body.path("verdict").asString()).isEqualTo("phishing");
         assertThat(body.path("cached").asBoolean()).isFalse();
-        var row = store.latest(1).getFirst();
+        var row = store.latest(ANNA, 1).getFirst();
         assertThat(row.signalIds()).containsExactly("auth.dmarc_pass", "content.credential_request", "content.urgency",
                 "links.ip_host"); // weight-0 indicators are stored too
     }
@@ -91,8 +95,21 @@ class ScanServiceTest {
         var second = scan(service, raw);
         assertThat(List.of(first.path("cached").asBoolean(), second.path("cached").asBoolean())).containsExactly(false, true);
         assertThat(second.path("verdict")).isEqualTo(first.path("verdict"));
-        assertThat(store.latest(10)).hasSize(2);
+        assertThat(store.latest(ANNA, 10)).hasSize(2);
         assertThat(detector.analyses.get()).isEqualTo(1);
+    }
+
+    /** The same email and the same domain in two organisations: neither the cache nor the history crosses over. */
+    @Test
+    void anotherOrganisationSharesNothing() {
+        var service = service(memory(), new DictCache());
+        var gus = new Account("sub-gus", "globex", "gus", Role.ADMIN);
+        var flag = Emails.shop("flag");
+        scan(service, flag);
+        assertThat(scan(service, flag).path("cached").asBoolean()).isTrue();
+        assertThat(flagged(service.scan(gus, Emails.shop("legit"), "rid").body())).isFalse();
+        assertThat(flagged(scan(service, Emails.shop("legit")))).isTrue();
+        assertThat(service.scan(gus, flag, "rid").cached()).isFalse();
     }
 
     // test_cached_email_still_gets_a_fresh_history_check
@@ -163,30 +180,9 @@ class ScanServiceTest {
         detector.rulesVersion = "bbbbbbbbbbbb"; // the detector is redeployed with other rules
         assertThat(scan(service, raw).path("cached").asBoolean()).isFalse(); // 409 on the old entry, analysed again
         assertThat(scan(service, raw).path("cached").asBoolean()).isTrue();
-        assertThat(cache.keys("static:")).extracting(k -> k.split(":")[1]).containsExactly("aaaaaaaaaaaa", "bbbbbbbbbbbb");
+        assertThat(cache.keys("static:")).extracting(k -> k.split(":")[2]).containsExactly("aaaaaaaaaaaa", "bbbbbbbbbbbb");
         assertThat(log.events("rules_version_changed")).singleElement()
                 .satisfies(e -> assertThat(e).containsEntry("old", "aaaaaaaaaaaa").containsEntry("new", "bbbbbbbbbbbb"));
-    }
-
-    // test_a_mark_is_written_after_the_commit_and_seen_by_another_instance
-    @Test
-    void aMarkIsWrittenAfterTheCommitAndSeenByAnotherInstance() {
-        var store = memory();
-        var cache = new DictCache();
-        var first = service(store, cache);
-        var second = service(store, cache);
-        assertThat(flagged(scan(first, Emails.shop("legit")))).isFalse();
-        assertThat(cache.keys("flag:")).isEmpty(); // "not flagged" is never cached
-        scan(first, Emails.shop("flag"));
-        assertThat(cache.keys("flag:")).containsExactly("flag:aaaaaaaaaaaa:" + Emails.SHOP);
-        assertThat(flagged(scan(second, Emails.shop("legit", 1)))).isTrue();
-    }
-
-    @Test
-    void noMarkIsWrittenWhenTheRowWasNotRecorded() {
-        var cache = new DictCache();
-        scan(service(new BrokenStore(false, true), cache), Emails.shop("flag"));
-        assertThat(cache.keys("flag:")).isEmpty(); // a mark never runs ahead of the database
     }
 
     // test_phishing_from_an_ordinary_domain_writes_no_flag
@@ -194,12 +190,10 @@ class ScanServiceTest {
     void phishingFromAnOrdinaryDomainWritesNoFlag() {
         for (var kind : List.of("forged", "dmarc")) { // a DMARC pass in an uploaded file changes nothing
             var store = memory();
-            var cache = new DictCache();
-            var service = service(store, cache);
+            var service = service(store, new DictCache());
             var before = scan(service, Emails.shop("legit"));
             assertThat(scan(service, Emails.shop(kind)).path("verdict").asString()).as(kind).isEqualTo("phishing");
-            assertThat(store.trustedFlagShas(Emails.SHOP, "b".repeat(64), 5)).as(kind).isEmpty();
-            assertThat(cache.keys("flag:")).as(kind).isEmpty();
+            assertThat(store.trustedFlagShas(ANNA, Emails.SHOP, "b".repeat(64), 5)).as(kind).isEmpty();
             var later = scan(service, Emails.shop("legit"));
             assertThat(later.path("indicators")).as(kind).isEqualTo(before.path("indicators"));
             assertThat(later.path("score")).as(kind).isEqualTo(before.path("score"));
@@ -210,16 +204,13 @@ class ScanServiceTest {
     @Test
     void aVerdictRaisedByAnOutageWritesNoFlag() {
         var store = new BrokenStore(true, false);
-        var cache = new DictCache();
-        var service = service(store, cache);
+        var service = service(store, new DictCache());
         var raised = scan(service, Emails.make("Shop <news@" + Emails.SHOP + ">", "lookalike", List.of(), "Hello.\n"));
         assertThat(List.of(raised.path("verdict").asString(), raised.path("score").asInt(), raised.path("history_status").asString()))
                 .containsExactly("phishing", 35, "unavailable");
-        assertThat(store.delegate.trustedFlagShas(Emails.SHOP, "b".repeat(64), 5)).isEmpty();
-        assertThat(cache.keys("flag:")).isEmpty();
+        assertThat(store.delegate.trustedFlagShas(ANNA, Emails.SHOP, "b".repeat(64), 5)).isEmpty();
         assertThat(scan(service, Emails.shop("flag")).path("score").asInt()).isEqualTo(100); // phishing by its own score
-        assertThat(store.delegate.trustedFlagShas(Emails.SHOP, "b".repeat(64), 5)).hasSize(1);
-        assertThat(cache.keys("flag:")).hasSize(1);
+        assertThat(store.delegate.trustedFlagShas(ANNA, Emails.SHOP, "b".repeat(64), 5)).hasSize(1);
     }
 
     // test_a_domain_is_clean_once_its_first_flag_is_deleted: a flagged scan is no flag itself
@@ -232,23 +223,11 @@ class ScanServiceTest {
         var later = scan(service, Emails.make("Shop <news@" + Emails.SHOP + ">", "lookalike", List.of(), "Hello.\n"));
         assertThat(flagged(later)).isTrue();
         assertThat(later.path("verdict").asString()).isEqualTo("phishing"); // 35, and 30 for the flag
-        assertThat(store.trustedFlagShas(Emails.SHOP, "b".repeat(64), 5)).containsExactly(ScanService.sha256Hex(first));
+        assertThat(store.trustedFlagShas(ANNA, Emails.SHOP, "b".repeat(64), 5)).containsExactly(ScanService.sha256Hex(first));
     }
 
-    // test_database_down_with_a_mark_still_flags_without_a_raise
     @Test
-    void databaseDownWithAMarkStillFlagsWithoutARaise() {
-        var cache = new DictCache();
-        scan(service(memory(), cache), Emails.shop("flag")); // instance 1 writes the mark
-        var body = scan(service(new BrokenStore(true, true), cache), Emails.shop("legit"));
-        assertThat(flagged(body)).isTrue();
-        assertThat(body.path("history_status").asString()).isEqualTo("ok");
-        assertThat(body.path("raised_from").isNull()).isTrue();
-    }
-
-    // test_database_down_without_a_mark_stays_cautious
-    @Test
-    void databaseDownWithoutAMarkStaysCautious() {
+    void databaseDownStaysCautious() {
         var body = scan(service(new BrokenStore(true, false), new DictCache()), Emails.plain("Please reply within 24 hours.\n"));
         assertThat(List.of(body.path("history_status").asString(), body.path("raised_from").asString()))
                 .containsExactly("unavailable", "likely_legitimate");
@@ -266,38 +245,12 @@ class ScanServiceTest {
     }
 
     @Test
-    void aForeignMarkOfMoreThanFiveShasIsCountedWhole() { // a list of any length counts
-        var cache = new DictCache();
-        var shas = new ArrayList<String>();
-        for (char c = 'a'; c <= 'g'; c++) {
-            shas.add(String.valueOf(c).repeat(64));
-        }
-        cache.items.put("flag:aaaaaaaaaaaa:" + Emails.SHOP, JsonMapper.shared().writeValueAsString(shas));
-        var body = scan(service(new BrokenStore(true, true), cache), Emails.shop("legit"));
-        assertThat(flagged(body)).isTrue();
-        assertThat(detector.facts.getLast().toString()).isEqualTo("{\"status\":\"ok\",\"trusted_flags\":7}");
-        assertThat(log.events("cache_decode_failed")).isEmpty();
-    }
-
-    // test_an_email_never_flags_itself_through_its_mark
-    @Test
-    void anEmailNeverFlagsItselfThroughItsMark() {
+    void anEmailNeverFlagsItself() {
         var service = service(memory(), new DictCache());
         var raw = Emails.shop("flag");
         assertThat(flagged(scan(service, raw))).isFalse();
-        assertThat(flagged(scan(service, raw))).isFalse(); // its own SHA-256 is in the mark
-        assertThat(flagged(scan(service, Emails.shop("legit")))).isTrue(); // and the mark flags another email
-    }
-
-    // test_a_new_rules_version_restores_the_mark_from_the_database
-    @Test
-    void aNewRulesVersionRestoresTheMarkFromTheDatabase() {
-        var store = memory();
-        var cache = new DictCache();
-        scan(service(store, cache), Emails.shop("flag"));
-        detector.rulesVersion = "bbbbbbbbbbbb";
-        assertThat(flagged(scan(service(store, cache), Emails.shop("legit")))).isTrue(); // from the database
-        assertThat(cache.items).containsKey("flag:bbbbbbbbbbbb:" + Emails.SHOP); // and the mark is back for the new version
+        assertThat(flagged(scan(service, raw))).isFalse(); // its own row is there now
+        assertThat(flagged(scan(service, Emails.shop("legit")))).isTrue(); // and it flags another email
     }
 
     // test_same_scans_give_the_same_verdicts_through_valkey_and_through_the_database_only
@@ -328,15 +281,13 @@ class ScanServiceTest {
         var cache = new DictCache();
         var service = service(memory(), cache);
         var raw = Emails.shop("forged");
-        var key = "static:aaaaaaaaaaaa:" + ScanService.sha256Hex(raw);
+        var key = "static:acme:aaaaaaaaaaaa:" + ScanService.sha256Hex(raw);
         cache.items.put(key, "{\"verdict\": \"phishing\", \"score\": 100, \"indicators\": []}"); // an older format
         var body = scan(service, raw);
         assertThat(body.path("cached").asBoolean()).isFalse();
         assertThat(body.path("verdict").asString()).isEqualTo("phishing");
         assertThat(cache.items.get(key)).contains("\"findings\""); // rewritten in the current format
-        cache.items.put("flag:aaaaaaaaaaaa:" + Emails.SHOP, "{\"not\": \"a list\"}");
-        assertThat(flagged(scan(service, Emails.shop("legit")))).isFalse();
-        assertThat(log.events("cache_decode_failed")).hasSizeGreaterThanOrEqualTo(2);
+        assertThat(log.events("cache_decode_failed")).hasSize(1);
         assertThat(log.events("cache_failed")).isEmpty();
     }
 
@@ -353,7 +304,7 @@ class ScanServiceTest {
     void anEntryThatIsNotJsonOrIsEmptyIsAMiss() {
         var cache = new DictCache();
         var raw = Emails.plain("Hello, the receipt.\n");
-        var key = "static:aaaaaaaaaaaa:" + ScanService.sha256Hex(raw);
+        var key = "static:acme:aaaaaaaaaaaa:" + ScanService.sha256Hex(raw);
         cache.items.put(key, "{not json");
         assertThat(scan(service(memory(), cache), raw).path("cached").asBoolean()).isFalse();
         assertThat(log.events("cache_decode_failed")).hasSize(1);
@@ -366,12 +317,12 @@ class ScanServiceTest {
     void aCachedEntryTheDetectorCannotReadIsRedoneOnce() {
         var cache = new DictCache();
         var raw = Emails.plain("Hello, the receipt.\n");
-        var key = "static:aaaaaaaaaaaa:" + ScanService.sha256Hex(raw);
+        var key = "static:acme:aaaaaaaaaaaa:" + ScanService.sha256Hex(raw);
         // Passes the API's own check, but the (fake) detector can't read evidence that isn't a list: 422 bad_static.
         cache.items.put(key, "{\"input_type\":\"email\",\"sender_domain\":\"example.com\",\"email_sha256\":\""
                 + ScanService.sha256Hex(raw) + "\",\"findings\":[{\"id\":\"x\",\"reason\":\"r\",\"evidence\":\"text\"}],"
                 + "\"notes\":[]}");
-        var outcome = service(memory(), cache).scan(raw, "rid-2");
+        var outcome = service(memory(), cache).scan(ANNA, raw, "rid-2");
         assertThat(outcome.cached()).isFalse();
         assertThat(detector.analyses.get()).isEqualTo(1);
         assertThat(log.events("cache_decode_failed")).singleElement()
@@ -410,7 +361,7 @@ class ScanServiceTest {
         var cache = new DictCache();
         assertThatThrownBy(() -> scan(service(store, cache), Emails.plain("FAIL-RULES\n")))
                 .isInstanceOfSatisfying(DetectorException.AnalysisFailed.class, f -> assertThat(f.errorClass()).isEqualTo("ValueError"));
-        assertThat(store.latest(10)).isEmpty();
+        assertThat(store.latest(ANNA, 10)).isEmpty();
         assertThat(cache.items).isEmpty();
     }
 

@@ -28,13 +28,13 @@ import phishdet.log.EventLog;
  * auto-configurations that would otherwise create them are excluded.
  */
 @SpringBootApplication(exclude = {
-        DataSourceAutoConfiguration.class, // a pool exists only when DB_HOST is set (config/AppConfig.scanStore)
+        DataSourceAutoConfiguration.class, // the pool is config/AppConfig's
         DataSourceInitializationAutoConfiguration.class, // the schema is Flyway's, run by the migrate job only
-        DataSourceTransactionManagerAutoConfiguration.class, // every statement autocommits; no @Transactional
+        DataSourceTransactionManagerAutoConfiguration.class, // PostgresScanStore has its own; no @Transactional
         JdbcClientAutoConfiguration.class,
         JdbcTemplateAutoConfiguration.class,
         TransactionAutoConfiguration.class,
-        UserDetailsServiceAutoConfiguration.class, // no generated user: the shared account comes from the environment
+        UserDetailsServiceAutoConfiguration.class, // no generated user: people sign in at Cognito
         HttpEncodingAutoConfiguration.class, // the UTF-8 request filter is registered explicitly (config/WebConfig)
 })
 public class PhishdetApplication {

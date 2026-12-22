@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The React UI's three routes all answer with its index.html; its hashed files are served under /assets/
+ * The React UI's routes all answer with its index.html; its hashed files are served under /assets/
  * (config/WebConfig). Nothing else is static: /static/* of the old UI is gone.
  */
 @RestController
@@ -19,7 +19,7 @@ public class SpaController {
 
     private static final ClassPathResource INDEX = new ClassPathResource("static/index.html");
 
-    @GetMapping({"/", "/history", "/dashboard"})
+    @GetMapping({"/", "/history", "/dashboard", "/password"})
     public ResponseEntity<?> index() throws IOException {
         if (!INDEX.exists()) { // a build without the UI (the unit tests)
             return ResponseEntity.status(HttpStatus.NOT_FOUND).contentType(MediaType.APPLICATION_JSON)

@@ -16,7 +16,7 @@ import jakarta.servlet.http.HttpServletResponse;
  * LimitedStream (phishdet.web.multipart), which, as Werkzeug's, reads once more after the limit and refuses then.
  *
  * <p>Only POST /api/scan is checked (config/WebConfig maps the filter to that path), because it is the only request
- * whose body the app reads: a large body sent anywhere else gets the path's own 404 or 405.
+ * with a large body: the account calls read at most 4 KB themselves (JsonBody), and every other path reads none.
  *
  * <p>It runs after the security chain, so a request without credentials gets 401 first. A chunked body has
  * no Content-Length: ScanController refuses its form over the same limit while reading it (a multipart one through

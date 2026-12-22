@@ -26,7 +26,7 @@ public final class StartupGuard {
         for (var name : List.of("AUTH_SECRET_ARN", "DB_SECRET_ARN")) {
             if (env.isSet(name)) {
                 return Optional.of(name + " is set, but the Secrets Manager provider comes with the AWS track;"
-                        + " use BASIC_AUTH_USER/BASIC_AUTH_PASSWORD and DB_USER/DB_PASSWORD");
+                        + " set DB_USER and DB_PASSWORD, and the COGNITO_* settings for sign-in");
             }
         }
         return signIn(env, firstAdmin);

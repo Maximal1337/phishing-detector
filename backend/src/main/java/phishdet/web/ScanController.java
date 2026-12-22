@@ -16,11 +16,13 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.servlet.http.HttpServletRequest;
+import phishdet.account.Account;
 import phishdet.config.Env;
 import phishdet.detector.DetectorClient;
 import phishdet.history.ScanStore;
@@ -33,7 +35,7 @@ import phishdet.web.multipart.MultipartForm;
 import phishdet.web.multipart.OptionsHeader;
 import phishdet.web.multipart.TooLarge;
 
-/** The frozen public API: POST /api/scan, GET /api/history, GET /api/version. */
+/** The detector's API for the signed-in person: POST /api/scan, GET /api/history, GET /api/version. */
 @RestController
 @Profile("!migrate & !first-admin")
 public class ScanController {
@@ -63,7 +65,7 @@ public class ScanController {
     }
 
     @PostMapping("/api/scan")
-    public ResponseEntity<?> scan(HttpServletRequest request) throws IOException {
+    public ResponseEntity<?> scan(@AuthenticationPrincipal Account person, HttpServletRequest request) throws IOException {
         byte[] raw;
         // Werkzeug's Request.mimetype (the value, lower-cased) and mimetype_params: the Content-Type read by
         // parse_options_header (werkzeug 3.1.9 sansio/request.py:328-351).
@@ -104,7 +106,7 @@ public class ScanController {
         if (ScanInput.isBlank(raw)) {
             return error(HttpStatus.BAD_REQUEST, EMPTY_INPUT);
         }
-        var outcome = scans.scan(raw, Requests.requestId(request));
+        var outcome = scans.scan(person, raw, Requests.requestId(request));
         var fields = new LinkedHashMap<String, Object>();
         fields.put("verdict", outcome.verdict());
         fields.put("score", outcome.score());
@@ -114,7 +116,7 @@ public class ScanController {
     }
 
     @GetMapping("/api/history")
-    public ResponseEntity<?> history(HttpServletRequest request) {
+    public ResponseEntity<?> history(@AuthenticationPrincipal Account person, HttpServletRequest request) {
         // request.args as Werkzeug builds it from the raw query (werkzeug 3.1.9 wrappers/request.py:137,
         // sansio/request.py:157-177), never Tomcat's getParameter: Tomcat throws on a bad escape such as %G or %FF
         // anywhere in the query, where Werkzeug keeps it as text and the limit falls back to 20.
@@ -123,7 +125,7 @@ public class ScanController {
                 : ScanInput.urlencodedField(query.getBytes(StandardCharsets.ISO_8859_1), "limit").orElse(null));
         List<ScanStore.StoredScan> rows;
         try {
-            rows = store.latest(limit);
+            rows = store.latest(person, limit);
         } catch (RuntimeException error) {
             EventLog.warn("history_read_failed", "error", EventLog.errorName(error), "request_id",
                     Requests.requestId(request));
@@ -137,6 +139,7 @@ public class ScanController {
             item.put("verdict", row.verdict());
             item.put("score", row.score());
             item.put("signals", row.signalIds());
+            item.put("scanned_by", row.scannedBy());
             return item;
         }).toList();
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(Map.of("scans", scans));

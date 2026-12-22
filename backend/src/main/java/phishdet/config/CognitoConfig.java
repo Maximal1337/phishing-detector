@@ -16,6 +16,8 @@ import org.springframework.core.env.Environment;
 import phishdet.account.Cognito;
 import phishdet.account.CognitoKeys;
 import phishdet.account.Deadline;
+import phishdet.account.SessionCookies;
+import phishdet.account.Sessions;
 import phishdet.account.TokenVerifier;
 import phishdet.log.EventLog;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -28,7 +30,7 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.AuthFlowType;
 
-/** Amazon Cognito's client and the token check, from the COGNITO_* settings (StartupGuard has checked them). */
+/** Amazon Cognito's client, the token check and the cookies, from their settings (StartupGuard has checked them). */
 @Configuration
 @Profile("!migrate")
 @Lazy // built when first used: without the settings nothing here can be built, and nothing uses it
@@ -38,6 +40,11 @@ public class CognitoConfig {
     private static final Duration API_CALL = Duration.ofSeconds(2);
     /** For a call of the first-admin job: nobody waits, and one that is cut off can leave half an admin behind. */
     private static final Duration JOB_CALL = Duration.ofSeconds(10);
+
+    /** StartupGuard lets the API start with all of the sign-in settings or with none. */
+    static boolean isConfigured(Env env) {
+        return env.isSet("COGNITO_USER_POOL_ID");
+    }
 
     @Bean
     CognitoIdentityProviderClient cognitoClient(Env env, Environment spring) {
@@ -125,5 +132,15 @@ public class CognitoConfig {
         return new TokenVerifier(new CognitoKeys(env.get("COGNITO_JWKS_URL", "")), env.get("COGNITO_ISSUER", ""),
                 env.get("COGNITO_CLIENT_ID", ""),
                 Duration.ofSeconds(Integer.parseInt(env.get("ACCESS_TOKEN_MAX_AGE", "300"))), Clock.systemUTC());
+    }
+
+    @Bean
+    SessionCookies sessionCookies(Env env) {
+        return new SessionCookies(env.get("COOKIE_KEY", ""));
+    }
+
+    @Bean
+    Sessions sessions(TokenVerifier verifier, SessionCookies cookies) {
+        return new Sessions(verifier, cookies);
     }
 }

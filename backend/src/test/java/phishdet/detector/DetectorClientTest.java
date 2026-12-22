@@ -10,7 +10,6 @@ import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
@@ -58,11 +57,11 @@ class DetectorClientTest {
     }
 
     @Test
-    void theVersionIsFetchedLazilyWithTheTrustedSignals() {
+    void theVersionIsFetchedOnceWhenFirstNeeded() {
         var client = client(Duration.ofSeconds(2), Duration.ofSeconds(2));
         assertThat(client.tracker().known()).isNull();
         assertThat(client.tracker().current("rid")).isEqualTo("aaaaaaaaaaaa");
-        assertThat(client.tracker().trustedSignals("rid")).containsExactlyElementsOf(FakeDetector.TRUSTED);
+        assertThat(client.tracker().current("rid")).isEqualTo("aaaaaaaaaaaa");
         assertThat(detector.versions.get()).isEqualTo(1);
     }
 
@@ -76,7 +75,7 @@ class DetectorClientTest {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            return new RulesVersionTracker.Version("aaaaaaaaaaaa", FakeDetector.TRUSTED);
+            return "aaaaaaaaaaaa";
         });
         var scans = new ArrayList<Thread>();
         for (int i = 0; i < 4; i++) {
@@ -85,8 +84,6 @@ class DetectorClientTest {
         for (var scan : scans) {
             scan.join();
         }
-        assertThat(fetches.get()).isEqualTo(1);
-        assertThat(tracker.trustedSignals("rid")).isEqualTo(List.copyOf(FakeDetector.TRUSTED));
         assertThat(fetches.get()).isEqualTo(1);
     }
 

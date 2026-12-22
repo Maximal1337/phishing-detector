@@ -35,6 +35,12 @@ public final class FakeCognito implements CognitoIdentityProviderClient {
         return on(operation, request -> answer);
     }
 
+    /** Forgets the calls and the answers. */
+    public void reset() {
+        calls.clear();
+        answers.clear();
+    }
+
     public List<String> operations() {
         return calls.stream().map(Call::operation).toList();
     }

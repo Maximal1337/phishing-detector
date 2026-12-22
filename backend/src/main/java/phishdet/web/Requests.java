@@ -16,6 +16,9 @@ public final class Requests {
     /** Extra fields for this request's "request" log line (verdict, score and cache_hit on scans). */
     public static final String LOG_FIELDS = "phishdet.logFields";
 
+    /** Who is signed in, for the same log line: the organisation and Cognito's id, never the name. */
+    static final String SIGNED_IN = "phishdet.signedIn";
+
     public static final String UPLOAD_TOO_LARGE = "upload is larger than 1024 KB";
     public static final String TEXT_TOO_LARGE = "pasted text is larger than 500 KB";
 
@@ -30,6 +33,18 @@ public final class Requests {
 
     public static void logFields(HttpServletRequest request, Map<String, Object> fields) {
         request.setAttribute(LOG_FIELDS, new LinkedHashMap<>(fields));
+    }
+
+    public static void signedIn(HttpServletRequest request, String org, String sub) {
+        var fields = new LinkedHashMap<String, Object>();
+        fields.put("org", org);
+        fields.put("user_sub", sub);
+        request.setAttribute(SIGNED_IN, fields);
+    }
+
+    /** The paths that hold data; every other one is /healthz, the UI's own files, or nothing. */
+    public static boolean isApi(String path) {
+        return path.equals("/api") || path.startsWith("/api/");
     }
 
     /** The path as Flask's request.path gives it: decoded, without the query. */

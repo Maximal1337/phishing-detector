@@ -69,12 +69,6 @@ public final class TestDatabase implements AutoCloseable {
         return connect(name, user(), password());
     }
 
-    /** As the owner over the simple query protocol: $1 placeholders stay text (EXPLAIN (GENERIC_PLAN) needs that). */
-    public Connection ownerSimpleProtocol() throws SQLException {
-        return DriverManager.getConnection("jdbc:postgresql://" + host() + ":" + port() + "/" + name + "?preferQueryMode=simple",
-                user(), password());
-    }
-
     /** A connection as the API's login, created here as db/init/10-app-login.sh does in compose. */
     public Connection app() throws SQLException {
         ensureAppLogin();

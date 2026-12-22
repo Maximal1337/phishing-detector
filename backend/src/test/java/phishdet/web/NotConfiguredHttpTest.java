@@ -2,6 +2,7 @@ package phishdet.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.AfterAll;
@@ -17,13 +18,9 @@ import phishdet.config.Env;
 import phishdet.log.EventLog;
 import phishdet.testing.Http;
 
-/**
- * Without BASIC_AUTH_USER and BASIC_AUTH_PASSWORD (only one is set here) auth is off for local runs, and the start
- * says so (auth_disabled); without DB_HOST the history is in memory (history_in_memory). Without a detector,
- * /healthz still answers and /api/version is 503.
- */
+/** Without any setting the image starts and is healthy, but the API is closed: there is no way to run it without sign-in. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class AuthOffHttpTest {
+class NotConfiguredHttpTest {
 
     static EventLog.Capture log;
 
@@ -32,7 +29,7 @@ class AuthOffHttpTest {
         @Bean
         @Primary
         Env testEnv() {
-            return new Env(Map.of("BASIC_AUTH_USER", "reviewer", "DETECTOR_URL", "http://127.0.0.1:9"));
+            return new Env(Map.of());
         }
     }
 
@@ -50,15 +47,16 @@ class AuthOffHttpTest {
     }
 
     @Test
-    void everythingIsOpenAndTheStartSaysSo() {
-        var http = new Http(port);
-        assertThat(http.get("/api/history", Map.of()).status()).isEqualTo(200);
+    void everyApiPathIs503AndHealthzIs200() {
+        var http = new Http(port, "");
         assertThat(http.get("/healthz", Map.of()).status()).isEqualTo(200);
-        var version = http.get("/api/version", Map.of());
-        assertThat(version.status()).isEqualTo(503); // the detector was never reached
-        assertThat(version.json().path("error").asString()).isEqualTo("the analysis service is unavailable");
-        assertThat(log.events("auth_disabled")).hasSize(1);
-        assertThat(log.events("history_in_memory")).hasSize(1);
-        assertThat(log.events("detector_unavailable")).anySatisfy(e -> assertThat(e).containsEntry("reason", "connect"));
+        assertThat(http.get("/no/such/path", Map.of()).status()).isEqualTo(404);
+        for (var call : List.of("GET /api/version", "GET /api/history", "POST /api/scan", "GET /api/session", "POST /api/session",
+                "DELETE /api/session", "GET /api/no/such/path")) {
+            var response = http.send(call.split(" ")[0], call.split(" ")[1], null, Map.of());
+            assertThat(response.status()).as(call).isEqualTo(503);
+            assertThat(response.text()).isEqualTo("{\"error\":\"sign-in is not configured\"}");
+        }
+        assertThat(log.events("sign_in_not_configured")).singleElement().satisfies(e -> assertThat(e).containsEntry("level", "WARN"));
     }
 }

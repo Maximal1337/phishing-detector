@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.ZoneOffset;
@@ -14,12 +15,15 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.output.MigrateResult;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import com.zaxxer.hikari.HikariDataSource;
 
+import phishdet.account.Account;
+import phishdet.account.Role;
 import phishdet.config.AppConfig;
 import phishdet.config.Env;
 import phishdet.history.ScanStore.ScanRow;
@@ -96,6 +100,12 @@ class PostgresIT {
         return MigrationRunner.flyway(db.env(), "phishdet-it").migrate();
     }
 
+    /** V1 to V4 only: the schema before organisations, which is also what the submitted app's migrate() made. */
+    private static MigrateResult migrateTo4(TestDatabase db) {
+        var full = MigrationRunner.flyway(db.env(), "phishdet-it");
+        return Flyway.configure().configuration(full.getConfiguration()).target("4").load().migrate();
+    }
+
     private static List<String> applied(MigrateResult result) {
         return result.migrations.stream().map(m -> m.version).toList();
     }
@@ -107,13 +117,13 @@ class PostgresIT {
     @Test
     void anEmptyDatabaseGetsTheSchemaOfPythonsMigrate() throws SQLException {
         try (var flyway = new TestDatabase(); var python = new TestDatabase()) {
-            assertThat(applied(migrate(flyway))).containsExactly("1", "2", "3", "4");
+            assertThat(applied(migrateTo4(flyway))).containsExactly("1", "2", "3", "4");
             python.execute(PYTHON_MIGRATE);
             assertThat(flyway.schema()).isEqualTo(python.schema()); // same columns, generated expression and index
             assertThat(flyway.column("SELECT column_name || ' ' || is_generated FROM information_schema.columns"
                     + " WHERE table_name = 'scans' ORDER BY ordinal_position")).containsExactly("id NEVER", "scanned_at NEVER",
                     "email_sha256 NEVER", "sender_domain NEVER", "verdict NEVER", "score NEVER", "signals NEVER", "trusted ALWAYS");
-            assertThat(applied(migrate(flyway))).isEmpty(); // nothing left to do
+            assertThat(applied(migrateTo4(flyway))).isEmpty(); // nothing left to do
         }
     }
 
@@ -124,7 +134,7 @@ class PostgresIT {
             db.execute("INSERT INTO scans (email_sha256, sender_domain, verdict, score, signals) VALUES ('" + sha('a')
                     + "', 'bank.test', 'phishing', 80, '" + LOOKALIKE + "')");
             var before = db.schema();
-            assertThat(applied(migrate(db))).containsExactly("1", "2", "3", "4"); // baselined at 0
+            assertThat(applied(migrateTo4(db))).containsExactly("1", "2", "3", "4"); // baselined at 0
             assertThat(db.column("SELECT version || ' ' || type FROM flyway_schema_history ORDER BY installed_rank"))
                     .containsExactly("0 BASELINE", "1 SQL", "2 JDBC", "3 SQL", "4 SQL");
             assertThat(db.schema()).isEqualTo(before);
@@ -141,7 +151,7 @@ class PostgresIT {
             db.execute("INSERT INTO scans (email_sha256, sender_domain, verdict, score, signals) VALUES ('" + sha('a')
                     + "', 'bank.test', 'phishing', 80, '" + LOOKALIKE + "'), ('" + sha('b')
                     + "', 'bank.test', 'phishing', 80, '" + DMARC + "')");
-            migrate(db);
+            migrateTo4(db);
             reference.execute(PYTHON_MIGRATE);
             assertThat(db.schema()).isEqualTo(reference.schema()); // trusted added, the new index built, the old one gone
             assertThat(db.column("SELECT email_sha256 || ' ' || trusted FROM scans ORDER BY id"))
@@ -161,15 +171,10 @@ class PostgresIT {
                     + " {\"id\": \"history.domain_flagged\", \"weight\": 20}]'),"
                     + " ('" + sha('d') + "', 'bank.test', 'phishing', 50, '" + LOOKALIKE + "')");
             assertThat(db.column("SELECT count(*) FROM scans WHERE trusted")).containsExactly("4");
-            assertThat(applied(migrate(db))).containsExactly("1", "2", "3", "4");
+            assertThat(applied(migrateTo4(db))).containsExactly("1", "2", "3", "4");
             reference.execute(PYTHON_MIGRATE);
             assertThat(db.schema()).isEqualTo(reference.schema()); // the index was rebuilt by V4 and is valid
             assertThat(db.column("SELECT email_sha256 FROM scans WHERE trusted")).containsExactly(sha('d'));
-            db.execute("DELETE FROM scans WHERE email_sha256 = '" + sha('d') + "'");
-            db.ensureAppLogin();
-            try (var store = store(db.env())) {
-                assertThat(store.trustedFlagShas("bank.test", sha('e'), 5)).isEmpty(); // the later rows don't keep the flag
-            }
         }
     }
 
@@ -180,27 +185,183 @@ class PostgresIT {
             db.execute(FIRST_RULE[0], FIRST_RULE[1],
                     // as 65fd4ab built it on RDS: no SHA in the key, and an unordered LIMIT query
                     "CREATE INDEX scans_trusted_flags ON scans (sender_domain) INCLUDE (email_sha256) WHERE verdict = 'phishing' AND trusted");
-            migrate(db);
+            migrateTo4(db);
             reference.execute(PYTHON_MIGRATE);
             assertThat(db.schema()).isEqualTo(reference.schema());
             assertThat(db.column("SELECT coalesce(to_regclass('scans_trusted_flags')::text, 'gone')")).containsExactly("gone");
         }
     }
 
-    // test_the_previous_version_works_on_the_new_schema: during a rollout the older app keeps writing and counting
+    // --- organisations: V5__scans_by_organisation.sql and the store ----------------------------------------------------
+
+    private static final Account ANNA = new Account("sub-1", "acme", "anna", Role.EMPLOYEE);
+    private static final Account OLGA = new Account("sub-2", "acme", "olga", Role.ADMIN);
+    private static final Account GUS = new Account("sub-3", "globex", "gus", Role.ADMIN);
+    /** Another organisation's person with the same login as acme's. */
+    private static final Account OTHER_ANNA = new Account("sub-4", "globex", "anna", Role.EMPLOYEE);
+
+    private static ScanRow flag(char sha) {
+        return new ScanRow(sha(sha), "bank.test", "phishing", 80, List.of(new Signal("sender.lookalike_domain", 35)));
+    }
+
     @Test
-    void thePreviousVersionsStatementsWorkOnTheNewSchema() throws SQLException {
+    void theSchemaHasFiveMigrationsAndANewIndexPerQuestion() throws SQLException {
+        try (var db = new TestDatabase()) {
+            assertThat(applied(migrate(db))).containsExactly("1", "2", "3", "4", "5");
+            assertThat(db.column("SELECT indexrelid::regclass::text FROM pg_index WHERE indrelid = 'scans'::regclass AND indisvalid"))
+                    .containsExactlyInAnyOrder("scans_pkey", "scans_org_flags", "scans_org_latest", "scans_login_latest");
+            for (var author : List.of("'acme', NULL", "NULL, 'anna'", "'Acme', 'anna'", "'ac:me', 'anna'", "'acme', 'an@na'", "'', ''")) {
+                assertThatThrownBy(() -> db.execute("INSERT INTO scans (org, login, email_sha256, verdict, score, signals) VALUES ("
+                        + author + ", '" + sha('a') + "', 'phishing', 1, '[]')")).as(author).isInstanceOf(SQLException.class);
+            }
+        }
+    }
+
+    /** Rows from before the organisations stay invisible and flag nothing until the owner gives them to a person. */
+    @Test
+    void oldRowsAreNobodysUntilTheOwnerGivesThemAway() throws SQLException {
+        try (var db = new TestDatabase()) {
+            migrateTo4(db);
+            db.execute("INSERT INTO scans (email_sha256, sender_domain, verdict, score, signals) VALUES ('" + sha('a')
+                    + "', 'bank.test', 'phishing', 80, '" + LOOKALIKE + "')");
+            assertThat(applied(migrate(db))).containsExactly("5");
+            try (var pool = pool(db)) {
+                var store = new PostgresScanStore(pool);
+                assertThat(store.latest(OLGA, 10)).isEmpty();
+                assertThat(store.trustedFlagShas(OLGA, "bank.test", sha('b'), 5)).isEmpty();
+                db.execute("UPDATE scans SET org = 'acme', login = 'anna' WHERE org IS NULL"); // the README's command
+                assertThat(store.latest(ANNA, 10)).hasSize(1);
+                assertThat(store.trustedFlagShas(OLGA, "bank.test", sha('b'), 5)).containsExactly(sha('a'));
+                assertThat(store.latest(GUS, 10)).isEmpty();
+            }
+        }
+    }
+
+    @Test
+    void everyMethodOfTheStoreStaysInItsOrganisation() throws SQLException {
         try (var db = new TestDatabase()) {
             migrate(db);
-            db.ensureAppLogin();
-            db.execute("INSERT INTO scans (email_sha256, sender_domain, verdict, score, signals) VALUES ('" + sha('a')
-                    + "', 'bank.test', 'phishing', 80, '" + LOOKALIKE + "'::jsonb)");
-            assertThat(db.column("SELECT count(*) FROM scans WHERE sender_domain = 'bank.test' AND verdict = 'phishing'"
-                    + " AND email_sha256 <> '" + sha('b') + "' AND (signals @> '[{\"id\": \"auth.dmarc_pass\"}]'::jsonb"
-                    + " OR signals @> '[{\"id\": \"sender.lookalike_domain\"}]'::jsonb)")).containsExactly("1");
-            try (var store = store(db.env())) {
-                assertThat(store.trustedFlagShas("bank.test", sha('b'), 5)).containsExactly(sha('a')); // trusted for the new one
+            try (var pool = pool(db)) {
+                var store = new PostgresScanStore(pool);
+                store.insert(ANNA, flag('a'));
+                store.insert(OLGA, flag('b'));
+                store.insert(OTHER_ANNA, flag('c'));
+                assertThat(db.column("SELECT org || ' ' || login || ' ' || left(email_sha256, 1) FROM scans ORDER BY id"))
+                        .containsExactly("acme anna a", "acme olga b", "globex anna c");
+                assertThat(store.trustedFlagShas(ANNA, "bank.test", sha('f'), 5)).containsExactly(sha('a'), sha('b'));
+                assertThat(store.trustedFlagShas(GUS, "bank.test", sha('f'), 5)).containsExactly(sha('c'));
+                assertThat(store.latest(ANNA, 10)).as("an employee: the own scans").extracting(ScanStore.StoredScan::emailSha256)
+                        .containsExactly(sha('a'));
+                assertThat(store.latest(OLGA, 10)).as("the whole organisation").extracting(ScanStore.StoredScan::scannedBy)
+                        .containsExactly("olga", "anna");
+                assertThat(store.latest(OTHER_ANNA, 10)).extracting(ScanStore.StoredScan::emailSha256).containsExactly(sha('c'));
             }
+        }
+    }
+
+    /** Each of the two guards alone: the policy without the statements' org, and their org without the policy. */
+    @Test
+    void thePolicyAndTheStatementsEachKeepOrganisationsApartAlone() throws SQLException {
+        try (var db = new TestDatabase()) {
+            migrate(db);
+            db.execute("INSERT INTO scans (org, login, email_sha256, sender_domain, verdict, score, signals) VALUES"
+                    + " ('acme', 'anna', '" + sha('a') + "', 'bank.test', 'phishing', 80, '" + LOOKALIKE + "'),"
+                    + " ('globex', 'gus', '" + sha('c') + "', 'bank.test', 'phishing', 80, '" + LOOKALIKE + "')");
+            try (var app = db.app()) {
+                inOrg(app, "acme");
+                var withoutOrg = PostgresScanStore.LATEST_OF_ORG_SQL.replace("WHERE org = ? ", "");
+                try (var latest = app.prepareStatement(withoutOrg)) {
+                    latest.setInt(1, 10);
+                    assertThat(shas(latest)).containsExactly(sha('a'));
+                }
+                try (var flags = app.prepareStatement(PostgresScanStore.TRUSTED_FLAGS_SQL.replace("org = ? AND ", ""))) {
+                    flags.setString(1, "bank.test");
+                    flags.setString(2, sha('f'));
+                    flags.setInt(3, 5);
+                    assertThat(shas(flags)).containsExactly(sha('a'));
+                }
+                assertThatThrownBy(() -> app.createStatement().execute("INSERT INTO scans (org, login, email_sha256, verdict, score,"
+                        + " signals) VALUES ('globex', 'gus', '" + sha('d') + "', 'phishing', 1, '[]')"))
+                        .as("a row for another organisation").isInstanceOfSatisfying(SQLException.class,
+                                refused -> assertThat(refused.getSQLState()).isEqualTo("42501"));
+            }
+            var owner = new java.util.HashMap<>(db.env().values()); // the owner sees every row: the policy doesn't bind it
+            owner.put("DB_USER", owner.get("DB_MIGRATION_USER"));
+            owner.put("DB_PASSWORD", owner.get("DB_MIGRATION_PASSWORD"));
+            try (var pool = new HikariDataSource(AppConfig.hikari(new Env(owner)))) {
+                var store = new PostgresScanStore(pool);
+                assertThat(store.latest(OLGA, 10)).extracting(ScanStore.StoredScan::emailSha256).containsExactly(sha('a'));
+                assertThat(store.latest(OTHER_ANNA, 10)).isEmpty();
+                assertThat(store.trustedFlagShas(GUS, "bank.test", sha('f'), 5)).containsExactly(sha('c'));
+            }
+        }
+    }
+
+    /** Sets the organisation for this connection's transaction, as PostgresScanStore.inOrg does. */
+    private static void inOrg(Connection connection, String org) throws SQLException {
+        connection.setAutoCommit(false);
+        try (var setting = connection.prepareStatement("SELECT set_config('app.org', ?, true)")) {
+            setting.setString(1, org);
+            setting.execute();
+        }
+    }
+
+    private static List<String> shas(PreparedStatement query) throws SQLException {
+        var found = new ArrayList<String>();
+        try (var rows = query.executeQuery()) {
+            while (rows.next()) {
+                found.add(rows.getString("email_sha256"));
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Forgetting the organisation is an error, never an empty history. (On a connection used before, PostgreSQL finds the
+     * setting's empty value only when it checks a row, so there an empty table answers with no rows, which is true.)
+     */
+    @Test
+    void aStatementOutsideAnOrganisationIsAnError() throws SQLException {
+        try (var db = new TestDatabase()) {
+            migrate(db);
+            var statements = List.of("SELECT count(*) FROM scans", "SELECT email_sha256 FROM scans WHERE org = 'acme' ORDER BY id DESC LIMIT 5",
+                    "INSERT INTO scans (email_sha256, sender_domain, verdict, score, signals) VALUES ('" + sha('e') + "', 'x.test', 'phishing', 1, '[]')");
+            for (boolean rows : List.of(false, true)) {
+                for (var sql : statements) {
+                    try (var app = db.app(); var statement = app.createStatement()) {
+                        assertThatThrownBy(() -> statement.execute(sql)).as("rows %s, a new connection: %s", rows, sql).isInstanceOf(SQLException.class);
+                        inOrg(app, "acme");
+                        statement.execute("SELECT count(*) FROM scans");
+                        app.commit();
+                        app.setAutoCommit(true); // the connection's next user
+                        if (rows || sql.startsWith("INSERT")) {
+                            assertThatThrownBy(() -> statement.execute(sql)).as("rows %s, a used connection: %s", rows, sql).isInstanceOf(SQLException.class);
+                        }
+                    }
+                }
+                db.execute("INSERT INTO scans (org, login, email_sha256, verdict, score, signals) VALUES ('acme', 'anna', '"
+                        + sha('a') + "', 'phishing', 1, '[]')");
+            }
+        }
+    }
+
+    /** The version before the organisations fails loudly on this schema: it never shows or adds a row. */
+    @Test
+    void thePreviousVersionsStatementsFail() throws SQLException {
+        try (var db = new TestDatabase()) {
+            migrate(db);
+            db.execute("INSERT INTO scans (org, login, email_sha256, sender_domain, verdict, score, signals) VALUES ('acme', 'anna', '"
+                    + sha('a') + "', 'bank.test', 'phishing', 80, '" + LOOKALIKE + "')");
+            for (var sql : List.of("SELECT email_sha256 FROM scans WHERE sender_domain = 'bank.test' AND verdict = 'phishing' AND trusted"
+                    + " AND email_sha256 <> 'x' ORDER BY email_sha256 LIMIT 5",
+                    "SELECT id, scanned_at, email_sha256, sender_domain, verdict, score, signals FROM scans ORDER BY id DESC LIMIT 20",
+                    "INSERT INTO scans (email_sha256, sender_domain, verdict, score, signals) VALUES ('" + sha('b')
+                            + "', 'x.test', 'phishing', 1, '[]') RETURNING trusted")) {
+                try (var app = db.app(); var statement = app.createStatement()) {
+                    assertThatThrownBy(() -> statement.execute(sql)).as(sql).isInstanceOf(SQLException.class);
+                }
+            }
+            assertThat(db.column("SELECT count(*) FROM scans")).containsExactly("1");
         }
     }
 
@@ -209,13 +370,13 @@ class PostgresIT {
     void thePoolReconnectsAfterItsConnectionsAreDropped() throws Exception {
         try (var db = new TestDatabase()) {
             migrate(db);
-            db.ensureAppLogin();
-            try (var store = store(db.env())) {
-                assertThat(store.latest(1)).isEmpty();
+            try (var pool = pool(db)) {
+                var store = new PostgresScanStore(pool);
+                assertThat(store.latest(ANNA, 1)).isEmpty();
                 db.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'phishdet_app' AND datname = '"
                         + db.name + "'");
                 Thread.sleep(600); // past Hikari's 500 ms window in which a returned connection isn't checked again
-                assertThat(store.latest(1)).isEmpty(); // a dropped connection is replaced, not handed out
+                assertThat(store.latest(ANNA, 1)).isEmpty(); // a dropped connection is replaced, not handed out
             }
         }
     }
@@ -223,11 +384,11 @@ class PostgresIT {
     @Test
     void anInterruptedIndexBuildIsRebuiltWhenTheFailedEntryIsDeletedAndMigrateRunsAgain() throws SQLException {
         try (var db = new TestDatabase()) {
-            migrate(db);
+            migrateTo4(db);
             db.execute("UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass('scans_trusted_flag_shas')",
                     // The README's runbook after V2 failed: its failed entry is deleted, and V3 and V4 never ran.
                     "DELETE FROM flyway_schema_history WHERE version IN ('2', '3', '4')");
-            assertThat(applied(migrate(db))).containsExactly("2", "3", "4");
+            assertThat(applied(migrateTo4(db))).containsExactly("2", "3", "4");
             assertThat(db.column("SELECT indisvalid::text FROM pg_index WHERE indexrelid = to_regclass('scans_trusted_flag_shas')"))
                     .containsExactly("true");
         }
@@ -242,7 +403,7 @@ class PostgresIT {
             try {
                 var jobs = new ArrayList<Future<MigrateResult>>();
                 for (int i = 0; i < 2; i++) {
-                    Callable<MigrateResult> job = () -> migrate(db);
+                    Callable<MigrateResult> job = () -> migrateTo4(db);
                     jobs.add(pool.submit(job));
                 }
                 var results = new ArrayList<List<String>>();
@@ -263,23 +424,29 @@ class PostgresIT {
     void theApiLoginMayOnlyReadAndAddRows() throws SQLException {
         try (var db = new TestDatabase()) {
             migrate(db);
-            try (var app = db.app(); var statement = app.createStatement()) {
-                statement.execute("INSERT INTO scans (email_sha256, sender_domain, verdict, score, signals) VALUES ('" + sha('a')
-                        + "', 'x.test', 'phishing', 80, '[]')");
-                assertThat(statement.executeQuery("SELECT count(*) FROM scans").next()).isTrue();
-                for (var forbidden : List.of("UPDATE scans SET score = 0", "DELETE FROM scans", "TRUNCATE scans",
-                        "CREATE TABLE other (id int)", "CREATE TEMP TABLE t (i int)", "DROP TABLE scans",
-                        "ALTER TABLE scans ADD COLUMN x int",
-                        "CREATE INDEX x ON scans (score)", "INSERT INTO scans (email_sha256, verdict, score, signals, trusted)"
-                                + " VALUES ('" + sha('b') + "', 'phishing', 1, '[]', true)")) {
-                    assertThatThrownBy(() -> statement.execute(forbidden)).as(forbidden).isInstanceOf(SQLException.class);
+            for (var forbidden : List.of("UPDATE scans SET score = 0", "UPDATE scans SET org = 'globex'", "DELETE FROM scans",
+                    "TRUNCATE scans", "DROP TABLE scans", "ALTER TABLE scans ADD COLUMN x int",
+                    "ALTER TABLE scans DISABLE ROW LEVEL SECURITY", "DROP POLICY scans_of_one_organisation ON scans",
+                    "CREATE INDEX x ON scans (score)", "CREATE TABLE other (id int)", "CREATE TEMP TABLE t (i int)")) {
+                try (var app = db.app(); var statement = app.createStatement()) {
+                    inOrg(app, "acme"); // without it the policy's own error would come first
+                    assertThatThrownBy(() -> statement.execute(forbidden)).as(forbidden).isInstanceOfSatisfying(SQLException.class,
+                            refused -> assertThat(refused.getSQLState()).isEqualTo("42501"));
                 }
+            }
+            try (var app = db.app(); var statement = app.createStatement()) {
+                inOrg(app, "acme");
+                assertThatThrownBy(() -> statement.execute("INSERT INTO scans (org, login, email_sha256, verdict, score, signals,"
+                        + " trusted) VALUES ('acme', 'anna', '" + sha('b') + "', 'phishing', 1, '[]', true)"))
+                        .as("trusted is computed, never given").isInstanceOf(SQLException.class);
             }
         }
     }
 
-    private static PostgresScanStore store(Env env) {
-        return new PostgresScanStore(new HikariDataSource(AppConfig.hikari(env)));
+    /** The API's own pool, as its own login. */
+    private static HikariDataSource pool(TestDatabase db) throws SQLException {
+        db.ensureAppLogin();
+        return new HikariDataSource(AppConfig.hikari(db.env()));
     }
 
     /**
@@ -290,29 +457,27 @@ class PostgresIT {
     void theStoreRecordsListsAndAppliesThePoisoningRule() throws SQLException {
         try (var db = new TestDatabase()) {
             migrate(db);
-            db.ensureAppLogin();
-            try (var store = store(db.env())) {
-                var row = new ScanRow(sha('a'), "examplebank.test", "phishing", 80, List.of(new Signal("links.ip_host", 30)));
-                assertThat(store.insert(row)).isFalse(); // a forged From: doesn't count
-                assertThat(store.insert(new ScanRow(sha('a'), "examplebank.test", "phishing", 80,
-                        List.of(new Signal("auth.dmarc_pass", 0))))).isFalse(); // nor does a DMARC pass in the file
+            try (var pool = pool(db)) {
+                var store = new PostgresScanStore(pool);
                 var lookalike = new Signal("sender.lookalike_domain", 35);
-                assertThat(store.insert(new ScanRow(sha('a'), "examplebank.test", "phishing", 49, List.of(lookalike)))).isFalse();
-                assertThat(store.insert(new ScanRow(sha('a'), "examplebank.test", "phishing", 80,
-                        List.of(lookalike, new Signal("history.domain_flagged", 20))))).isFalse();
-                assertThat(store.trustedFlagShas("examplebank.test", sha('b'), 5)).isEmpty();
-                assertThat(store.insert(new ScanRow(sha('a'), "examplebank.test", "phishing", 80, List.of(lookalike)))).isTrue();
-                assertThat(store.insert(new ScanRow(sha('c'), "examplebank.test", "phishing", 50,
-                        List.of(lookalike, new Signal("auth.dmarc_pass", 0))))).isTrue();
-                assertThat(store.trustedFlagShas("examplebank.test", sha('b'), 5)).containsExactly(sha('a'), sha('c'));
-                assertThat(store.trustedFlagShas("examplebank.test", sha('a'), 5)).containsExactly(sha('c')); // not itself
-                store.insert(new ScanRow(sha('d'), "examplebank.test", "suspicious", 80, List.of(lookalike)));
-                assertThat(store.trustedFlagShas("examplebank.test", sha('b'), 5)).hasSize(2); // only phishing counts
-                store.insert(new ScanRow(sha('e'), null, "likely_legitimate", 0, List.of()));
-                var latest = store.latest(2);
-                assertThat(latest).extracting(ScanStore.StoredScan::verdict).containsExactly("likely_legitimate", "suspicious");
+                for (var row : List.of(
+                        new ScanRow(sha('a'), "examplebank.test", "phishing", 80, List.of(new Signal("links.ip_host", 30))), // a forged From:
+                        new ScanRow(sha('a'), "examplebank.test", "phishing", 80, List.of(new Signal("auth.dmarc_pass", 0))),
+                        new ScanRow(sha('a'), "examplebank.test", "phishing", 49, List.of(lookalike)),
+                        new ScanRow(sha('a'), "examplebank.test", "phishing", 80, List.of(lookalike, new Signal("history.domain_flagged", 20))),
+                        new ScanRow(sha('d'), "examplebank.test", "suspicious", 80, List.of(lookalike)))) {
+                    store.insert(ANNA, row);
+                    assertThat(store.trustedFlagShas(ANNA, "examplebank.test", sha('b'), 5)).as(row.toString()).isEmpty();
+                }
+                store.insert(ANNA, new ScanRow(sha('a'), "examplebank.test", "phishing", 80, List.of(lookalike)));
+                store.insert(ANNA, new ScanRow(sha('c'), "examplebank.test", "phishing", 50, List.of(lookalike, new Signal("auth.dmarc_pass", 0))));
+                assertThat(store.trustedFlagShas(ANNA, "examplebank.test", sha('b'), 5)).containsExactly(sha('a'), sha('c'));
+                assertThat(store.trustedFlagShas(ANNA, "examplebank.test", sha('a'), 5)).containsExactly(sha('c')); // not itself
+                store.insert(ANNA, new ScanRow(sha('e'), null, "likely_legitimate", 0, List.of()));
+                var latest = store.latest(ANNA, 2);
+                assertThat(latest).extracting(ScanStore.StoredScan::verdict).containsExactly("likely_legitimate", "phishing");
                 assertThat(latest.getFirst().senderDomain()).isNull();
-                assertThat(latest.get(1).signalIds()).containsExactly("sender.lookalike_domain");
+                assertThat(latest.get(1).signalIds()).containsExactly("sender.lookalike_domain", "auth.dmarc_pass");
                 assertThat(latest.getFirst().scannedAt().getOffset()).isEqualTo(ZoneOffset.UTC);
                 var stored = db.column("SELECT signals::text FROM scans WHERE email_sha256 = '" + sha('c') + "'");
                 assertThat(stored).containsExactly("[{\"id\": \"sender.lookalike_domain\", \"weight\": 35}, {\"id\": \"auth.dmarc_pass\", \"weight\": 0}]"); // ids and weights only
@@ -324,81 +489,62 @@ class PostgresIT {
     void theCountStopsAtTheCap() throws SQLException {
         try (var db = new TestDatabase()) {
             migrate(db);
-            db.ensureAppLogin();
-            try (var store = store(db.env())) {
+            try (var pool = pool(db)) {
+                var store = new PostgresScanStore(pool);
                 for (int i = 0; i < ScanStore.FLAG_SHAS + 3; i++) {
-                    store.insert(new ScanRow("%064x".formatted(i), "hot.test", "phishing", 70, List.of(new Signal("sender.lookalike_domain", 35))));
+                    store.insert(ANNA, new ScanRow("%064x".formatted(i), "hot.test", "phishing", 70, List.of(new Signal("sender.lookalike_domain", 35))));
                 }
-                assertThat(store.trustedFlagShas("hot.test", sha('f'), ScanStore.FLAG_SHAS)).hasSize(ScanStore.FLAG_SHAS);
+                assertThat(store.trustedFlagShas(ANNA, "hot.test", sha('f'), ScanStore.FLAG_SHAS)).hasSize(ScanStore.FLAG_SHAS);
             }
         }
     }
 
     @Test
-    void thePoolSetsTheStatementTimeoutAndReportsADownDatabaseWithinSeconds() throws SQLException {
-        try (var db = new TestDatabase()) {
-            migrate(db);
-            db.ensureAppLogin();
-            try (var pool = new HikariDataSource(AppConfig.hikari(db.env())); var connection = pool.getConnection();
-                    var statement = connection.createStatement(); var rows = statement.executeQuery("SHOW statement_timeout")) {
-                rows.next();
-                assertThat(rows.getString(1)).isEqualTo("3s");
+    void thePoolSetsItsSessionSettingsAndReportsADownDatabaseWithinSeconds() throws SQLException {
+        try (var db = new TestDatabase(); var pool = pool(db); var connection = pool.getConnection()) {
+            for (var setting : Map.of("statement_timeout", "3s", "plan_cache_mode", "force_custom_plan").entrySet()) {
+                try (var statement = connection.createStatement(); var rows = statement.executeQuery("SHOW " + setting.getKey())) {
+                    rows.next();
+                    assertThat(rows.getString(1)).isEqualTo(setting.getValue());
+                }
             }
         }
-        var values = new java.util.HashMap<>(Map.of("DB_HOST", TestDatabase.host(), "DB_PORT", "9", "DB_NAME", "none",
-                "DB_USER", "u", "DB_PASSWORD", "p", "DB_SSLMODE", "disable"));
-        try (var store = store(new Env(values))) {
+        var values = Map.of("DB_HOST", TestDatabase.host(), "DB_PORT", "9", "DB_NAME", "none", "DB_USER", "u", "DB_PASSWORD", "p",
+                "DB_SSLMODE", "disable");
+        try (var pool = new HikariDataSource(AppConfig.hikari(new Env(values)))) {
+            var store = new PostgresScanStore(pool);
             long started = System.nanoTime();
-            assertThatThrownBy(() -> store.trustedFlagShas("x.test", sha('a'), 5)).isInstanceOf(RuntimeException.class);
+            assertThatThrownBy(() -> store.trustedFlagShas(ANNA, "x.test", sha('a'), 5)).isInstanceOf(RuntimeException.class);
             assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(5));
         }
     }
 
-    // test_history_query_uses_the_partial_index_whatever_the_statistics
+    /** As the API's login, under the policy: a small organisation's questions never read a big one's rows. */
     @Test
-    void theQueriesUseTheirIndexesUnderCustomAndGenericPlans() throws SQLException {
+    void eachQuestionUsesItsIndexNextToABigOrganisation() throws SQLException {
         try (var db = new TestDatabase()) {
             migrate(db);
-            db.execute(fill(20_000), campaign(20_000), "ANALYZE scans");
-            try (var owner = db.owner()) {
-                for (var state : List.of("visibility map empty", "after VACUUM")) {
-                    // Custom plans: planned with the values, as pgJDBC's first four executions are.
-                    for (var domain : List.of("hot.test", "spoofed.test", "quiet7.test", "unknown.test")) {
-                        assertThat(plan(owner, PostgresScanStore.TRUSTED_FLAGS_SQL, domain, sha('f'), 5))
-                                .as("%s, %s", state, domain).contains("Index Only Scan scans_trusted_flag_shas");
+            db.execute(fill(100_000), campaign(20_000), "UPDATE scans SET org = 'big', login = 'login' || (id % 3) WHERE org IS NULL",
+                    fill(11), "UPDATE scans SET org = 'small', login = 'anna' WHERE org IS NULL", "ANALYZE scans");
+            for (var state : List.of("visibility map empty", "after VACUUM")) {
+                for (var org : List.of("big", "small", "unknown")) {
+                    try (var app = db.app()) {
+                        inOrg(app, org);
+                        for (var domain : List.of("hot.test", "spoofed.test", "quiet7.test", "unknown.test")) {
+                            assertThat(plan(app, PostgresScanStore.TRUSTED_FLAGS_SQL, org, domain, sha('f'), 5))
+                                    .as("%s, %s, %s", state, org, domain).contains("Index Only Scan scans_org_flags");
+                        }
+                        if (org.equals("big")) {
+                            continue; // most of the newest rows are its own: walking the primary key back is as good
+                        }
+                        assertThat(plan(app, PostgresScanStore.LATEST_OF_ORG_SQL, org, 20)).as("%s, %s", state, org)
+                                .contains("Index Scan scans_org_latest Backward");
+                        assertThat(plan(app, PostgresScanStore.LATEST_OF_LOGIN_SQL, org, "anna", 20)).as("%s, %s", state, org)
+                                .contains("Index Scan scans_login_latest Backward");
                     }
-                    // The generic plan, which a server-side prepared statement may switch to from the fifth execution.
-                    assertThat(genericPlan(db, PostgresScanStore.TRUSTED_FLAGS_SQL)).as(state)
-                            .contains("Index Only Scan scans_trusted_flag_shas");
-                    for (var latest : List.of(plan(owner, PostgresScanStore.LATEST_SQL, 20),
-                            genericPlan(db, PostgresScanStore.LATEST_SQL))) {
-                        assertThat(latest).as(state).contains("Index Scan scans_pkey Backward");
-                    }
-                    db.execute("VACUUM scans");
                 }
-                try (var statement = owner.prepareStatement(PostgresScanStore.TRUSTED_FLAGS_SQL)) {
-                    statement.setString(1, "spoofed.test");
-                    statement.setString(2, sha('f'));
-                    statement.setInt(3, 5);
-                    assertThat(statement.executeQuery().next()).isFalse(); // spoofed phishing is never trusted
-                }
+                db.execute("VACUUM scans");
             }
-        }
-    }
-
-    /** EXPLAIN (GENERIC_PLAN) of a statement with ? placeholders: the plan that doesn't depend on the values. */
-    private static List<String> genericPlan(TestDatabase db, String sql) throws SQLException {
-        var numbered = new StringBuilder();
-        int n = 0;
-        for (char c : sql.toCharArray()) {
-            numbered.append(c == '?' ? "$" + (++n) : String.valueOf(c));
-        }
-        try (var connection = db.ownerSimpleProtocol(); var statement = connection.createStatement();
-                var rows = statement.executeQuery("EXPLAIN (GENERIC_PLAN, FORMAT JSON) " + numbered)) {
-            rows.next();
-            var found = new ArrayList<String>();
-            walk(JsonMapper.shared().readTree(rows.getString(1)).get(0).path("Plan"), found);
-            return found;
         }
     }
 

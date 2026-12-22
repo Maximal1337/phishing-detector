@@ -1,4 +1,4 @@
-package phishdet.security;
+package phishdet.account;
 
 import java.io.IOException;
 
@@ -9,15 +9,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import phishdet.web.Requests;
 
-/** 401 {"error":"authentication required"} with the Basic challenge. */
+/** 401 as JSON, without a WWW-Authenticate header: a Basic challenge would open the browser's own password box. */
 public final class JsonAuthenticationEntryPoint implements AuthenticationEntryPoint {
-
-    public static final String CHALLENGE = "Basic realm=\"phishing-detector\", charset=\"UTF-8\"";
 
     @Override
     public void commence(HttpServletRequest request, HttpServletResponse response, AuthenticationException reason)
             throws IOException {
-        response.setHeader("WWW-Authenticate", CHALLENGE);
         Requests.writeError(response, HttpServletResponse.SC_UNAUTHORIZED, "authentication required");
     }
 }

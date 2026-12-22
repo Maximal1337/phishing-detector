@@ -14,6 +14,9 @@ import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import jakarta.servlet.http.HttpServletRequest;
+import phishdet.account.IdpException;
+import phishdet.account.IdpException.IdpBusy;
+import phishdet.account.KeysUnavailable;
 import phishdet.detector.DetectorException;
 import phishdet.log.EventLog;
 import phishdet.scan.ScanService;
@@ -25,6 +28,8 @@ import phishdet.web.multipart.ClientDisconnected;
  */
 @RestControllerAdvice
 public class ApiErrors {
+
+    private static final String SIGN_IN_UNAVAILABLE = "the sign-in service is unavailable, try again in a minute";
 
     @ExceptionHandler({NoHandlerFoundException.class, NoResourceFoundException.class})
     ResponseEntity<Map<String, String>> notFound() {
@@ -55,6 +60,31 @@ public class ApiErrors {
         return body(HttpStatus.BAD_REQUEST, "bad request");
     }
 
+    /** The body of an account call can't be used. */
+    @ExceptionHandler(JsonBody.Unusable.class)
+    ResponseEntity<Map<String, String>> unusableBody(JsonBody.Unusable error) {
+        return body(error.status, error.getMessage());
+    }
+
+    @ExceptionHandler(IdpBusy.class)
+    ResponseEntity<Map<String, String>> signInBusy() {
+        return retryLater(2, "sign-in is busy, try again in a few seconds");
+    }
+
+    /**
+     * Cognito, or its keys, can't be used now. Cognito and CognitoKeys have logged why. A refusal that no controller
+     * answers itself lands here too: it is never the caller's own password.
+     */
+    @ExceptionHandler(IdpException.class)
+    ResponseEntity<Map<String, String>> signInUnavailable() {
+        return body(HttpStatus.SERVICE_UNAVAILABLE, SIGN_IN_UNAVAILABLE);
+    }
+
+    @ExceptionHandler(KeysUnavailable.class)
+    ResponseEntity<Map<String, String>> keysUnavailable(KeysUnavailable error) {
+        return error.fetchesUsedUp() ? retryLater(30, SIGN_IN_UNAVAILABLE) : signInUnavailable();
+    }
+
     @ExceptionHandler(DetectorException.Unavailable.class)
     ResponseEntity<Map<String, String>> detectorUnavailable(DetectorException.Unavailable error, HttpServletRequest request) {
         EventLog.error("detector_unavailable", "reason", error.reason(), "error", error.error(),
@@ -80,7 +110,12 @@ public class ApiErrors {
         return body(HttpStatus.INTERNAL_SERVER_ERROR, "internal server error");
     }
 
-    static ResponseEntity<Map<String, String>> body(HttpStatus status, String message) {
+    private static ResponseEntity<Map<String, String>> retryLater(int seconds, String message) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
+                .contentType(MediaType.APPLICATION_JSON).body(Map.of("error", message));
+    }
+
+    public static ResponseEntity<Map<String, String>> body(HttpStatus status, String message) {
         return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(Map.of("error", message));
     }
 }

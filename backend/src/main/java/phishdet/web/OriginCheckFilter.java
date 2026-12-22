@@ -13,9 +13,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Refuses cross-site browser writes with 403. A browser that has
- * the shared account's Basic credentials cached would otherwise send them on a multipart POST from any site, with no
- * preflight. A POST, PUT, PATCH or DELETE is refused when
+ * Refuses cross-site browser writes with 403, before sign-in and on every path: SameSite=Strict keeps the cookies out of
+ * another site's requests, and this filter also stops another site from signing a person in under its own account. A POST, PUT, PATCH or DELETE is refused when
  * <ul>
  * <li>Sec-Fetch-Site is "cross-site" or "same-site", or</li>
  * <li>an Origin header is present and its host:port differs from the Host header.</li>

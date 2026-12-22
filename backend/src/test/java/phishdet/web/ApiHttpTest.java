@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,13 +20,15 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.web.filter.FormContentFilter;
 
+import phishdet.account.FakeSignIn;
+import phishdet.account.Role;
 import phishdet.config.Env;
 import phishdet.log.EventLog;
 import phishdet.scan.ScanService;
-import phishdet.security.JsonAuthenticationEntryPoint;
 import phishdet.testing.Emails;
 import phishdet.testing.FakeDetector;
 import phishdet.testing.Http;
@@ -36,11 +39,12 @@ import phishdet.testing.RawHttp.Body;
 import phishdet.testing.RawHttp.Framing;
 
 /**
- * The API over HTTP on a real Tomcat, with the fake detector, the memory store and no cache: auth, headers, request ids,
+ * The API over HTTP on a real Tomcat, with the fake detector, a fake Cognito, the memory store and no cache: auth, headers, request ids,
  * errors, input paths, size limits and log lines (the contract cases that need no compose stack). The contract suite
  * repeats the public part against the Spring Boot image in compose.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(FakeSignIn.class)
 class ApiHttpTest {
 
     static final FakeDetector DETECTOR = start();
@@ -59,8 +63,9 @@ class ApiHttpTest {
         @Bean
         @Primary
         Env testEnv() {
-            return new Env(Map.of("BASIC_AUTH_USER", Http.USER, "BASIC_AUTH_PASSWORD", Http.PASSWORD,
-                    "DETECTOR_URL", DETECTOR.url(), "APP_VERSION", "abc123"));
+            var values = new HashMap<>(FakeSignIn.SETTINGS);
+            values.putAll(Map.of("DETECTOR_URL", DETECTOR.url(), "APP_VERSION", "abc123"));
+            return new Env(values);
         }
     }
 
@@ -82,7 +87,12 @@ class ApiHttpTest {
     }
 
     private Http http() {
-        return new Http(port);
+        return new Http(port, cookie());
+    }
+
+    /** Signed in as anna@acme, an analyst, just now. */
+    private static String cookie() {
+        return FakeSignIn.cookieOf("anna@acme", Role.ANALYST);
     }
 
     private RawHttp raw() {
@@ -117,8 +127,7 @@ class ApiHttpTest {
     }
 
     @Test
-    void healthzIsExemptByExactPathOnly() {
-        assertThat(http().get("/healthz/", Map.of()).status()).isEqualTo(401);
+    void healthzOnlyReads() {
         assertJsonError(http().send("POST", "/healthz", new byte[0], Map.of()), 405);
     }
 
@@ -134,45 +143,38 @@ class ApiHttpTest {
 
     // --- auth ---------------------------------------------------------------------------------------------------------
 
-    // test_version_is_behind_auth, test_everything_else_needs_the_right_password
     @Test
-    void everythingElseNeedsTheRightPassword() {
-        var padded = Http.basic(Http.USER, Http.PASSWORD).substring("Basic ".length());
-        var refused = new ArrayList<String>();
-        refused.add(null);
-        refused.addAll(List.of(Http.basic("not-the-user", Http.PASSWORD), Http.basic(Http.USER, "not-the-password"),
-                "Bearer x", "Basic !!!!", "Basic " + padded.replace("=", ""), "Basic  " + padded,
-                Http.basic(Http.USER, Http.PASSWORD + ":x")));
-        for (var header : refused) {
-            for (var path : List.of("/api/version", "/api/history", "/", "/static/app.js", "/no/such/path", "/error")) {
-                var response = http().get(path, header == null ? Map.of() : Map.of("Authorization", header));
-                assertThat(response.status()).as("%s %s", header, path).isEqualTo(401);
-                assertThat(response.json().toString()).isEqualTo("{\"error\":\"authentication required\"}");
-                assertThat(response.header("WWW-Authenticate")).isEqualTo(JsonAuthenticationEntryPoint.CHALLENGE);
-                assertSecurityHeaders(response);
-            }
-            var scan = http().send("POST", "/api/scan", "text=hello".getBytes(StandardCharsets.UTF_8),
-                    header == null ? Map.of("Content-Type", "application/x-www-form-urlencoded")
-                            : Map.of("Content-Type", "application/x-www-form-urlencoded", "Authorization", header));
-            assertThat(scan.status()).isEqualTo(401);
+    void everythingUnderApiNeedsAPersonAndNothingElseDoes() {
+        for (var path : List.of("/api/version", "/api/history", "/api/session", "/api/no/such/path", "/api", "/api/%76ersion")) {
+            var response = http().get(path, Map.of());
+            assertJsonError(response, 401);
+            assertThat(response.json().path("error").asString()).isEqualTo("authentication required");
+            assertThat(response.header("WWW-Authenticate")).as("no password box of the browser's own").isNull();
+            assertThat(response.header("Set-Cookie")).as("nothing to clear").isNull();
         }
-        for (var scheme : List.of("Basic", "basic", "BASIC")) {
-            assertThat(http().get("/api/version", Map.of("Authorization", Http.AUTH.replace("Basic", scheme))).status()).isEqualTo(200);
+        var scan = http().send("POST", "/api/scan", "text=hello".getBytes(StandardCharsets.UTF_8), Map.of("Content-Type", FORM));
+        assertThat(scan.status()).isEqualTo(401);
+        for (var path : List.of("/no/such/path", "/static/app.js", "/error", "/healthz/", "/apis")) {
+            assertJsonError(http().get(path, Map.of()), 404);
+        }
+        for (var path : List.of("//api/version", "/api;a=1/version")) {
+            assertThat(raw().send("GET", path, Map.of(), Body.of(new byte[0]), Framing.CONTENT_LENGTH).status()).as(path).isEqualTo(400);
         }
     }
 
     @Test
-    void unknownPathsAre404AfterAuthAndWrongMethods405() {
+    void unknownPathsAre404AndWrongMethods405() {
         assertJsonError(http().get("/no/such/path"), 404);
+        assertJsonError(http().get("/api/no/such/path"), 404);
         assertJsonError(http().get("/static/app.js"), 404); // the old UI's files are gone
         assertJsonError(http().get("/assets/missing.js"), 404);
         for (var method : List.of("GET", "POST", "DELETE", "OPTIONS")) { // /error is only the container's error page
-            var error = http().send(method, "/error", new byte[0], Map.of("Authorization", Http.AUTH));
+            var error = http().send(method, "/error", new byte[0], Map.of("Cookie", cookie()));
             assertJsonError(error, 404);
             assertThat(error.json().path("error").asString()).isEqualTo("not found");
         }
         for (var request : List.of(List.of("GET", "/api/scan"), List.of("DELETE", "/api/history"), List.of("PUT", "/api/version"))) {
-            var response = http().send(request.get(0), request.get(1), new byte[0], Map.of("Authorization", Http.AUTH));
+            var response = http().send(request.get(0), request.get(1), new byte[0], Map.of("Cookie", cookie()));
             assertJsonError(response, 405);
             assertThat(response.header("Allow")).isNotBlank();
         }
@@ -180,7 +182,7 @@ class ApiHttpTest {
 
     @Test
     void traceIs405BeforeAuth() { // Tomcat refuses TRACE before any filter runs, so before auth
-        for (var headers : List.of(Map.<String, String>of(), Map.of("Authorization", Http.AUTH))) {
+        for (var headers : List.of(Map.<String, String>of(), Map.of("Cookie", cookie()))) {
             var answer = raw().send("TRACE", "/api/version", headers, Body.of(new byte[0]), Framing.CONTENT_LENGTH);
             assertJsonError(answer, 405, "method not allowed");
         }
@@ -199,9 +201,9 @@ class ApiHttpTest {
 
     @Test
     void requestIdsAreEchoedOnlyWhenValid() {
-        assertThat(http().get("/api/version", Map.of("Authorization", Http.AUTH, "X-Request-Id", "abc.DEF_1-2"))
+        assertThat(http().get("/api/version", Map.of("Cookie", cookie(), "X-Request-Id", "abc.DEF_1-2"))
                 .header("X-Request-Id")).isEqualTo("abc.DEF_1-2");
-        assertThat(http().get("/api/version", Map.of("Authorization", Http.AUTH, "X-Request-Id", "bad id!"))
+        assertThat(http().get("/api/version", Map.of("Cookie", cookie(), "X-Request-Id", "bad id!"))
                 .header("X-Request-Id")).matches("[0-9a-f]{32}");
         assertThat(http().get("/api/version").header("X-Request-Id")).matches("[0-9a-f]{32}");
     }
@@ -318,7 +320,7 @@ class ApiHttpTest {
     }
 
     private static Map<String, String> authAnd(String contentType) {
-        return Map.of("Authorization", Http.AUTH, "Content-Type", contentType);
+        return Map.of("Cookie", cookie(), "Content-Type", contentType);
     }
 
     // test_upload_over_1_mb_is_refused
@@ -385,7 +387,7 @@ class ApiHttpTest {
             assertThat(http().get("/healthz", Map.of()).status()).isEqualTo(200); // still up
         }
         // No Content-Type: no form, so empty input, as on Flask.
-        var untyped = raw().send("POST", "/api/scan", Map.of("Authorization", Http.AUTH), urlencoded(100), Framing.CHUNKED);
+        var untyped = raw().send("POST", "/api/scan", Map.of("Cookie", cookie()), urlencoded(100), Framing.CHUNKED);
         assertThat(untyped.status()).isEqualTo(400);
         assertThat(untyped.json().path("error").asString()).isEqualTo(ScanController.EMPTY_INPUT);
     }
@@ -404,7 +406,7 @@ class ApiHttpTest {
                 assertThat(answer.status()).as("%s %s %s", type, c.method(), c.path()).isEqualTo(c.status());
             }
         }
-        for (var headers : List.of(authAnd(FORM), authAnd("application/octet-stream"), Map.of("Authorization", Http.AUTH))) {
+        for (var headers : List.of(authAnd(FORM), authAnd("application/octet-stream"), Map.of("Cookie", cookie()))) {
             var answer = raw().answerBeforeBody("POST", "/api/scan", headers, urlencoded(2 * RawHttp.MIB), Framing.CONTENT_LENGTH);
             assertThat(answer.status()).as("%s", headers).isEqualTo(413); // every Content-Type, none included
             assertThat(answer.json().path("error").asString()).isEqualTo(Requests.UPLOAD_TOO_LARGE);
@@ -486,7 +488,9 @@ class ApiHttpTest {
         assertThat(scans.get(0).path("email_sha256").asString()).isEqualTo(second);
         assertThat(scans.get(1).path("email_sha256").asString()).isEqualTo(first);
         for (var row : scans) {
-            assertThat(row.propertyNames()).containsExactly("scanned_at", "email_sha256", "sender_domain", "verdict", "score", "signals");
+            assertThat(row.propertyNames()).containsExactly("scanned_at", "email_sha256", "sender_domain", "verdict", "score", "signals",
+                    "scanned_by");
+            assertThat(row.path("scanned_by").asString()).isEqualTo("anna");
             assertThat(row.path("scanned_at").asString()).matches("\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d{6})?\\+00:00");
         }
         for (int i = 0; i < 25; i++) {
@@ -509,7 +513,7 @@ class ApiHttpTest {
     }
 
     private int historySize(String query) {
-        var answer = raw().send("GET", "/api/history" + query, Map.of("Authorization", Http.AUTH), Body.of(new byte[0]),
+        var answer = raw().send("GET", "/api/history" + query, Map.of("Cookie", cookie()), Body.of(new byte[0]),
                 Framing.CONTENT_LENGTH);
         assertThat(answer.status()).isEqualTo(200);
         return answer.json().path("scans").size();
@@ -565,7 +569,7 @@ class ApiHttpTest {
                 new Case("no-last-chunk", multipart, chunk(TEXT_FORM.substring(0, 30)), true));
         for (var c : cases) {
             var raw = raw();
-            var answer = raw.sendBytes(rawRequest(List.of("POST /api/scan HTTP/1.1", raw.host(), "Authorization: " + Http.AUTH,
+            var answer = raw.sendBytes(rawRequest(List.of("POST /api/scan HTTP/1.1", raw.host(), "Cookie: " + cookie(),
                     "Content-Type: " + c.contentType(), "Transfer-Encoding: chunked", "X-Request-Id: " + c.id()), c.body()),
                     c.endInput());
             assertJsonError(answer, 400, "bad request");
@@ -585,7 +589,7 @@ class ApiHttpTest {
             var raw = raw();
             var id = "cut-short-" + (type.equals(FORM) ? "urlencoded" : "multipart");
             var body = type.equals(FORM) ? "text=hello" : TEXT_FORM;
-            var answer = raw.sendBytes(rawRequest(List.of("POST /api/scan HTTP/1.1", raw.host(), "Authorization: " + Http.AUTH,
+            var answer = raw.sendBytes(rawRequest(List.of("POST /api/scan HTTP/1.1", raw.host(), "Cookie: " + cookie(),
                     "Content-Type: " + type, "Content-Length: " + (body.length() + 100), "X-Request-Id: " + id), body), true);
             assertJsonError(answer, 400, "bad request");
             assertLoggedOnlyAsRequest(id, 400);
@@ -601,7 +605,7 @@ class ApiHttpTest {
     void aRepeatedContentTypeIs400BeforeAuth() {
         var multipart = "Content-Type: multipart/form-data; boundary=x";
         var length = "Content-Length: " + TEXT_FORM.length();
-        var auth = "Authorization: " + Http.AUTH;
+        var auth = "Cookie: " + cookie();
         var heads = List.of(
                 List.of("POST /api/scan HTTP/1.1", auth, multipart, "Content-Type: text/plain", length),
                 List.of("POST /api/scan HTTP/1.1", auth, "Content-Type: text/plain", multipart, length),
@@ -637,7 +641,7 @@ class ApiHttpTest {
     void tomcatRefusesARepeatedHostOrContentLength() {
         var multipart = "Content-Type: multipart/form-data; boundary=x";
         var length = "Content-Length: " + TEXT_FORM.length();
-        var auth = "Authorization: " + Http.AUTH;
+        var auth = "Cookie: " + cookie();
         var raw = raw();
         var heads = List.of(
                 List.of("POST /api/scan HTTP/1.1", raw.host(), "Host: other.example", auth, multipart, length),

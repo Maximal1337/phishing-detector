@@ -8,7 +8,6 @@ import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.nio.channels.UnresolvedAddressException;
 import java.time.Duration;
-import java.util.ArrayList;
 
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -133,8 +132,8 @@ public final class DetectorClient {
         throw failure(answer);
     }
 
-    /** GET /internal/v1/version. */
-    public RulesVersionTracker.Version version(String requestId) {
+    /** The rules_version of GET /internal/v1/version. */
+    public String version(String requestId) {
         Answer answer;
         try {
             answer = quickClient.get().uri("/internal/v1/version").headers(h -> requestIdHeader(h, requestId))
@@ -143,11 +142,8 @@ public final class DetectorClient {
         } catch (ResourceAccessException failed) {
             throw unavailable(failed);
         }
-        if (answer.status() == 200 && answer.body().path("rules_version").isString()
-                && answer.body().path("trusted_signals").isArray()) {
-            var signals = new ArrayList<String>();
-            answer.body().path("trusted_signals").forEach(s -> signals.add(s.asString()));
-            return new RulesVersionTracker.Version(answer.body().path("rules_version").stringValue(), signals);
+        if (answer.status() == 200 && answer.body().path("rules_version").isString()) {
+            return answer.body().path("rules_version").stringValue();
         }
         throw failure(answer);
     }

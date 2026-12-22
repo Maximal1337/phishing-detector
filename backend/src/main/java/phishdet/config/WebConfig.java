@@ -17,15 +17,15 @@ import phishdet.web.RequestSizeLimitFilter;
  * <ol>
  * <li>RequestContextFilter: security headers, request id, a repeated Content-Type refused, the request log line.</li>
  * <li>OriginCheckFilter: cross-site writes get 403.</li>
- * <li>Spring Security's chain (order -100, Spring Boot's default): /healthz open, Basic auth for everything else.</li>
+ * <li>Spring Security's chain (order -100, Spring Boot's default): who signed in, and what they may do.</li>
  * <li>RequestSizeLimitFilter, on POST /api/scan only: 413 from the Content-Length, after auth, so 401 comes first.</li>
  * </ol>
  * No filter reads a body before auth: Spring's FormContentFilter and Spring's multipart parsing are off
- * (application.yml). Only ScanController reads a body, as only Flask's scan view does, and it reads bytes; the one
+ * (application.yml). Only ScanController (forms) and JsonBody (JSON) read a body, and both read bytes; the one
  * parameter the API reads (limit) comes from the raw query string, read as Werkzeug reads it, never through
- * getParameter. So no request character encoding matters: the form parsers decode as Werkzeug does, whatever charset
- * the request names. (Spring Boot still registers its own UTF-8 CharacterEncodingFilter before these; nothing depends
- * on it, and every test passes without it.)
+ * getParameter. So no request character encoding matters: the form parsers decode as Werkzeug does and JSON is UTF-8,
+ * whatever charset the request names. (Spring Boot still registers its own UTF-8 CharacterEncodingFilter before these;
+ * nothing depends on it, and every test passes without it.)
  */
 @Configuration
 @Profile("!migrate & !first-admin")

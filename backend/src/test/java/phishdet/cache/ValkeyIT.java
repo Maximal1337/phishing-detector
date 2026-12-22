@@ -15,13 +15,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import phishdet.account.Account;
+import phishdet.account.Role;
 import phishdet.detector.DetectorClient;
-import phishdet.history.MemoryScanStore;
-import phishdet.history.ReputationHistory;
 import phishdet.log.EventLog;
 import phishdet.scan.ScanService;
 import phishdet.testing.Emails;
 import phishdet.testing.FakeDetector;
+import phishdet.testing.MemoryScanStore;
 import redis.clients.jedis.RedisClient;
 
 /** JedisCache against compose's Valkey (TEST_CACHE_URL): keys, values and TTLs as redis-py writes them, and the timeouts. */
@@ -56,21 +57,11 @@ class ValkeyIT {
 
     @Test
     void valuesAndUnicodeKeysAreUtf8OnTheWire() {
-        var key = prefix + "flag:rv:bücher.example";
+        var key = prefix + "static:bücher";
         cache.set(key, "[\"" + "a".repeat(64) + "\"]", 60);
         assertThat(raw.get(key.getBytes(StandardCharsets.UTF_8))).isEqualTo(("[\"" + "a".repeat(64) + "\"]").getBytes(StandardCharsets.UTF_8));
         assertThat(cache.get(key)).isEqualTo("[\"" + "a".repeat(64) + "\"]");
         assertThat(cache.get(prefix + "missing")).isNull();
-    }
-
-    @Test
-    void entriesWrittenByRedisPyAreRead() {
-        // json.dumps(...) as redis-py stores it: ASCII only (\\u escapes), ", " and ": " separators.
-        var mark = "[\"" + "b".repeat(64) + "\", \"" + "c".repeat(64) + "\"]";
-        raw.set(prefix + "flag:rv:bücher.example", mark); // the key's bytes as redis-py encodes a str: UTF-8
-        var history = new ReputationHistory(new MemoryScanStore(List::of), new PrefixedCache(cache, prefix), "rv",
-                e -> { throw e; });
-        assertThat(history.countTrustedFlags("bücher.example", "a".repeat(64))).isEqualTo(2);
     }
 
     @Test
@@ -80,18 +71,17 @@ class ValkeyIT {
     }
 
     @Test
-    void theScanWritesTheStaticEntryForAnHourAndTheMarkForAWeek() throws IOException {
+    void theScanWritesOneEntryOfItsOrganisationForAnHour() throws IOException {
         try (var detector = new FakeDetector(); var log = EventLog.capture()) {
-            var store = new MemoryScanStore(() -> FakeDetector.TRUSTED);
-            var service = new ScanService(new DetectorClient(detector.url()), store, new PrefixedCache(cache, prefix));
+            var anna = new Account("sub-anna", "acme", "anna", Role.ANALYST);
+            var service = new ScanService(new DetectorClient(detector.url()), new MemoryScanStore(), new PrefixedCache(cache, prefix));
             var mail = Emails.shop("flag", 7);
-            service.scan(mail, "rid");
-            var staticKey = prefix + "static:aaaaaaaaaaaa:" + ScanService.sha256Hex(mail);
-            var flagKey = prefix + "flag:aaaaaaaaaaaa:" + Emails.SHOP;
+            service.scan(anna, mail, "rid");
+            var staticKey = prefix + "static:acme:aaaaaaaaaaaa:" + ScanService.sha256Hex(mail);
             assertThat(raw.ttl(staticKey)).isBetween(ScanService.STATIC_TTL_SECONDS - 5, ScanService.STATIC_TTL_SECONDS);
-            assertThat(raw.ttl(flagKey)).isBetween(ReputationHistory.FLAG_TTL_SECONDS - 5, ReputationHistory.FLAG_TTL_SECONDS);
+            assertThat(raw.keys(prefix + "*")).containsExactly(staticKey); // and nothing about the domain
             raw.expire(staticKey, 100); // a hit that wrote the entry again would put the TTL back to an hour
-            assertThat(service.scan(mail, "rid").cached()).isTrue();
+            assertThat(service.scan(anna, mail, "rid").cached()).isTrue();
             assertThat(raw.ttl(staticKey)).isBetween(1L, 100L); // a hit never refreshes the TTL
             assertThat(log.events("cache_failed")).isEmpty();
         }

@@ -8,7 +8,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,14 +18,15 @@ import tools.jackson.databind.json.JsonMapper;
 /** Requests to the API on a real port, as the contract suite sends them (one connection each, HTTP/1.1). */
 public final class Http {
 
-    public static final String USER = "reviewer";
-    public static final String PASSWORD = "correct horse";
-    public static final String AUTH = basic(USER, PASSWORD);
-
     public record Response(int status, Map<String, List<String>> headers, byte[] body) {
         public String header(String name) {
             return headers.entrySet().stream().filter(e -> e.getKey().equalsIgnoreCase(name)).findFirst()
                     .map(e -> e.getValue().getFirst()).orElse(null);
+        }
+
+        public List<String> all(String name) {
+            return headers.entrySet().stream().filter(e -> e.getKey().equalsIgnoreCase(name))
+                    .flatMap(e -> e.getValue().stream()).toList();
         }
 
         public JsonNode json() {
@@ -45,13 +45,12 @@ public final class Http {
     private final HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(5)).build();
     private final String base;
+    private final String cookie;
 
-    public Http(int port) {
+    /** {@code cookie} is the Cookie header of the calls that don't give their own headers. */
+    public Http(int port, String cookie) {
         this.base = "http://127.0.0.1:" + port;
-    }
-
-    public static String basic(String user, String password) {
-        return "Basic " + Base64.getEncoder().encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
+        this.cookie = cookie;
     }
 
     public Response send(String method, String path, byte[] body, Map<String, String> headers) {
@@ -70,7 +69,7 @@ public final class Http {
     }
 
     public Response get(String path) {
-        return send("GET", path, null, Map.of("Authorization", AUTH));
+        return send("GET", path, null, Map.of("Cookie", cookie));
     }
 
     public Response get(String path, Map<String, String> headers) {
@@ -79,7 +78,7 @@ public final class Http {
 
     public Response post(String path, byte[] body, String contentType, Map<String, String> extra) {
         var headers = new LinkedHashMap<String, String>();
-        headers.put("Authorization", AUTH);
+        headers.put("Cookie", cookie);
         headers.put("Content-Type", contentType);
         headers.putAll(extra);
         return send("POST", path, body, headers);

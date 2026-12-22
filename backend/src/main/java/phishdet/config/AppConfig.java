@@ -13,10 +13,8 @@ import phishdet.cache.Cache;
 import phishdet.cache.JedisCache;
 import phishdet.cache.NoCache;
 import phishdet.detector.DetectorClient;
-import phishdet.history.MemoryScanStore;
 import phishdet.history.PostgresScanStore;
 import phishdet.history.ScanStore;
-import phishdet.log.EventLog;
 import phishdet.scan.ScanService;
 
 /**
@@ -32,18 +30,15 @@ public class AppConfig {
         return new DetectorClient(env.get("DETECTOR_URL", "http://detector:8080"));
     }
 
-    /**
-     * PostgreSQL when DB_HOST is set, otherwise memory (lost on restart; logged history_in_memory). The pool is created
-     * here, not by Spring Boot, so it exists only with a database, and it never connects at start: the API starts while
-     * the database is down.
-     */
+    /** Only the scan store uses it. It never connects at start: the API starts while the database is down. */
     @Bean(destroyMethod = "close")
-    ScanStore scanStore(Env env, DetectorClient detector) {
-        if (!env.isSet("DB_HOST")) {
-            EventLog.warn("history_in_memory", "reason", "DB_HOST not set; history is lost on restart");
-            return new MemoryScanStore(() -> detector.tracker().trustedSignals(null));
-        }
-        return new PostgresScanStore(new HikariDataSource(hikari(env)));
+    HikariDataSource pool(Env env) {
+        return new HikariDataSource(hikari(env));
+    }
+
+    @Bean
+    ScanStore scanStore(HikariDataSource pool) {
+        return new PostgresScanStore(pool);
     }
 
     public static HikariConfig hikari(Env env) {
@@ -51,7 +46,7 @@ public class AppConfig {
         config.setPoolName("phishdet-api"); // names the pool's threads and its own log lines
         // Loaded here, at start: an image without the driver fails at once, not at the first scan.
         config.setDriverClassName("org.postgresql.Driver");
-        config.setJdbcUrl(JdbcUrls.postgres(env.get("DB_HOST", ""), env.get("DB_PORT", "5432"), env.get("DB_NAME", "phishdet")));
+        config.setJdbcUrl(JdbcUrls.postgres(env.get("DB_HOST", "db"), env.get("DB_PORT", "5432"), env.get("DB_NAME", "phishdet")));
         config.setUsername(env.get("DB_USER", ""));
         config.setPassword(env.get("DB_PASSWORD", ""));
         // At most 8 connections per instance; Tomcat has 16 threads, and a scan holds one only for its queries.
@@ -63,7 +58,9 @@ public class AppConfig {
         config.setValidationTimeout(Duration.ofSeconds(1).toMillis());
         config.setInitializationFailTimeout(-1); // start without the database
         // No statement runs longer than 3 s; the socket gives up after 5 s (a paused database), the connect after 3 s.
-        config.setConnectionInitSql("SET statement_timeout = '3s'");
+        // Every plan is made for the statement's own values: one plan for all organisations would read a big one's whole
+        // history for the latest rows of a small one.
+        config.setConnectionInitSql("SET statement_timeout = '3s'; SET plan_cache_mode = force_custom_plan");
         config.addDataSourceProperty("connectTimeout", "3");
         config.addDataSourceProperty("socketTimeout", "5");
         config.addDataSourceProperty("sslmode", env.get("DB_SSLMODE", "prefer")); // libpq's default

@@ -1,0 +1,96 @@
+package phishdet.account;
+
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+
+import com.nimbusds.jwt.JWTClaimsSet;
+
+import phishdet.history.ScanStore;
+import phishdet.testing.FakeCognito;
+import phishdet.testing.MemoryScanStore;
+import phishdet.testing.TokenMint;
+
+/**
+ * Sign-in for the HTTP tests: a fake Cognito that records its calls, tokens signed with a key made at run time, their
+ * key set on loopback, and an in-memory history. Import it and add {@link #SETTINGS} to the test's Env.
+ */
+@TestConfiguration
+public class FakeSignIn {
+
+    public static final TokenMint MINT = new TokenMint();
+    static final String KEY = randomKey();
+    static final SessionCookies COOKIES = new SessionCookies(KEY);
+
+    public static final Map<String, String> SETTINGS = Map.of("COGNITO_REGION", "eu-north-1", "COGNITO_USER_POOL_ID",
+            "eu-north-1_Test", "COGNITO_CLIENT_ID", TokenMint.CLIENT, "COGNITO_ISSUER", TokenMint.ISSUER,
+            "COGNITO_JWKS_URL", MINT.url(), "COGNITO_ENDPOINT", "http://127.0.0.1:9", "COOKIE_KEY", KEY);
+
+    /** While false, a second passes between any two sign-ins, so the limit of 5 starts a second never shows. */
+    static final AtomicBoolean TIME_STANDS_STILL = new AtomicBoolean();
+    private static final AtomicLong NANOS = new AtomicLong();
+
+    @Bean
+    @Primary
+    public FakeCognito fakeCognito() {
+        return new FakeCognito();
+    }
+
+    @Bean
+    @Primary
+    Cognito cognitoWithItsOwnTime(FakeCognito fake) {
+        return new Cognito(fake, "eu-north-1_Test", TokenMint.CLIENT, Duration.ofSeconds(2),
+                () -> TIME_STANDS_STILL.get() ? NANOS.get() : NANOS.addAndGet(1_000_000_000L));
+    }
+
+    @Bean
+    @Primary
+    public ScanStore memoryScanStore() {
+        return new MemoryScanStore();
+    }
+
+    static String randomKey() {
+        var bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getEncoder().encodeToString(bytes);
+    }
+
+    // --- tokens and cookies ---
+
+    /** The claims of an access token of this age: issued so long ago, for 5 minutes. */
+    static JWTClaimsSet.Builder claims(String username, Role role, Duration age) {
+        var issued = Instant.now().minus(age);
+        return TokenMint.claims(issued).claim("username", username)
+                .claim("cognito:groups", List.of(Names.group(username.split("@")[1], role)))
+                .expirationTime(Date.from(issued.plusSeconds(300)));
+    }
+
+    static String token(Consumer<JWTClaimsSet.Builder> change) {
+        var claims = claims("anna@acme", Role.ANALYST, Duration.ZERO);
+        change.accept(claims);
+        return MINT.sign(claims.build());
+    }
+
+    /** The Cookie header of a browser that holds these tokens; a null one is left out. */
+    static String cookie(String access, String refresh) {
+        return (access == null ? "" : SessionCookies.ACCESS + "=" + COOKIES.encrypt(SessionCookies.ACCESS, access))
+                + (access == null || refresh == null ? "" : "; ")
+                + (refresh == null ? "" : SessionCookies.REFRESH + "=" + COOKIES.encrypt(SessionCookies.REFRESH, refresh));
+    }
+
+    /** The Cookie header of a person who has just signed in. */
+    public static String cookieOf(String username, Role role) {
+        return cookie(MINT.sign(claims(username, role, Duration.ZERO).build()), "refresh-token");
+    }
+}

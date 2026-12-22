@@ -29,6 +29,8 @@ spring:
 server:
   # The port the load balancer and compose expect.
   port: 8000
+  # Tomcat's default, written down: the sign-in cookies take up to 6 KB of it (account/SessionCookies).
+  max-http-request-header-size: 8KB
   # Requests in flight complete on SIGTERM (compose stop_grace_period is 30 s).
   shutdown: graceful
   error:

@@ -11,7 +11,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import phishdet.config.Env;
 
-/** Which sign-in settings the image starts with. */
+/** Which settings the image starts with. */
 class StartupGuardTest {
 
     private static final String KEY = "k".repeat(43);
@@ -32,6 +32,18 @@ class StartupGuardTest {
 
     private static void refused(Env env, String about) {
         assertThat(StartupGuard.refusal(env, false)).hasValueSatisfying(reason -> assertThat(reason).contains(about));
+    }
+
+    @Test
+    void theEnvironmentPrintsOnlyItsNames() {
+        assertThat(new Env(Map.of("DB_PASSWORD", "db-secret", "COOKIE_KEY", KEY, "DB_HOST", "10.0.0.5")).toString())
+                .isEqualTo("Env[names=[COOKIE_KEY, DB_HOST, DB_PASSWORD]]");
+    }
+
+    @Test
+    void aSecretsManagerSettingRefusesStart() {
+        refused(env("AUTH_SECRET_ARN", "x"), "AUTH_SECRET_ARN");
+        refused(env("DB_SECRET_ARN", "x"), "DB_SECRET_ARN");
     }
 
     @Test

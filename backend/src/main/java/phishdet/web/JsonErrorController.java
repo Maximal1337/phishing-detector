@@ -19,8 +19,7 @@ import jakarta.servlet.http.HttpServletResponse;
  * body read): JSON like the app's other errors, with the security headers set again in case the container reset them.
  * What Tomcat refuses while it reads the request's head (a repeated Host, for example) never gets here: it has
  * Tomcat's own 400 page. This class replaces Spring Boot's BasicErrorController, which would answer with the
- * exception's details. A request sent to /error itself (not an error dispatch) is 404 like any unknown path, after
- * auth, as on Flask, which has no such route.
+ * exception's details. A request sent to /error itself (not an error dispatch) is 404 like any unknown path.
  */
 @RestController
 public class JsonErrorController implements ErrorController {
@@ -41,6 +40,7 @@ public class JsonErrorController implements ErrorController {
             status = HttpStatus.INTERNAL_SERVER_ERROR;
         }
         var message = switch (status.value()) {
+            case 403 -> "not allowed"; // Spring Security's answer to a signed-in person without the right
             case 404 -> "not found";
             case 405 -> "method not allowed";
             case 413 -> Requests.UPLOAD_TOO_LARGE;

@@ -1,45 +1,57 @@
 package phishdet.config;
 
-import org.springframework.boot.ApplicationArguments;
-import org.springframework.boot.ApplicationRunner;
+import java.io.IOException;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
-import org.springframework.security.authentication.ProviderManager;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
+import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 
-import jakarta.servlet.DispatcherType;
+import jakarta.servlet.Filter;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import phishdet.account.Cognito;
+import phishdet.account.JsonAuthenticationEntryPoint;
+import phishdet.account.SessionCookies;
+import phishdet.account.Sessions;
+import phishdet.account.SignedInFilter;
 import phishdet.log.EventLog;
-import phishdet.security.BasicAuthFilter;
-import phishdet.security.EnvOperatorCredentials;
-import phishdet.security.JsonAuthenticationEntryPoint;
-import phishdet.security.OperatorCredentials;
-import phishdet.security.SharedAccountAuthProvider;
+import phishdet.web.Requests;
 
 /**
- * One stateless filter chain. Only the Basic check is kept; everything Spring Security would
- * add on its own is off: sessions, the request cache, form login, logout, CSRF tokens (there are no cookies) and its
- * header writer (RequestContextFilter sets the four security headers on every response).
+ * Who may do what, in one place. Who somebody is comes from SignedInFilter; everything Spring Security would add on its
+ * own is off: sessions, the request cache, form login, logout and its header writer (RequestContextFilter sets the four
+ * security headers on every response). There are no CSRF tokens: SameSite=Strict cookies, OriginCheckFilter and
+ * JSON-only account calls stop writes from other sites.
  */
 @Configuration
 @Profile("!migrate & !first-admin")
 public class SecurityConfig {
 
     @Bean
-    OperatorCredentials operatorCredentials(Env env) {
-        return new EnvOperatorCredentials(env);
-    }
-
-    @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, OperatorCredentials credentials) throws Exception {
-        var entryPoint = new JsonAuthenticationEntryPoint();
+    SecurityFilterChain securityFilterChain(HttpSecurity http, Env env, ObjectProvider<Cognito> cognito,
+            ObjectProvider<Sessions> sessions, ObjectProvider<SessionCookies> cookies,
+            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errors) throws Exception {
         // Built here, not a bean: a Filter bean would also be registered as a servlet filter outside this chain.
-        var basic = new BasicAuthFilter(credentials, new ProviderManager(new SharedAccountAuthProvider()), entryPoint);
+        Filter signedIn;
+        if (CognitoConfig.isConfigured(env)) {
+            signedIn = new SignedInFilter(cognito.getObject(), sessions.getObject(), cookies.getObject(), errors);
+        } else {
+            EventLog.warn("sign_in_not_configured", "reason", "no COGNITO_* settings: every /api/ path answers 503");
+            signedIn = new NotConfigured();
+        }
         return http
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .securityContext(c -> c.securityContextRepository(new RequestAttributeSecurityContextRepository()))
@@ -50,27 +62,28 @@ public class SecurityConfig {
                 .logout(AbstractHttpConfigurer::disable)
                 .anonymous(AbstractHttpConfigurer::disable)
                 .headers(AbstractHttpConfigurer::disable)
-                .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint))
-                .addFilterAt(basic, BasicAuthenticationFilter.class)
+                .exceptionHandling(e -> e.authenticationEntryPoint(new JsonAuthenticationEntryPoint()))
+                .addFilterAt(signedIn, BasicAuthenticationFilter.class)
                 .authorizeHttpRequests(a -> a
-                        // The error page of a request that already passed (or was refused by) this chain.
-                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/healthz").permitAll() // exact path: /healthz/ still needs auth
-                        .anyRequest().authenticated())
+                        .requestMatchers(HttpMethod.POST, "/api/session").permitAll()
+                        .requestMatchers(HttpMethod.DELETE, "/api/session").permitAll() // sign-out always clears the cookies
+                        .requestMatchers("/api/session/**").authenticated()
+                        .requestMatchers("/api/users/**").hasRole("ADMIN")
+                        .requestMatchers("/api/**").hasRole("EMPLOYEE") // a new endpoint under /api/ is closed by default
+                        .anyRequest().permitAll()) // /healthz and the page's own files: no data
                 .build();
     }
 
-    /** At start: say when auth is off, or when the credentials source already fails. */
-    @Bean
-    ApplicationRunner authStartupCheck(OperatorCredentials credentials) {
-        return (ApplicationArguments args) -> {
-            try {
-                if (credentials.current().isEmpty()) {
-                    EventLog.warn("auth_disabled", "reason", "no Basic auth credentials configured; local use only");
-                }
-            } catch (RuntimeException unavailable) { // checked again on every request, which then fails closed
-                EventLog.error("auth_secret_unavailable", "error", EventLog.errorName(unavailable));
+    /** Without the sign-in settings nobody can be known, so the API is closed: it never runs without sign-in. */
+    private static final class NotConfigured extends OncePerRequestFilter {
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+                throws ServletException, IOException {
+            if (Requests.isApi(Requests.path(request))) {
+                Requests.writeError(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "sign-in is not configured");
+            } else {
+                chain.doFilter(request, response);
             }
-        };
+        }
     }
 }

@@ -1,43 +1,28 @@
 package phishdet.detector;
 
-import java.util.List;
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import phishdet.log.EventLog;
 
 /**
- * The detector's rules_version and trusted signal ids, as the API last saw them. They are fetched lazily from
+ * The detector's rules_version, as the API last saw it. It is fetched when first needed, from
  * {@code /internal/v1/version}, never at start-up, so /healthz works without the detector; every detector answer
- * updates the version, and a change is logged {@code rules_version_changed}.
+ * updates it, and a change is logged {@code rules_version_changed}.
  */
 public final class RulesVersionTracker {
 
-    /** What /internal/v1/version answers. */
-    public record Version(String rulesVersion, List<String> trustedSignals) {
-        public Version {
-            trustedSignals = List.copyOf(trustedSignals);
-        }
-    }
-
-    private final Function<String, Version> fetch;
+    private final UnaryOperator<String> fetch;
     private volatile String rulesVersion;
-    private volatile List<String> trustedSignals;
 
-    /** {@code fetch} asks the detector for its version, with the given request id. */
-    public RulesVersionTracker(Function<String, Version> fetch) {
+    /** {@code fetch} asks the detector for its rules version, with the given request id. */
+    public RulesVersionTracker(UnaryOperator<String> fetch) {
         this.fetch = fetch;
     }
 
     /** The current rules version, fetched first if it was never seen. */
     public String current(String requestId) {
         var known = rulesVersion;
-        return known != null ? known : refresh(requestId).rulesVersion();
-    }
-
-    /** A trusted flag (the poisoning rule) needs one of these ids, but that alone is not enough. From the detector. */
-    public List<String> trustedSignals(String requestId) {
-        var known = trustedSignals;
-        return known != null ? known : refresh(requestId).trustedSignals();
+        return known != null ? known : refresh(requestId);
     }
 
     /** The rules version seen if any, without asking the detector (the tests). */
@@ -45,16 +30,11 @@ public final class RulesVersionTracker {
         return rulesVersion;
     }
 
-    private synchronized Version refresh(String requestId) {
-        var knownVersion = rulesVersion;
-        var knownSignals = trustedSignals;
-        if (knownVersion != null && knownSignals != null) { // another scan fetched both while this one waited
-            return new Version(knownVersion, knownSignals);
+    private synchronized String refresh(String requestId) {
+        if (rulesVersion == null) { // otherwise another scan fetched it while this one waited
+            observe(fetch.apply(requestId));
         }
-        var version = fetch.apply(requestId);
-        observe(version.rulesVersion());
-        trustedSignals = version.trustedSignals();
-        return version;
+        return rulesVersion;
     }
 
     /** Called with the rules_version of every detector answer. */
@@ -65,7 +45,6 @@ public final class RulesVersionTracker {
         }
         if (old != null) {
             EventLog.info("rules_version_changed", "old", old, "new", seen);
-            trustedSignals = null; // asked again when next needed: another version may trust other signals
         }
         rulesVersion = seen;
     }

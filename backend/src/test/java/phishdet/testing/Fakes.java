@@ -4,8 +4,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import phishdet.account.Account;
 import phishdet.cache.Cache;
-import phishdet.history.MemoryScanStore;
 import phishdet.history.ScanStore;
 
 /** Fakes of the store and the cache, for the Java pipeline. */
@@ -56,7 +56,7 @@ public final class Fakes {
 
     /** BrokenHistory: a memory store whose reads or writes fail with a message naming a host, which must not be logged. */
     public static final class BrokenStore implements ScanStore {
-        public final MemoryScanStore delegate = new MemoryScanStore(() -> FakeDetector.TRUSTED);
+        public final MemoryScanStore delegate = new MemoryScanStore();
         public volatile boolean failRead;
         public volatile boolean failWrite;
         public int inserted;
@@ -67,28 +67,28 @@ public final class Fakes {
         }
 
         @Override
-        public List<String> trustedFlagShas(String senderDomain, String excludeSha256, int limit) {
+        public List<String> trustedFlagShas(Account person, String senderDomain, String excludeSha256, int limit) {
             if (failRead) {
                 throw new IllegalStateException("database at 10.0.0.5 refused");
             }
-            return delegate.trustedFlagShas(senderDomain, excludeSha256, limit);
+            return delegate.trustedFlagShas(person, senderDomain, excludeSha256, limit);
         }
 
         @Override
-        public boolean insert(ScanRow row) {
+        public void insert(Account person, ScanRow row) {
             if (failWrite) {
                 throw new IllegalStateException("database at 10.0.0.5 refused");
             }
             inserted++;
-            return delegate.insert(row);
+            delegate.insert(person, row);
         }
 
         @Override
-        public List<StoredScan> latest(int limit) {
+        public List<StoredScan> latest(Account person, int limit) {
             if (failRead) {
                 throw new IllegalStateException("database at 10.0.0.5 refused");
             }
-            return delegate.latest(limit);
+            return delegate.latest(person, limit);
         }
     }
 }

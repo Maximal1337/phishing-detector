@@ -6,13 +6,13 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 
+import phishdet.account.Account;
 import phishdet.cache.Cache;
 import phishdet.cache.Cache.CacheDecodeException;
 import phishdet.cache.OneScanCache;
 import phishdet.detector.DetectorClient;
 import phishdet.detector.DetectorClient.HistoryFact;
 import phishdet.detector.DetectorException;
-import phishdet.history.ReputationHistory;
 import phishdet.history.ScanStore;
 import phishdet.history.ScanStore.ScanRow;
 import phishdet.history.ScanStore.Signal;
@@ -23,13 +23,14 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * One scan, step by step, as POST /api/scan does it. It has no HTTP types, so a queue consumer can call it in a later
- * phase.
+ * One scan, step by step, as POST /api/scan does it, for the signed-in person. It has no HTTP types, so a queue
+ * consumer can call it in a later phase.
  *
  * <p>The cache holds only what depends on the email itself; the history check and the score are computed on every
- * request, so a later flag on the sender always shows. After the first cache failure in a scan the rest of that scan's
- * cache calls are skipped (OneScanCache). With a cache that works, the verdicts are the same with and without Valkey
- * (ScanServiceTest, and the differential run against contract_tests/oracle.py).
+ * request, so a later flag on the sender always shows. Its keys name the organisation, so nobody can tell from
+ * {@code cached} that another organisation got the same email. After the first cache failure in a scan the rest of
+ * that scan's cache calls are skipped (OneScanCache). With a cache that works, the verdicts are the same with and
+ * without Valkey (ScanServiceTest, and the differential run against contract_tests/oracle.py).
  */
 public final class ScanService {
 
@@ -68,11 +69,11 @@ public final class ScanService {
      * @throws DetectorException.AnalysisFailed public 500
      * @throws ShaMismatch public 500
      */
-    public Outcome scan(byte[] raw, String requestId) {
-        var cache = new OneScanCache(this.cache); // a cache that is down costs one timeout per scan, not five
+    public Outcome scan(Account person, byte[] raw, String requestId) {
+        var cache = new OneScanCache(this.cache); // a cache that is down costs one timeout per scan, not two
         var sha256 = sha256Hex(raw); // the same id the detector reports
         var rulesVersion = detector.tracker().current(requestId); // part of every cache key
-        var staticPart = readStatic(cache, staticKey(rulesVersion, sha256), requestId);
+        var staticPart = readStatic(cache, staticKey(person.org(), rulesVersion, sha256), requestId);
         boolean cached = staticPart != null;
         for (int attempt = 0;; attempt++) {
             if (staticPart == null) {
@@ -83,8 +84,7 @@ public final class ScanService {
                     throw new ShaMismatch();
                 }
             }
-            var reputation = new ReputationHistory(store, cache, rulesVersion, error -> cacheFailed(error, requestId));
-            var fact = historyFact(staticPart, reputation, requestId);
+            var fact = historyFact(person, staticPart, requestId);
             ObjectNode result;
             try {
                 result = detector.verdict(rulesVersion, staticPart, fact, requestId);
@@ -105,23 +105,22 @@ public final class ScanService {
                 cached = false;
                 continue;
             }
-            return finish(cache, result, staticPart, cached, rulesVersion, sha256, reputation, requestId);
+            return finish(person, cache, result, staticPart, cached, rulesVersion, sha256, requestId);
         }
     }
 
-    private Outcome finish(Cache cache, ObjectNode result, ObjectNode staticPart, boolean cached, String rulesVersion,
-            String sha256, ReputationHistory reputation, String requestId) {
+    private Outcome finish(Account person, Cache cache, ObjectNode result, ObjectNode staticPart, boolean cached,
+            String rulesVersion, String sha256, String requestId) {
         if (!cached && !"unavailable".equals(result.path("history_status").stringValue(null))) {
             try { // nothing from an outage is kept; a hit never refreshes the TTL
-                cache.set(staticKey(rulesVersion, sha256), JSON.writeValueAsString(staticPart), STATIC_TTL_SECONDS);
+                cache.set(staticKey(person.org(), rulesVersion, sha256), JSON.writeValueAsString(staticPart), STATIC_TTL_SECONDS);
             } catch (RuntimeException error) {
                 cacheFailed(error, requestId);
             }
         }
         var row = row(result);
         try {
-            boolean trusted = store.insert(row);
-            reputation.remember(row, trusted); // only after the commit, so a mark never runs ahead of the database
+            store.insert(person, row);
         } catch (RuntimeException error) { // the scan result still goes back to the user
             EventLog.warn("history_write_failed", "error", EventLog.errorName(error), "request_id", requestId);
         }
@@ -130,15 +129,15 @@ public final class ScanService {
     }
 
     /** The history fact for the verdict: only an email with a sender domain is checked, as finish() does. */
-    private HistoryFact historyFact(ObjectNode staticPart, ReputationHistory reputation, String requestId) {
+    private HistoryFact historyFact(Account person, ObjectNode staticPart, String requestId) {
         var domain = staticPart.path("sender_domain");
         if (!"email".equals(staticPart.path("input_type").stringValue(null)) || !domain.isString()
                 || domain.stringValue().isEmpty()) {
             return HistoryFact.skipped();
         }
         try {
-            return HistoryFact.ok(reputation.countTrustedFlags(domain.stringValue(),
-                    staticPart.path("email_sha256").stringValue(null)));
+            return HistoryFact.ok(store.trustedFlagShas(person, domain.stringValue(),
+                    staticPart.path("email_sha256").stringValue(null), ScanStore.FLAG_SHAS).size());
         } catch (RuntimeException error) { // the verdict then reports the history unavailable and stays cautious
             EventLog.warn("history_read_failed", "error", EventLog.errorName(error), "request_id", requestId);
             return HistoryFact.unavailable();
@@ -156,7 +155,7 @@ public final class ScanService {
                 return null;
             }
             JsonNode entry = JSON.readTree(value);
-            if (ReputationHistory.isFalsy(entry)) { // Python: "if data := cache.get(...)"
+            if (isFalsy(entry)) { // Python: "if data := cache.get(...)"
                 return null;
             }
             if (entry instanceof ObjectNode staticPart && readable(staticPart)) {
@@ -169,6 +168,14 @@ public final class ScanService {
             cacheFailed(error, requestId);
         }
         return null;
+    }
+
+    /** Python's truthiness of a parsed JSON value: null, false, 0, "", [] and {} are false. */
+    static boolean isFalsy(JsonNode node) {
+        return node.isNull() || (node.isBoolean() && !node.booleanValue())
+                || (node.isNumber() && node.asDouble() == 0.0)
+                || (node.isString() && node.stringValue().isEmpty())
+                || (node.isContainer() && node.isEmpty());
     }
 
     /** What StaticAnalysis.from_dict needs: the five keys, findings with id, reason and evidence, iterable notes. */
@@ -211,8 +218,9 @@ public final class ScanService {
         EventLog.warn(event, "error", EventLog.errorName(error), "request_id", requestId);
     }
 
-    static String staticKey(String rulesVersion, String sha256) {
-        return "static:" + rulesVersion + ":" + sha256;
+    /** An organisation's name holds no ':', so keys of two organisations can't be the same. */
+    static String staticKey(String org, String rulesVersion, String sha256) {
+        return "static:" + org + ":" + rulesVersion + ":" + sha256;
     }
 
     public static String sha256Hex(byte[] raw) {

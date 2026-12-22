@@ -67,11 +67,13 @@ public final class RequestContextFilter extends OncePerRequestFilter {
                         "path", path,
                         "status", status,
                         "duration_ms", Math.round((System.nanoTime() - started) / 100_000.0) / 10.0));
-                if (request.getAttribute(Requests.LOG_FIELDS) instanceof Map<?, ?> extra) {
-                    extra.forEach((name, value) -> {
-                        fields.add(name);
-                        fields.add(value);
-                    });
+                for (var attribute : List.of(Requests.SIGNED_IN, Requests.LOG_FIELDS)) {
+                    if (request.getAttribute(attribute) instanceof Map<?, ?> extra) {
+                        extra.forEach((name, value) -> {
+                            fields.add(name);
+                            fields.add(value);
+                        });
+                    }
                 }
                 EventLog.info("request", fields.toArray());
             }
