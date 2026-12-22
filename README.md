@@ -294,8 +294,8 @@ What a client notices, each pinned by the contract suite (`contract_tests/test_c
   connection closed.
 - **Who may call what.** An unknown path under `/api/` answers 401 to a stranger, like a known one, and 404 to somebody
   signed in. A 401 clears the cookies; a 503 of the sign-in service keeps them.
-- **JSON calls** take only `Content-Type: application/json` (else 415), at most 4,096 bytes (else 413), and exactly the
-  fields above, all strings (else 400).
+- **JSON calls** take only `Content-Type: application/json` (else 415), at most 4,096 bytes (else 413), and the fields
+  above as strings (else 400). Other fields are ignored.
 - **Request ids.** `X-Request-Id` is echoed only if it matches `^[A-Za-z0-9._-]{1,64}$`; otherwise a new 32-hex id
   replaces it.
 - **Cross-site writes.** A POST, PUT, PATCH or DELETE with `Sec-Fetch-Site: cross-site` or `same-site`, or with an
