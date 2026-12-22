@@ -78,7 +78,7 @@ class FirstAdminTest {
     void aRunThatBrokeOffBeforeTheGroupIsFinished() {
         fake.on("AdminCreateUser", FakeCognito.error(UsernameExistsException.builder(), "x", UsernameExistsException.class));
         fake.on("AdminListGroupsForUser", FakeCognito.groups("globex:admin"));
-        assertThat(run(ORG).last()).containsEntry("event", "organisation_ready").containsEntry("admin_created", true);
+        assertThat(run(ORG).last()).containsEntry("event", "organisation_ready").containsEntry("admin_created", false);
         assertThat(fake.operations()).contains("AdminAddUserToGroup").doesNotContain("AdminSetUserPassword");
     }
 
@@ -112,6 +112,14 @@ class FirstAdminTest {
         assertThat(result.exitCode()).isEqualTo(1);
         assertThat(result.last()).containsEntry("reason", "pool_tier");
         assertThat(fake.operations()).containsExactly("SetUserPoolSessionConfiguration");
+    }
+
+    @Test
+    void aPasswordThatCognitoItselfRefusesIsNoOutage() {
+        fake.on("AdminCreateUser", FakeCognito.error(InvalidPasswordException.builder(), "x", InvalidPasswordException.class));
+        var result = run(ORG);
+        assertThat(result.exitCode()).isEqualTo(1);
+        assertThat(result.last()).containsEntry("event", "organisation_refused").containsEntry("reason", "bad_password");
     }
 
     @Test

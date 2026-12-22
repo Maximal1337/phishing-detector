@@ -45,6 +45,9 @@ public final class StartupGuard {
         if (!firstAdmin && !COOKIE_KEY.matcher(env.get("COOKIE_KEY", "")).matches()) {
             return Optional.of("COOKIE_KEY must be at least 43 characters, only letters, digits and + / = _ -");
         }
+        if (!env.get("COGNITO_USER_POOL_ID", "").startsWith(env.get("COGNITO_REGION", "") + "_")) {
+            return Optional.of("COGNITO_USER_POOL_ID must start with COGNITO_REGION and _");
+        }
         if (!env.get("COGNITO_ISSUER", "").endsWith("/" + env.get("COGNITO_USER_POOL_ID", ""))) {
             return Optional.of("COGNITO_ISSUER must end with / and COGNITO_USER_POOL_ID");
         }

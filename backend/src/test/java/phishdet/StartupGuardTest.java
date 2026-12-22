@@ -73,14 +73,19 @@ class StartupGuardTest {
     @Test
     void theAddressesFitThePool() {
         refused(env("COGNITO_ISSUER", "https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_Other"), "COGNITO_ISSUER");
+        refused(env("COGNITO_ISSUER", "https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_Test/"), "COGNITO_ISSUER");
+        refused(env("COGNITO_REGION", "us-east-1"), "COGNITO_REGION");
         refused(env("COGNITO_JWKS_URL", "http://cognito:5000/keys"), "https");
+        assertThat(StartupGuard.refusal(env("COGNITO_JWKS_URL", "http://cognito:5000/keys"), true)).as("the job too").isPresent();
         assertThat(StartupGuard.refusal(env("COGNITO_JWKS_URL", "http://cognito:5000/keys", "COGNITO_ENDPOINT",
                 "http://cognito:5000"), false)).isEmpty();
     }
 
     @Test
     void theStandInIsNeverUsedOnEcs() {
-        refused(env("COGNITO_ENDPOINT", "http://cognito:5000", "ECS_CONTAINER_METADATA_URI_V4", "http://169.254.170.2/v4/x"), "ECS");
+        var standIn = env("COGNITO_ENDPOINT", "http://cognito:5000", "ECS_CONTAINER_METADATA_URI_V4", "http://169.254.170.2/v4/x");
+        refused(standIn, "ECS");
+        assertThat(StartupGuard.refusal(standIn, true)).as("the job too").isPresent();
         assertThat(StartupGuard.refusal(env("ECS_CONTAINER_METADATA_URI_V4", "http://169.254.170.2/v4/x"), false)).isEmpty();
     }
 

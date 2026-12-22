@@ -69,10 +69,11 @@ public final class FirstAdmin implements ApplicationRunner, ExitCodeGenerator {
             }
         }
         var admin = new Names.Person(env.get("ORG_ADMIN", ""), org).toString();
-        boolean ready;
+        boolean created = false;
+        boolean ready = false;
         try {
             calls.createUser(admin, env.get("ORG_ADMIN_PASSWORD", ""));
-            ready = false;
+            created = true;
         } catch (Taken exists) { // with a group of this organisation it is complete; without one, a run broke off here
             ready = calls.groupsOf(admin).stream().map(Names::roleGroup)
                     .anyMatch(group -> group.isPresent() && group.get().org().equals(org));
@@ -80,7 +81,7 @@ public final class FirstAdmin implements ApplicationRunner, ExitCodeGenerator {
         if (!ready) {
             calls.addToGroup(admin, Names.group(org, Role.ADMIN));
         }
-        EventLog.info("organisation_ready", "org", org, "groups_created", groups, "admin_created", !ready);
+        EventLog.info("organisation_ready", "org", org, "groups_created", groups, "admin_created", created);
     }
 
     /** Which setting is wrong, by the rule's name; never its value. */
