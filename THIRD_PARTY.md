@@ -1,7 +1,7 @@
 # Third-party code in this repository
 
 Code that was copied or ported into this repository from another project, with its licence. Dependencies that are
-only installed (the Python, npm and Gradle packages in the lock files) are not listed here: each ships its own
+only installed (the Python, npm and Gradle packages in the lock files) are not listed here: each has its own
 licence. The API image carries a copy of this file next to the jar, at `/app/THIRD_PARTY.md`.
 
 ## Werkzeug 3.1.9 (BSD-3-Clause)

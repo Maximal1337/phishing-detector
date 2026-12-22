@@ -68,10 +68,10 @@ tasks.test {
     useJUnitPlatform { excludeTags("integration") }
 }
 
-// Integration tests: only those, against TEST_DATABASE_URL and TEST_CACHE_URL (compose.test.yml, service java-tests).
-// They fail, never skip, when the variables are missing, so a run reports 0 skipped.
+// Integration tests: only those, against TEST_DATABASE_URL, TEST_CACHE_URL and the stand-in for Cognito, COGNITO_*
+// (compose.test.yml, service java-tests). They fail, never skip, when the variables are missing, so a run reports 0 skipped.
 val integrationTest by tasks.registering(Test::class) {
-    description = "Runs the tests against compose's PostgreSQL and Valkey."
+    description = "Runs the tests against compose's PostgreSQL, Valkey and stand-in for Cognito."
     group = "verification"
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
