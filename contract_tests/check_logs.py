@@ -120,7 +120,7 @@ def check(lines, name: str, phase: str | None = None, events_file: str | None = 
     if not events:
         problems.append("no log lines")
     for problem in problems:
-        print(f"  {problem}")
+        print(f"::error title=check_logs.py on {name}::{problem}")  # GitHub shows such a line on the run's page
     return not problems
 
 
