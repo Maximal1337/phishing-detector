@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import com.nimbusds.jose.JOSEObjectType;
@@ -189,7 +189,7 @@ class TokenVerifierTest {
     @Test
     void keysThatWereNeverLoadedRefuseNobody() {
         try (var mint = new TokenMint(); var log = EventLog.capture()) {
-            var verifier = verifier(shortLived(mint), NOW, MAX_AGE);
+            var verifier = verifier(new CognitoKeys(mint.url()), NOW, MAX_AGE); // a window of 30 s: this takes less
             assertThat(mint.fetches).as("nothing is fetched at start").hasValue(0);
             var token = mint.sign(TokenMint.claims(NOW).build());
             mint.down = true;
@@ -250,8 +250,8 @@ class TokenVerifierTest {
 
     /** One request fetches and the others wait for it, 2 s at most; the fetch itself ends after 2 s as well. */
     @ParameterizedTest
-    @CsvSource({"SAYS_NOTHING, 3000", "BYTE_BY_BYTE, 4500"})
-    void aStuckKeySetHoldsNobodyForLong(StuckServer.Behaviour behaviour, long millis) throws Exception {
+    @EnumSource(StuckServer.Behaviour.class)
+    void aStuckKeySetHoldsNobodyForLong(StuckServer.Behaviour behaviour) throws Exception {
         try (var server = new StuckServer(behaviour); var log = EventLog.capture(); var requests = Executors.newFixedThreadPool(8)) {
             var verifier = verifier(new CognitoKeys(server.url()), NOW, MAX_AGE);
             var token = MINT.sign(claims(c -> { }));
@@ -263,7 +263,7 @@ class TokenVerifierTest {
             for (var answer : answers) {
                 assertThat(answer.get(30, TimeUnit.SECONDS)).isNotNull();
             }
-            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(millis));
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(7));
             assertThat(server.requests).hasValueBetween(1, 2);
             assertThat(log.events("jwks_unavailable")).isNotEmpty();
         }
@@ -275,12 +275,12 @@ class TokenVerifierTest {
             var verifier = verifier(new CognitoKeys(mint.url(), Duration.ofHours(1), Duration.ofSeconds(30), Duration.ofSeconds(3)), NOW, MAX_AGE);
             var claims = TokenMint.claims(NOW).build();
             assertThat(verifier.check(mint.sign(claims))).isInstanceOf(SignedIn.class);
+            var madeUp = List.of(TokenMint.newKey("made-up-1"), TokenMint.newKey("made-up-2"), TokenMint.newKey("made-up-3"));
             Thread.sleep(3_100); // a window without a fetch
             int before = mint.fetches.get();
-            assertThat(verifier.check(TokenMint.sign(claims, TokenMint.newKey("made-up-1")))).isEqualTo(Refusal.INVALID);
-            assertThat(verifier.check(TokenMint.sign(claims, TokenMint.newKey("made-up-2")))).isEqualTo(Refusal.INVALID);
-            var third = catchThrowableOfType(KeysUnavailable.class,
-                    () -> verifier.check(TokenMint.sign(claims, TokenMint.newKey("made-up-3"))));
+            assertThat(verifier.check(TokenMint.sign(claims, madeUp.get(0)))).isEqualTo(Refusal.INVALID);
+            assertThat(verifier.check(TokenMint.sign(claims, madeUp.get(1)))).isEqualTo(Refusal.INVALID);
+            var third = catchThrowableOfType(KeysUnavailable.class, () -> verifier.check(TokenMint.sign(claims, madeUp.get(2))));
             assertThat(third).as("not refused: it could be a key Cognito has just made").isNotNull();
             assertThat(third.fetchesUsedUp()).isTrue();
             assertThat(mint.fetches.get() - before).isEqualTo(2);

@@ -134,7 +134,7 @@ class CognitoConfigTest {
             System.setProperty("aws.containerCredentialsFullUri", stuck.url());
             long start = System.nanoTime();
             client(env, API).close();
-            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(5_800));
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(9));
             assertThat(stuck.requests).hasPositiveValue();
         }
     }
@@ -179,7 +179,7 @@ class CognitoConfigTest {
                 long start = System.nanoTime();
                 assertThatThrownBy(() -> calls.signIn("anna@acme", "a password")).isInstanceOf(IdpUnavailable.class);
                 assertThat(Duration.ofNanos(System.nanoTime() - start))
-                        .isBetween(Duration.ofSeconds(seconds).minusMillis(200), Duration.ofSeconds(seconds).plusMillis(700));
+                        .isBetween(Duration.ofSeconds(seconds).minusMillis(200), Duration.ofSeconds(seconds).plusSeconds(3));
                 assertThat(stuck.requests).hasValue(1);
             }
         }

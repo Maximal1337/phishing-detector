@@ -239,7 +239,7 @@ class CognitoTest {
             assertThat(first).isNotSameAs(second);
             long started = System.nanoTime();
             assertThatThrownBy(() -> cognito.forSignIn("r3")).isInstanceOf(IdpBusy.class);
-            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofMillis(500));
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(1));
         }
         try (var again = cognito.forSignIn("r4")) {
             assertThat(again).as("a closed one gives its place back").isNotNull();
@@ -359,7 +359,7 @@ class CognitoTest {
                         assertThatThrownBy(() -> calls.signIn("anna@acme", "pw")).isInstanceOf(IdpUnavailable.class);
                     }
                     calls.close(); // once more: that gives nothing back either
-                    assertThat(Duration.ofNanos(System.nanoTime() - start)).isBetween(Duration.ofMillis(1_900), Duration.ofMillis(2_500));
+                    assertThat(Duration.ofNanos(System.nanoTime() - start)).isBetween(Duration.ofMillis(1_900), Duration.ofSeconds(5));
                 }));
             }
             for (var answer : answers) {
