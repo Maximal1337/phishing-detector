@@ -81,6 +81,14 @@ def never_logged(*texts: str) -> None:
         file.write("".join(text + "\n" for text in texts))
 
 
+def pytest_terminal_summary(terminalreporter):
+    """Where each failed test stopped, as an error that GitHub shows on the run's page. The line only: a message can hold a
+    cookie."""
+    for report in terminalreporter.stats.get("failed", []) + terminalreporter.stats.get("error", []):
+        crash = getattr(report.longrepr, "reprcrash", None)
+        print(f"\n::error title={report.nodeid}::failed at line {crash.lineno if crash else '?'}")
+
+
 def password_of(name: str) -> str:
     return json.loads((RESULTS / "accounts.json").read_text(encoding="utf-8"))[name]
 

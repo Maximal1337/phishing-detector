@@ -16,19 +16,28 @@ host_port=${HOST_PORT:-$port}
 image="phishdet-ci-$name:ci"
 container="phishdet-ci-$name"
 
-docker build --platform linux/amd64 --provenance=false --sbom=false --build-arg APP_VERSION=ci -f "$dockerfile" -t "$image" .
+fail() {  # GitHub shows such a line on the run's page
+    echo "::error title=ci_image_check.sh::$name: $1"
+    exit 1
+}
+
+log=$(mktemp)
+if ! docker build --progress=plain --platform linux/amd64 --provenance=false --sbom=false --build-arg APP_VERSION=ci -f "$dockerfile" \
+        -t "$image" . 2>&1 | tee "$log"; then
+    tests=$(grep -E ' FAILED$| FAIL ' "$log" | head -n 5 | tr '\n' ';') || true
+    fail "the image doesn't build: ${tests:-see the log}"
+fi
+rm -f "$log"
 
 # A plain `docker run` passes no --user, so an image that lost its USER line would run as root there.
 user=$(docker image inspect -f '{{.Config.User}}' "$image")
 if [[ $user != 10001 ]]; then
-    echo "$name: the image's user is '$user', not 10001" >&2
-    exit 1
+    fail "the image's user is '$user', not 10001"
 fi
 
 # The API's jar holds code ported from Werkzeug; its BSD-3-Clause licence asks for the notice next to binary copies.
 if [[ $name == api ]] && ! docker run --rm --network none --entrypoint cat "$image" /app/THIRD_PARTY.md | grep -q 'Copyright 2007 Pallets'; then
-    echo "$name: /app/THIRD_PARTY.md with Werkzeug's notice is not in the image" >&2
-    exit 1
+    fail "/app/THIRD_PARTY.md with Werkzeug's notice is not in the image"
 fi
 
 # A container left by an aborted run would block the name; the trap is set before the run, so it cleans up either way.
@@ -43,8 +52,7 @@ for _ in $(seq 60); do
     sleep 1
 done
 if [[ $body != '{"status":"ok"}' ]]; then
-    echo "$name: /healthz answered '$body', not {\"status\":\"ok\"}" >&2
-    exit 1
+    fail "/healthz answered '$body', not {\"status\":\"ok\"}"
 fi
 
 status=""
@@ -54,16 +62,14 @@ for _ in $(seq 90); do
     sleep 1
 done
 if [[ $status != healthy ]]; then
-    echo "$name: health status $status" >&2
-    exit 1
+    fail "health status $status"
 fi
 
 # There is no way to run the API without sign-in: with nothing configured it is healthy, and refuses every call.
 if [[ $name == api ]]; then
     body=$(curl -sS -w ' %{http_code}' "http://127.0.0.1:$host_port/api/version")
     if [[ $body != '{"error":"sign-in is not configured"} 503' ]]; then
-        echo "$name: /api/version answered '$body' without any sign-in settings" >&2
-        exit 1
+        fail "/api/version answered '$body' without any sign-in settings"
     fi
 fi
 echo "$name: /healthz is exactly {\"status\":\"ok\"} and the container is healthy"
