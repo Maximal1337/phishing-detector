@@ -114,6 +114,8 @@ def check(lines, name: str, phase: str | None = None, events_file: str | None = 
         missing = [w for w in wanted if not any(matches(r, w) for r in records)]
         print(f"  {len(wanted) - len(missing)} of the {len(wanted)} lines {events_file} requires are there")
         problems += [f"missing: {w}" for w in missing]
+        if missing:  # what gunicorn says of a worker that died in another way
+            problems += [f"there is: {r['message']}" for r in records if r["event"] == "gunicorn" and r.get("level") in ("error", "critical")]
     for event in absent:
         if events[event]:
             problems.append(f"{events[event]} {event} lines, expected none")
