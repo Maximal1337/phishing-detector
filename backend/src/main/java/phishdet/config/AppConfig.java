@@ -24,7 +24,7 @@ import phishdet.scan.ScanService;
  * the cache. Nothing here is left to auto-configuration defaults; every setting says why.
  */
 @Configuration
-@Profile("!migrate")
+@Profile("!migrate & !first-admin")
 public class AppConfig {
 
     @Bean

@@ -27,7 +27,7 @@ import phishdet.security.SharedAccountAuthProvider;
  * header writer (RequestContextFilter sets the four security headers on every response).
  */
 @Configuration
-@Profile("!migrate")
+@Profile("!migrate & !first-admin")
 public class SecurityConfig {
 
     @Bean

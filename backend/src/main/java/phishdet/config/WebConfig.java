@@ -28,7 +28,7 @@ import phishdet.web.RequestSizeLimitFilter;
  * on it, and every test passes without it.)
  */
 @Configuration
-@Profile("!migrate")
+@Profile("!migrate & !first-admin")
 public class WebConfig implements WebMvcConfigurer {
 
     static final int SECURITY_ORDER = -100; // spring.security.filter.order, left at its default

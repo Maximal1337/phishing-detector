@@ -35,7 +35,7 @@ import phishdet.web.multipart.TooLarge;
 
 /** The frozen public API: POST /api/scan, GET /api/history, GET /api/version. */
 @RestController
-@Profile("!migrate")
+@Profile("!migrate & !first-admin")
 public class ScanController {
 
     public static final String EMPTY_INPUT = "send an email file (field 'email') or pasted text (field 'text')";

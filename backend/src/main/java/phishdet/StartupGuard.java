@@ -1,26 +1,72 @@
 package phishdet;
 
+import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 import phishdet.config.Env;
 
 /**
- * Settings the API doesn't support make it refuse to start: AUTH_SECRET_ARN and DB_SECRET_ARN name credentials in
- * Secrets Manager, which the API can't read yet, and it must not silently fall back to environment variables instead.
+ * Settings the API doesn't support make it refuse to start, rather than run with less than its owner meant:
+ * AUTH_SECRET_ARN and DB_SECRET_ARN, which name credentials in Secrets Manager that the API can't read, and sign-in
+ * settings (COGNITO_*, COOKIE_KEY) that are incomplete or unsafe. No reason repeats a value.
  */
 public final class StartupGuard {
+
+    private static final List<String> COGNITO = List.of("COGNITO_REGION", "COGNITO_USER_POOL_ID", "COGNITO_CLIENT_ID",
+            "COGNITO_ISSUER", "COGNITO_JWKS_URL");
+    /** About 256 random bits from "openssl rand -base64 32" or from Terraform's letters and digits. */
+    private static final Pattern COOKIE_KEY = Pattern.compile("[A-Za-z0-9+/=_-]{43,}");
 
     private StartupGuard() {
     }
 
-    /** Why the API must not start with this environment, if it mustn't. */
-    public static Optional<String> refusal(Env env) {
-        for (var name : new String[] {"AUTH_SECRET_ARN", "DB_SECRET_ARN"}) {
-            if (!env.get(name, "").isEmpty()) {
+    /** Why the image must not start with this environment, if it mustn't; {@code firstAdmin}: as the first-admin job. */
+    public static Optional<String> refusal(Env env, boolean firstAdmin) {
+        for (var name : List.of("AUTH_SECRET_ARN", "DB_SECRET_ARN")) {
+            if (env.isSet(name)) {
                 return Optional.of(name + " is set, but the Secrets Manager provider comes with the AWS track;"
                         + " use BASIC_AUTH_USER/BASIC_AUTH_PASSWORD and DB_USER/DB_PASSWORD");
             }
         }
-        return Optional.empty();
+        return signIn(env, firstAdmin);
+    }
+
+    private static Optional<String> signIn(Env env, boolean firstAdmin) {
+        var missing = COGNITO.stream().filter(name -> !env.isSet(name)).toList();
+        // The first-admin job sets no cookie: it gets no COOKIE_KEY and doesn't look at one.
+        boolean anything = missing.size() < COGNITO.size() || env.isSet("COGNITO_ENDPOINT") || !firstAdmin && env.isSet("COOKIE_KEY");
+        if (!anything && !firstAdmin) {
+            return maxAge(env); // sign-in isn't configured at all
+        }
+        if (!missing.isEmpty()) {
+            return Optional.of("sign-in needs all of its settings; missing: " + String.join(", ", missing));
+        }
+        if (!firstAdmin && !COOKIE_KEY.matcher(env.get("COOKIE_KEY", "")).matches()) {
+            return Optional.of("COOKIE_KEY must be at least 43 characters, only letters, digits and + / = _ -");
+        }
+        if (!env.get("COGNITO_ISSUER", "").endsWith("/" + env.get("COGNITO_USER_POOL_ID", ""))) {
+            return Optional.of("COGNITO_ISSUER must end with / and COGNITO_USER_POOL_ID");
+        }
+        boolean standIn = env.isSet("COGNITO_ENDPOINT");
+        if (!standIn && !env.get("COGNITO_JWKS_URL", "").startsWith("https://")) {
+            return Optional.of("COGNITO_JWKS_URL must be https, except with the local stand-in (COGNITO_ENDPOINT)");
+        }
+        if (standIn && env.isSet("ECS_CONTAINER_METADATA_URI_V4")) { // anybody can sign tokens with the stand-in's key
+            return Optional.of("COGNITO_ENDPOINT is for the local stand-in only, never on ECS");
+        }
+        return maxAge(env);
+    }
+
+    private static Optional<String> maxAge(Env env) {
+        try {
+            int seconds = Integer.parseInt(env.get("ACCESS_TOKEN_MAX_AGE", "300"));
+            if (seconds >= 10 && seconds <= 300) {
+                return Optional.empty();
+            }
+        } catch (NumberFormatException notANumber) {
+            // refused below
+        }
+        return Optional.of("ACCESS_TOKEN_MAX_AGE must be 10 to 300 seconds");
     }
 }

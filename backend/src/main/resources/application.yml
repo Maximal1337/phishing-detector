@@ -62,3 +62,4 @@ logging:
     org.postgresql: WARN
     com.zaxxer.hikari: WARN
     redis.clients: WARN
+    software.amazon.awssdk: WARN

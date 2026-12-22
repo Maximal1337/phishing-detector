@@ -20,9 +20,9 @@ import phishdet.log.EventLog;
 /**
  * The triage API: the scan, history and version endpoints and the UI, with the Python detector as an internal service.
  *
- * <p>Two ways to start the same image: without arguments it serves the API on port 8000; with
- * {@code --spring.profiles.active=migrate} it runs the Flyway migrations as the schema owner and exits (the one-shot
- * {@code migrate} service).
+ * <p>Three ways to start the same image: without arguments it serves the API on port 8000; with
+ * {@code --spring.profiles.active=migrate} it runs the Flyway migrations as the schema owner and exits; with
+ * {@code --spring.profiles.active=first-admin} it makes an organisation and its first admin in Cognito and exits.
  *
  * <p>The database, the transaction manager, the users and the request encoding are wired by hand (config/), so the
  * auto-configurations that would otherwise create them are excluded.
@@ -40,7 +40,9 @@ import phishdet.log.EventLog;
 public class PhishdetApplication {
 
     public static void main(String[] args) {
-        var refusal = StartupGuard.refusal(Env.system());
+        var arguments = Arrays.asList(args);
+        boolean firstAdmin = arguments.contains("--spring.profiles.active=first-admin");
+        var refusal = StartupGuard.refusal(Env.system(), firstAdmin);
         if (refusal.isPresent()) {
             EventLog.error("startup_refused", "reason", refusal.get());
             System.exit(1);
@@ -56,8 +58,8 @@ public class PhishdetApplication {
             System.exit(1);
             return;
         }
-        if (Arrays.asList(args).contains("--spring.profiles.active=migrate")) {
-            System.exit(SpringApplication.exit(context)); // the one-shot job is done: schema_migrated is logged
+        if (firstAdmin || arguments.contains("--spring.profiles.active=migrate")) {
+            System.exit(SpringApplication.exit(context)); // a one-shot job is done and has logged its result
         }
     }
 }

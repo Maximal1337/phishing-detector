@@ -158,9 +158,9 @@ class SecurityUnitTest {
 
     @Test
     void aSecretsManagerSettingRefusesStart() {
-        assertThat(StartupGuard.refusal(new Env(Map.of()))).isEmpty();
-        assertThat(StartupGuard.refusal(new Env(Map.of("AUTH_SECRET_ARN", "")))).isEmpty();
-        assertThat(StartupGuard.refusal(new Env(Map.of("AUTH_SECRET_ARN", "x")))).hasValueSatisfying(r -> assertThat(r).contains("AUTH_SECRET_ARN"));
-        assertThat(StartupGuard.refusal(new Env(Map.of("DB_SECRET_ARN", "x")))).hasValueSatisfying(r -> assertThat(r).contains("DB_SECRET_ARN"));
+        assertThat(StartupGuard.refusal(new Env(Map.of()), false)).isEmpty();
+        assertThat(StartupGuard.refusal(new Env(Map.of("AUTH_SECRET_ARN", "")), false)).isEmpty();
+        assertThat(StartupGuard.refusal(new Env(Map.of("AUTH_SECRET_ARN", "x")), false)).hasValueSatisfying(r -> assertThat(r).contains("AUTH_SECRET_ARN"));
+        assertThat(StartupGuard.refusal(new Env(Map.of("DB_SECRET_ARN", "x")), false)).hasValueSatisfying(r -> assertThat(r).contains("DB_SECRET_ARN"));
     }
 }

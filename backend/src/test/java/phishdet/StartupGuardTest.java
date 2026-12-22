@@ -1,0 +1,98 @@
+package phishdet;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import phishdet.config.Env;
+
+/** Which sign-in settings the image starts with. */
+class StartupGuardTest {
+
+    private static final String KEY = "k".repeat(43);
+
+    /** Complete settings with these changes; an empty value takes the setting out. */
+    private static Env env(String... changes) {
+        var values = new HashMap<>(Map.of(
+                "COGNITO_REGION", "eu-north-1", "COGNITO_USER_POOL_ID", "eu-north-1_Test", "COGNITO_CLIENT_ID", "client",
+                "COGNITO_ISSUER", "https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_Test",
+                "COGNITO_JWKS_URL", "https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_Test/.well-known/jwks.json",
+                "COOKIE_KEY", KEY));
+        for (int i = 0; i < changes.length; i += 2) {
+            values.put(changes[i], changes[i + 1]);
+        }
+        values.values().removeIf(String::isEmpty);
+        return new Env(values);
+    }
+
+    private static void refused(Env env, String about) {
+        assertThat(StartupGuard.refusal(env, false)).hasValueSatisfying(reason -> assertThat(reason).contains(about));
+    }
+
+    @Test
+    void allOfTheSettingsOrNone() {
+        assertThat(StartupGuard.refusal(env(), false)).isEmpty();
+        assertThat(StartupGuard.refusal(new Env(Map.of()), false)).as("sign-in isn't configured").isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"COGNITO_REGION", "COGNITO_USER_POOL_ID", "COGNITO_CLIENT_ID", "COGNITO_ISSUER", "COGNITO_JWKS_URL"})
+    void aMissingSettingIsNamed(String name) {
+        refused(env(name, ""), name);
+    }
+
+    @Test
+    void theCookieKeyAndTheCognitoSettingsNeedEachOther() {
+        refused(env("COOKIE_KEY", ""), "COOKIE_KEY");
+        refused(new Env(Map.of("COOKIE_KEY", KEY)), "COGNITO_REGION");
+        refused(new Env(Map.of("COGNITO_ENDPOINT", "http://cognito:5000")), "COGNITO_REGION");
+    }
+
+    @Test
+    void theCookieKeyIsLongAndPlain() {
+        refused(env("COOKIE_KEY", "k".repeat(42)), "at least 43");
+        refused(env("COOKIE_KEY", KEY + " k"), "at least 43");
+        refused(env("COOKIE_KEY", KEY + "\u00E9"), "at least 43");
+        assertThat(StartupGuard.refusal(env("COOKIE_KEY", KEY + "+/=_-"), false)).isEmpty();
+        assertThat(StartupGuard.refusal(env("COOKIE_KEY", "zz zz"), false).orElseThrow()).doesNotContain("zz zz");
+    }
+
+    @Test
+    void theFirstAdminJobNeedsNoCookieKeyButAllTheRest() {
+        assertThat(StartupGuard.refusal(env("COOKIE_KEY", ""), true)).isEmpty();
+        assertThat(StartupGuard.refusal(env("COOKIE_KEY", "short"), true)).as("not even read").isEmpty();
+        assertThat(StartupGuard.refusal(env("COGNITO_ISSUER", ""), true)).isPresent();
+        assertThat(StartupGuard.refusal(new Env(Map.of()), true)).isPresent();
+    }
+
+    @Test
+    void theAddressesFitThePool() {
+        refused(env("COGNITO_ISSUER", "https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_Other"), "COGNITO_ISSUER");
+        refused(env("COGNITO_JWKS_URL", "http://cognito:5000/keys"), "https");
+        assertThat(StartupGuard.refusal(env("COGNITO_JWKS_URL", "http://cognito:5000/keys", "COGNITO_ENDPOINT",
+                "http://cognito:5000"), false)).isEmpty();
+    }
+
+    @Test
+    void theStandInIsNeverUsedOnEcs() {
+        refused(env("COGNITO_ENDPOINT", "http://cognito:5000", "ECS_CONTAINER_METADATA_URI_V4", "http://169.254.170.2/v4/x"), "ECS");
+        assertThat(StartupGuard.refusal(env("ECS_CONTAINER_METADATA_URI_V4", "http://169.254.170.2/v4/x"), false)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"9", "301", "-30", "30s", "1e2"})
+    void anAccessTokensAgeIsTenToThreeHundredSeconds(String age) {
+        refused(env("ACCESS_TOKEN_MAX_AGE", age), "ACCESS_TOKEN_MAX_AGE");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"10", "30", "300"})
+    void andTheEndsCount(String age) {
+        assertThat(StartupGuard.refusal(env("ACCESS_TOKEN_MAX_AGE", age), false)).isEmpty();
+    }
+}
