@@ -39,6 +39,17 @@ dependencies {
     implementation("redis.clients:jedis")
     runtimeOnly("org.postgresql:postgresql")
 
+    // Amazon Cognito (sign-in, people, roles): the AWS SDK's Cognito client with the JDK's own HTTP client
+    // (url-connection-client) instead of its Apache and Netty clients, and Nimbus for the access token's signature.
+    // Neither is in Spring Boot's BOM.
+    implementation(platform("software.amazon.awssdk:bom:2.61.0"))
+    implementation("software.amazon.awssdk:cognitoidentityprovider") {
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+    }
+    implementation("software.amazon.awssdk:url-connection-client")
+    implementation("com.nimbusds:nimbus-jose-jwt:10.11.1")
+
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.springframework.boot:spring-boot-starter-security-test")
