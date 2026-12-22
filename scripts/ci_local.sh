@@ -22,6 +22,7 @@ step "supply: pins, script modes, line endings, note references and account IDs"
 
 step "supply: the 7-day rule on every lock"
 "$PYTHON" -I scripts/check_release_age.py requirements-dev.lock detector_service/requirements.lock \
+    standin/requirements.lock \
     frontend/package-lock.json backend/gradle.lockfile backend/buildscript-gradle.lockfile
 
 step "supply: the Gradle wrapper jar"

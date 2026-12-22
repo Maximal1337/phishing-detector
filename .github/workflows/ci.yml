@@ -120,7 +120,7 @@ jobs:
       # Every pinned release is at least 7 days old, by the registries' own dates.
       - name: The 7-day rule
         run: >-
-          python scripts/check_release_age.py requirements-dev.lock detector_service/requirements.lock
+          python scripts/check_release_age.py requirements-dev.lock detector_service/requirements.lock standin/requirements.lock
           frontend/package-lock.json
           backend/gradle.lockfile backend/buildscript-gradle.lockfile
 

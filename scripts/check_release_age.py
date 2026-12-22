@@ -1,7 +1,7 @@
 """The 7-day rule, checked against the registries themselves: every pinned release in the given lock files must be
 at least 7 days old. Standard library only, like scripts/lock_requirements.py.
 
-    python scripts/check_release_age.py requirements-dev.lock detector_service/requirements.lock \
+    python scripts/check_release_age.py requirements-dev.lock detector_service/requirements.lock standin/requirements.lock \
         frontend/package-lock.json backend/gradle.lockfile backend/buildscript-gradle.lockfile
 
 Lock formats and where the date comes from:

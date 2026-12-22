@@ -1,0 +1,5 @@
+# The local stand-in for Amazon Cognito (standin/Dockerfile): moto in server mode, which needs Flask and Flask-CORS.
+# Never part of a shipped image. The lock: README, "Updating the dependency locks".
+moto[cognitoidp]==5.2.7
+flask
+flask-cors
