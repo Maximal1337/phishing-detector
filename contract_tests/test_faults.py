@@ -201,10 +201,12 @@ class Health:
         return self
 
     def _ask(self):
-        while not self.done.wait(0.2):
+        while True:  # at least once, however short the block is
             response = request("GET", "/healthz", browser=None)
             self.count += 1
             self.slowest = max(self.slowest, response.seconds if response.status == 200 else 999)
+            if self.done.wait(0.2):
+                break
 
     def __exit__(self, *failure):
         self.done.set()
