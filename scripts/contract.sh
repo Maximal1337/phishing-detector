@@ -140,6 +140,8 @@ reset_java_nocache() {  # the API recreated with CACHE_URL empty (compose reads 
 }
 
 cmd_java() {
+    # Nothing here starts docker-compose.yml, so stale ids of the stand-in would only fail for whoever follows the README.
+    diff <(grep '^  COGNITO_' docker-compose.yml) <(grep '^  COGNITO_' compose.test.yml)
     build api detector cognito java-tests runner
     LOGDIR=logs-java
 
@@ -148,6 +150,11 @@ cmd_java() {
     "${COMPOSE[@]}" run --rm -T java-tests
 
     "${COMPOSE[@]}" up -d --wait api >/dev/null
+    say "a first-admin job with a bad name ends with an error"
+    if "${COMPOSE[@]}" run --rm -T --no-deps -e ORG_NAME=Bad.Name first-admin; then
+        echo "first-admin exited 0" >&2
+        exit 1
+    fi
     say "contract suite"
     local started
     started=$(started_at api)

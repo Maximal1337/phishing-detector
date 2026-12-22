@@ -23,7 +23,7 @@ x-app: &app
 
 x-cognito: &cognito
   # Where people sign in: the local stand-in for Amazon Cognito (standin/), whose ids are the same at every start.
-  # When its settings change, it stops and prints the new ids for these lines.
+  # When its settings change, it stops and prints the new ids for these lines; compose.test.yml has the same.
   COGNITO_REGION: eu-north-1
   COGNITO_USER_POOL_ID: &pool eu-north-1_bec210559835e7e20c366eaddd483cf95c299d9e8dcd
   COGNITO_CLIENT_ID: &client 24a3b82ab286ac5b9951db1e57
