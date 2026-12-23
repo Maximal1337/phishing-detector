@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
 import { ApiError, HISTORY_LIMIT, history } from "../api/client";
-import type { HistoryItem, Verdict } from "../api/types";
+import type { HistoryItem, Person, Verdict } from "../api/types";
 import { Banner, Card, Chip, VerdictBadge } from "../components/ui";
 import { defangDomain, formatUtc, verdictLabel } from "../lib/format";
 import { NO_FILTER, filterHistory, signalIds, type HistoryFilter } from "../lib/stats";
@@ -28,15 +28,17 @@ export function HistoryProblem({ error }: { error: unknown }) {
   );
 }
 
-export function HistoryPage() {
+export function HistoryPage({ person }: { person: Person }) {
   const query = useHistory();
   const [filter, setFilter] = useState<HistoryFilter>(NO_FILTER);
   const ids = { verdict: useId(), domain: useId(), signal: useId() };
   const rows = query.data ?? [];
   const shown = filterHistory(rows, filter);
+  const onlyOwn = person.role === "employee";
+  const title = onlyOwn ? `Your latest ${HISTORY_LIMIT} scans` : `The latest ${HISTORY_LIMIT} scans of ${person.organisation}`;
 
   return (
-    <Card title={`History: the latest ${HISTORY_LIMIT} scans`}>
+    <Card title={title}>
       {query.isPending ? <p role="status" className="text-sm text-slate-600">Loading…</p> : null}
       {query.isError ? <HistoryProblem error={query.error} /> : null}
       {query.isSuccess ? (
@@ -86,20 +88,21 @@ export function HistoryPage() {
           <p role="status" aria-live="polite" className="text-sm text-slate-600">
             {shown.length} of {rows.length} scans shown
           </p>
-          <HistoryTable rows={shown} />
+          <HistoryTable rows={shown} withNames={!onlyOwn} />
         </div>
       ) : null}
     </Card>
   );
 }
 
-export function HistoryTable({ rows }: { rows: HistoryItem[] }) {
+export function HistoryTable({ rows, withNames }: { rows: HistoryItem[]; withNames: boolean }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-slate-200 text-left text-slate-600">
             <th className="py-1.5 pr-3 font-medium">Time (UTC)</th>
+            {withNames ? <th className="py-1.5 pr-3 font-medium">Scanned by</th> : null}
             <th className="py-1.5 pr-3 font-medium">Sender domain</th>
             <th className="py-1.5 pr-3 font-medium">Verdict</th>
             <th className="py-1.5 pr-3 font-medium">Score</th>
@@ -110,6 +113,7 @@ export function HistoryTable({ rows }: { rows: HistoryItem[] }) {
           {rows.map((row, n) => (
             <tr key={`${row.email_sha256}-${row.scanned_at}-${n}`} className="border-b border-slate-100 align-top">
               <td className="whitespace-nowrap py-1.5 pr-3 tabular-nums">{formatUtc(row.scanned_at)}</td>
+              {withNames ? <td className="py-1.5 pr-3">{row.scanned_by}</td> : null}
               <td className="py-1.5 pr-3 font-mono text-xs">{row.sender_domain ? defangDomain(row.sender_domain) : "(body only)"}</td>
               <td className="py-1.5 pr-3"><VerdictBadge verdict={row.verdict} /></td>
               <td className="py-1.5 pr-3 tabular-nums">{row.score}</td>

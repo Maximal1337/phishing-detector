@@ -12,10 +12,10 @@ const BODY_ONLY = fixtures["../api/fixtures/scan_plain_legit.json"] as ScanResul
 const HISTORY = fixtures["../api/fixtures/history.json"] as { scans: HistoryItem[] };
 const VERSION = fixtures["../api/fixtures/version.json"];
 
-const ANNA: Person = { id: "0", login: "anna", organisation: "acme", role: "analyst" };
+const ANNA: Person = { id: "0", login: "anna", organisation: "acme", role: "admin" }; // who sees every link there is
 
 // The only links the UI has: its own navigation.
-const NAV_PATHS = ["/", "/history", "/dashboard", "/password"];
+const NAV_PATHS = ["/", "/history", "/dashboard", "/accounts", "/password"];
 // The note the detector adds when the history store fails (phishing_detector/scoring.py HISTORY_UNAVAILABLE_NOTE).
 const OUTAGE_NOTE = "The scan history is unavailable: earlier flags on this sender could not be checked.";
 
@@ -49,11 +49,11 @@ function sentForm(fetchMock: ReturnType<typeof api>): FormData {
   return fetchMock.mock.calls.find(([input]) => urlOf(input) === "/api/scan")?.[1]?.body as FormData;
 }
 
-function show(path: string) {
+function show(path: string, person = ANNA) {
   return render(
     <QueryClientProvider client={newQueryClient()}>
       <MemoryRouter initialEntries={[path]}>
-        <Layout person={ANNA} become={() => {}} />
+        <Layout person={person} become={() => {}} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -268,19 +268,33 @@ const HOSTILE_ROW: HistoryItem = {
   verdict: "phishing",
   score: 90,
   signals: ['<img src=x onerror="alert(1)">', "javascript:alert(1)"],
+  scanned_by: "<b>amy</b>",
 };
 
 describe("the history page", () => {
   it("lists the latest scans and filters them in the browser", async () => {
     api();
     show("/history");
-    await screen.findByText(/History: the latest 100 scans/);
+    await screen.findByRole("heading", { name: "The latest 100 scans of acme" });
     await screen.findByText(`${HISTORY.scans.length} of ${HISTORY.scans.length} scans shown`);
     fireEvent.change(screen.getByLabelText("Verdict"), { target: { value: "phishing" } });
     const phishing = HISTORY.scans.filter((row) => row.verdict === "phishing").length;
     expect(screen.getByRole("status").textContent).toBe(`${phishing} of ${HISTORY.scans.length} scans shown`);
     fireEvent.change(screen.getByLabelText("Domain contains"), { target: { value: "no-such-domain" } });
     expect(screen.getByText("No scans match.")).toBeTruthy();
+  });
+
+  it("names who made a scan, but not to an employee, who sees only the own ones", async () => {
+    api();
+    const page = show("/history");
+    expect(await screen.findByRole("columnheader", { name: "Scanned by" })).toBeTruthy();
+    expect(screen.getAllByRole("cell", { name: "amy" }).length).toBe(HISTORY.scans.length);
+    page.unmount();
+    show("/history", { ...ANNA, role: "employee" });
+    await screen.findByText(`${HISTORY.scans.length} of ${HISTORY.scans.length} scans shown`);
+    expect(screen.getByRole("heading", { name: "Your latest 100 scans" })).toBeTruthy();
+    expect(screen.queryByRole("columnheader", { name: "Scanned by" })).toBeNull();
+    expect(screen.queryByRole("cell", { name: "amy" })).toBeNull();
   });
 
   it("says the history is unavailable on 503", async () => {

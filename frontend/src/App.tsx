@@ -6,6 +6,7 @@ import { ApiError, session, version } from "./api/client";
 import type { Person } from "./api/types";
 import { Banner, Button } from "./components/ui";
 import { SIGN_IN_CALL, useSignOut, type Become } from "./lib/visit";
+import { AccountsPage } from "./pages/AccountsPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { PasswordPage } from "./pages/PasswordPage";
@@ -74,6 +75,7 @@ export function Layout({ person, become }: { person: Person; become: Become }) {
             <NavItem to="/">Scan</NavItem>
             <NavItem to="/history">History</NavItem>
             <NavItem to="/dashboard">Dashboard</NavItem>
+            {person.role === "admin" ? <NavItem to="/accounts">Accounts</NavItem> : null}
           </nav>
           <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
             <span>{`${person.login}@${person.organisation}`}</span>
@@ -91,9 +93,10 @@ export function Layout({ person, become }: { person: Person; become: Become }) {
       <main>
         <Routes>
           <Route path="/" element={<ScanPage />} />
-          <Route path="/history" element={<HistoryPage />} />
+          <Route path="/history" element={<HistoryPage person={person} />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/password" element={<PasswordPage become={become} />} />
+          <Route path="/accounts" element={<AccountsPage person={person} />} />
         </Routes>
       </main>
       <Footer />

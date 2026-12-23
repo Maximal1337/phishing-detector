@@ -1,11 +1,11 @@
-// Signing in and out as the page sees it: the start, the first password, the own password, and that nothing of one
-// person is left for the next.
+// Signing in and out as the page sees it: the start, the first password, the own password, the accounts an admin looks
+// after, and that nothing of one person is left for the next.
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Visits } from "../App";
-import type { HistoryItem, Role } from "../api/types";
+import type { HistoryItem, Role, User } from "../api/types";
 
 const fixtures = import.meta.glob<unknown>("../api/fixtures/*.json", { import: "default", eager: true });
 const ROW = (fixtures["../api/fixtures/history.json"] as { scans: HistoryItem[] }).scans[0] as HistoryItem;
@@ -78,7 +78,7 @@ describe("the start", () => {
     server({ "GET /api/session": [person("anna")] });
     open("/history");
     expect(await screen.findByText("anna@acme")).toBeTruthy();
-    expect(await screen.findByText(/History: the latest/)).toBeTruthy();
+    expect(await screen.findByText(/^The latest 100 scans of acme$/)).toBeTruthy();
   });
 
   it("shows nobody the sign-in form after exactly one request, without a notice", async () => {
@@ -117,7 +117,7 @@ describe("the sign-in form", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("wrong name or password");
     expect(screen.getByRole("status").textContent).toBe(""); // a refused sign-in is no sign-out
     await signInAs("anna@acme", "right");
-    expect(await screen.findByText(/History: the latest/)).toBeTruthy();
+    expect(await screen.findByText(/^The latest 100 scans of acme$/)).toBeTruthy();
     expect(of("POST /api/session").map((made) => made.body)).toEqual([
       { name: "anna@acme", password: "wrong" }, { name: "anna@acme", password: "right" }]);
   });
@@ -254,5 +254,120 @@ describe("the password page", () => {
     await change({ "PUT /api/session/password": [error(429, "too many wrong passwords for this name")] });
     expect((await screen.findByRole("alert")).textContent).toBe("too many wrong passwords for this name");
     expect(screen.getByText("anna@acme")).toBeTruthy();
+  });
+});
+
+describe("the accounts page", () => {
+  const PATCH_BEN = "PATCH /api/users/2";
+  const ben: User = { id: "2", login: "ben", role: "employee", disabled: false, must_change_password: false };
+  const olga: User = { ...ben, id: "0", login: "olga", role: "admin" };
+  const list = (...users: User[]): Answer => [200, { users, truncated: false }];
+  const cell = (name: string, column: number) => screen.getByRole("rowheader", { name }).closest("tr")?.children[column]?.textContent;
+
+  async function openAccounts(answers: Record<string, Answer[]>, confirmed = true) {
+    const ask = vi.fn<(question?: string) => boolean>(() => confirmed);
+    vi.stubGlobal("confirm", ask);
+    const made = server({ "GET /api/session": [person("olga", "admin")], "GET /api/users": [list(ben, olga)], ...answers });
+    open("/");
+    fireEvent.click(await screen.findByRole("link", { name: "Accounts" }));
+    await screen.findByRole("heading", { name: "Accounts of acme" });
+    return { ...made, ask };
+  }
+
+  it.each(["employee", "analyst"] as const)("has no link for an %s", async (role) => {
+    server({ "GET /api/session": [person("ben", role)] });
+    open();
+    await screen.findByText("ben@acme");
+    expect(screen.queryByRole("link", { name: "Accounts" })).toBeNull();
+  });
+
+  it("shows somebody without the right only the server's words", async () => {
+    server({ "GET /api/session": [person("ben")], "GET /api/users": [error(403, "not allowed")] });
+    open("/accounts");
+    expect((await screen.findByRole("alert")).textContent).toBe("not allowed");
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+  });
+
+  it("lists the people, and leaves the own account alone", async () => {
+    const halfway: User = { ...ben, id: "3", login: "cy", role: null };
+    const eva: User = { ...ben, id: "4", login: "eva", disabled: true, must_change_password: true };
+    await openAccounts({ "GET /api/users": [[200, { users: [ben, halfway, eva, olga], truncated: true }]] });
+    expect([cell("ben@acme", 2), cell("eva@acme", 2)]).toEqual(["active", "disabled, has not signed in yet"]);
+    expect([cell("olga@acme", 1), cell("olga@acme", 3)]).toEqual(["admin", "this is you"]);
+    expect(screen.queryByRole("button", { name: /olga/ })).toBeNull();
+    expect(screen.getByLabelText<HTMLSelectElement>("Role of cy@acme").selectedOptions[0]?.textContent).toBe("no role: choose one");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save the role of cy@acme" }).disabled).toBe(true);
+    expect(screen.getByText(/^Not everybody is shown/)).toBeTruthy();
+  });
+
+  it("shows a new person's temporary password once", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: {}, configurable: true });
+    try {
+      const { calls, ask } = await openAccounts({
+        "GET /api/users": [list(olga), list({ ...ben, must_change_password: true }, olga)],
+        "POST /api/users": [[201, { user: { id: "2", login: "ben", organisation: "acme", role: "analyst" }, temporary_password: "k7m2p9" }]] });
+      expect(screen.queryByText(/^Not everybody/)).toBeNull();
+      type("Login", "Ben");
+      type("Role", "analyst");
+      press("Add");
+      const shown = await screen.findByText("k7m2p9");
+      expect(shown.closest('[role="status"]')?.textContent).toBe(
+        "Temporary password of ben@acme: k7m2p9 CopyIt is shown only now and works for 7 days.");
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Copy" }));
+      await waitFor(() => expect(cell("ben@acme", 2)).toBe("active, has not signed in yet"));
+      expect(calls.find((made) => made.call === "POST /api/users")?.body).toEqual({ login: "Ben", role: "analyst" });
+      expect(ask).not.toHaveBeenCalled();
+      expect(screen.getByLabelText<HTMLInputElement>("Login").value).toBe("");
+
+      fireEvent.click(screen.getByRole("link", { name: "Scan" }));
+      fireEvent.click(screen.getByRole("link", { name: "Accounts" }));
+      await screen.findByRole("rowheader", { name: "ben@acme" });
+      expect(document.body.textContent).not.toContain("k7m2p9");
+    } finally {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
+  it("asks before a change that signs the person out, and does nothing without a yes", async () => {
+    const { calls, ask } = await openAccounts({}, false);
+    const before = calls.length;
+    type("Role of ben@acme", "admin");
+    press("Save the role of ben@acme");
+    press("Disable ben@acme");
+    press("Reset the password of ben@acme");
+    expect(ask.mock.calls.map(([question]) => question)).toEqual([
+      "Give ben@acme the role admin? This signs them out everywhere within 5 minutes.",
+      "Disable ben@acme? This signs them out everywhere within 5 minutes.",
+      "Reset the password of ben@acme? This signs them out everywhere within 5 minutes."]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls.length).toBe(before);
+  });
+
+  it("changes a role, disables, enables and resets", async () => {
+    const analyst: User = { ...ben, role: "analyst" };
+    const { of, ask } = await openAccounts({
+      "GET /api/users": [list(ben, olga), list(analyst, olga), list({ ...analyst, disabled: true }, olga), list(analyst, olga)],
+      [PATCH_BEN]: [[200, {}]], "POST /api/users/2/password": [[200, { temporary_password: "w4x8y3" }]] });
+    type("Role of ben@acme", "analyst");
+    press("Save the role of ben@acme");
+    await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Role of ben@acme").value).toBe("analyst"));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Disable ben@acme" }).disabled).toBe(false));
+    press("Disable ben@acme");
+    const enable = await screen.findByRole<HTMLButtonElement>("button", { name: "Enable ben@acme" });
+    await waitFor(() => expect(enable.disabled).toBe(false));
+    press("Enable ben@acme");
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Disable ben@acme" }).disabled).toBe(false));
+    expect(ask).toHaveBeenCalledTimes(2); // enabling signs nobody out
+    press("Reset the password of ben@acme");
+    expect((await screen.findByText("w4x8y3")).closest('[role="status"]')?.textContent).toContain("ben@acme");
+    expect(of(PATCH_BEN).map((made) => made.body)).toEqual([{ role: "analyst" }, { disabled: true }, { disabled: false }]);
+  });
+
+  it("shows the server's words and the list as it is after a change that broke off", async () => {
+    await openAccounts({ "GET /api/users": [list(ben, olga), list({ ...ben, role: null }, olga)], [PATCH_BEN]: [error(503, UNAVAILABLE)] });
+    type("Role of ben@acme", "admin");
+    press("Save the role of ben@acme");
+    expect((await screen.findByRole("alert")).textContent).toBe(UNAVAILABLE);
+    await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Role of ben@acme").value).toBe(""));
   });
 });

@@ -23,6 +23,7 @@ function row(overrides: Partial<HistoryItem>): HistoryItem {
     verdict: "likely_legitimate",
     score: 0,
     signals: [],
+    scanned_by: "amy",
     ...overrides,
   };
 }

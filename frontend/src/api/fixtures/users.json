@@ -1,0 +1,26 @@
+{
+ "truncated": false,
+ "users": [
+  {
+   "disabled": false,
+   "id": "9c4c874c-9bd9-4350-b580-670de0d7edf5",
+   "login": "amy",
+   "must_change_password": false,
+   "role": "employee"
+  },
+  {
+   "disabled": false,
+   "id": "02974063-7780-4801-a876-aec7f893bf80",
+   "login": "ivan",
+   "must_change_password": false,
+   "role": "analyst"
+  },
+  {
+   "disabled": false,
+   "id": "442a9776-3995-4119-93ce-4ebdbdb6b566",
+   "login": "olga",
+   "must_change_password": false,
+   "role": "admin"
+  }
+ ]
+}

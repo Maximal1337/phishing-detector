@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 
 import { ApiError, MAX_FILE_BYTES, MAX_TEXT_BYTES, scan } from "../api/client";
 import type { ScanResult } from "../api/types";
-import { Banner, Button, Card, Chip, FileDrop, ScoreBar, Toggle, VerdictBadge, WeightBar } from "../components/ui";
+import { Banner, Button, Card, Chip, CopyButton, FileDrop, ScoreBar, Toggle, VerdictBadge, WeightBar } from "../components/ui";
 import { defangDomain, sentTextBytes, verdictLabel } from "../lib/format";
 import { byCategory, highlighted } from "../lib/stats";
 
@@ -134,7 +134,7 @@ export function ResultView({ result }: { result: ScanResult }) {
           <dt className="text-slate-600">SHA-256</dt>
           <dd className="flex items-center gap-2">
             <span className="break-all font-mono text-xs">{result.email_sha256}</span>
-            {canCopy() ? <CopyButton value={result.email_sha256} /> : null}
+            <CopyButton value={result.email_sha256} />
           </dd>
         </dl>
         {top.length ? (
@@ -218,28 +218,5 @@ export function OutageBanner({ result }: { result: ScanResult }) {
         ? ` The verdict was raised from ${verdictLabel(result.raised_from).toLowerCase()} as a precaution (${result.raise_reason ?? "history unavailable"}).`
         : ""}
     </Banner>
-  );
-}
-
-/** The Clipboard API exists only in secure contexts (HTTPS or localhost): elsewhere there is no Copy button. */
-function canCopy(): boolean {
-  return "clipboard" in navigator;
-}
-
-function CopyButton({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className="rounded border border-slate-300 px-2 py-0.5 text-xs hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
-      onClick={() => {
-        navigator.clipboard.writeText(value).then(
-          () => setCopied(true),
-          () => setCopied(false),
-        );
-      }}
-    >
-      {copied ? "Copied" : "Copy"}
-    </button>
   );
 }

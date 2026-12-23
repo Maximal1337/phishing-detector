@@ -7,8 +7,10 @@ import { useId, useState, type DragEvent, type ReactNode } from "react";
 import type { Verdict } from "../api/types";
 import { verdictLabel } from "../lib/format";
 
-export function Button({ children, kind = "primary", type = "button", disabled, onClick }: {
+/** `label` is what a screen reader says instead of the text, for one of many buttons with the same text. */
+export function Button({ children, label, kind = "primary", type = "button", disabled, onClick }: {
   children: ReactNode;
+  label?: string;
   kind?: "primary" | "secondary";
   type?: "button" | "submit";
   disabled?: boolean;
@@ -21,6 +23,7 @@ export function Button({ children, kind = "primary", type = "button", disabled, 
   return (
     <button
       type={type}
+      aria-label={label}
       disabled={disabled}
       onClick={onClick}
       className={`rounded-md px-4 py-2 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 ${look}`}
@@ -79,7 +82,7 @@ export function Field({ label, value, onChange, type = "text", autoComplete, hin
   value: string;
   onChange: (value: string) => void;
   type?: "text" | "password";
-  autoComplete: "username" | "current-password" | "new-password";
+  autoComplete: "username" | "current-password" | "new-password" | "off";
   hint?: string;
   autoFocus?: boolean;
 }) {
@@ -102,6 +105,52 @@ export function Field({ label, value, onChange, type = "text", autoComplete, hin
       />
       {hint ? <p id={`${id}-hint`} className="mt-1 text-xs text-slate-600">{hint}</p> : null}
     </div>
+  );
+}
+
+/** One of a few words; `empty` is the text for no choice yet. */
+export function Select<T extends string>({ label, value, options, onChange, empty }: {
+  label: string;
+  value: T | null;
+  options: readonly T[];
+  onChange: (value: T) => void;
+  empty?: string;
+}) {
+  return (
+    <select
+      aria-label={label}
+      value={value ?? ""}
+      onChange={(event) => onChange(event.target.value as T)}
+      className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+    >
+      {value === null ? <option value="" disabled>{empty}</option> : null}
+      {options.map((option) => (
+        <option key={option} value={option}>{option}</option>
+      ))}
+    </select>
+  );
+}
+
+/** Copies a text. The Clipboard API exists only in secure contexts (HTTPS or localhost): elsewhere there is no button. */
+export function CopyButton({ value, autoFocus = false }: { value: string; autoFocus?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  if (!("clipboard" in navigator)) {
+    return null;
+  }
+  return (
+    <button
+      type="button"
+      autoFocus={autoFocus}
+      className="rounded border border-slate-300 px-2 py-0.5 text-xs hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+      onClick={() => {
+        navigator.clipboard.writeText(value).then(
+          () => setCopied(true),
+          () => setCopied(false),
+        );
+      }}
+    >
+      {copied ? "Copied" : "Copy"}
+    </button>
   );
 }
 

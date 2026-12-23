@@ -1,360 +1,405 @@
 {
  "scans": [
   {
-   "email_sha256": "993941b531e93a2ae16aba2a2f3cd1c941bc108450c4a6a8ba9222d8dfad20fd",
-   "scanned_at": "2026-12-20T14:04:44.954664+00:00",
+   "email_sha256": "df133fb70466ef5b39ea06c9f0ba0664d1bc064dd70e405417a138fc239ca1a6",
+   "scanned_at": "2026-12-23T00:09:11.064008+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": "example.com",
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "e3f6bc5369566c821c2ec66c2bbde491961672fbb49b15af1babcb6c3f441d33",
-   "scanned_at": "2026-12-20T14:04:44.799544+00:00",
+   "email_sha256": "47c3e6be735960c556d6fe116941056c7bcae4a3a27622356c781c718a16f982",
+   "scanned_at": "2026-12-23T00:09:10.628901+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "7509810b6027096ce5003747952259c3d6c84228c74abc2d6156a755285d05ea",
-   "scanned_at": "2026-12-20T14:04:44.776600+00:00",
+   "email_sha256": "723cb6dfb677b38d21e88742c91e959d277a377b68cdf008dfef76d90a8d533d",
+   "scanned_at": "2026-12-23T00:09:10.496592+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "3216f58dc86599a536ca4b2876acab0e0fbcc28d23b244bbd12b5367205b885c",
-   "scanned_at": "2026-12-20T14:04:44.754159+00:00",
+   "email_sha256": "04a89664bfaee2f272ee0413f2a64eb372a724cf0bb95a72dae58544db26e799",
+   "scanned_at": "2026-12-23T00:09:10.417845+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "637888a5d4cb5a5352eb28133c16a5c203321babd041fef5b68ccdd707325bac",
-   "scanned_at": "2026-12-20T14:04:44.732866+00:00",
+   "email_sha256": "25373ce4344d6dac0f6302455990253faa926e5af564908aaf54af7255fb95cc",
+   "scanned_at": "2026-12-23T00:09:10.319089+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "fc877873b286608d98aa6f97ecefae4d5fb67c86c00c9bcf03c9b6155109996b",
-   "scanned_at": "2026-12-20T14:04:44.680864+00:00",
+   "email_sha256": "1af34a440db0036e72d7d4566120239e1889c412c8cf35ad390d6d0762d9f758",
+   "scanned_at": "2026-12-23T00:09:10.254509+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "0baa0dda5b4a518b148444e0034a42e96017a9b2e023c727a6c726b1fb06dd1b",
-   "scanned_at": "2026-12-20T14:04:44.643712+00:00",
+   "email_sha256": "d7f47f61ccf71ceafc8025149abbba9d6e7b585e08cc9374ca3c8b9f9c52e84a",
+   "scanned_at": "2026-12-23T00:09:10.162965+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "6dc371f38221b8cfb8516bebc7ad1b22c6304cf2aa435e7537d949ec93e54a5b",
-   "scanned_at": "2026-12-20T14:04:44.556460+00:00",
+   "email_sha256": "f21bbc88633c0bc59533d7c475da1b51d952ff45e8e475591875effdf8c7e644",
+   "scanned_at": "2026-12-23T00:09:10.034312+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "faedaa251624d79031f24659bfeba5fd14deb82a2b8a9724ff8041edd52182a4",
-   "scanned_at": "2026-12-20T14:04:44.481914+00:00",
+   "email_sha256": "8efcf8905ee08b47f776ee854c0ee70414594c5407d16f72f0d43458d3d3ded6",
+   "scanned_at": "2026-12-23T00:09:09.793357+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "dd3d763ebe718c7639deec69a8af4a022547f88aa3d45e656d707c060043bbc0",
-   "scanned_at": "2026-12-20T14:04:44.443390+00:00",
+   "email_sha256": "f1bfefbfd69b99604bdbfad6911572235ada21f92710a0ad4bef157b8b5b75e0",
+   "scanned_at": "2026-12-23T00:09:09.666428+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "666ec880196595c389af2bb2ced16cbff99fa7df5847bded65d241a162343b98",
-   "scanned_at": "2026-12-20T14:04:44.407613+00:00",
+   "email_sha256": "0e5410da7ca7f57c1fd5134905a4426e4401a39aac8c5c9b68f1288d7e1419e4",
+   "scanned_at": "2026-12-23T00:09:09.253460+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "71751343b6ba768a39cb6762d8ef346f2aaa270ca042d85079c1c30bbbc908db",
-   "scanned_at": "2026-12-20T14:04:44.378834+00:00",
+   "email_sha256": "c278a59d18ee2c093518eed26d66a7bdaed59bd06ec3882bd53e12054898cc7e",
+   "scanned_at": "2026-12-23T00:09:09.151715+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "0f1754733ed6b03fdfb20bdc7b17b99609f140fe40d64f919111e0227d9ca632",
-   "scanned_at": "2026-12-20T14:04:44.355165+00:00",
+   "email_sha256": "ed307be500a38a369765fefcc7278e56f36d990de7527949288496e22740abae",
+   "scanned_at": "2026-12-23T00:09:09.112018+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "423aefed90d3f9f6b1efde2c41eb4f456eca5911d373e10aae7157c6a40af143",
-   "scanned_at": "2026-12-20T14:04:44.331210+00:00",
+   "email_sha256": "53cba41b6401acfe956395886b18eec734bd6e3194a21c2ad9877e8724438853",
+   "scanned_at": "2026-12-23T00:09:09.075984+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "aa074582ed734b23e8264c93b2b5e2b330d4d26d71361a50001a4f4933f4e7cd",
-   "scanned_at": "2026-12-20T14:04:44.274291+00:00",
+   "email_sha256": "49a0313008c2f7269bf2ca40068b3057c2a546d3285d45008c7c80784c5b40b1",
+   "scanned_at": "2026-12-23T00:09:09.033475+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "2bd2db80c35fbdd3eabd093f8921d7367b46aceeb2d0c387be240246a3c368ff",
-   "scanned_at": "2026-12-20T14:04:44.231567+00:00",
+   "email_sha256": "f1c7d8f07a20b2af59b0e1b3702fbbcc9554adb6d54848f1e5c8a4ad69c3a1c0",
+   "scanned_at": "2026-12-23T00:09:08.984163+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "de060158a60a164d22ce1dc02158054cae98f706c0a92aa68c08d52c574c5730",
-   "scanned_at": "2026-12-20T14:04:44.210971+00:00",
+   "email_sha256": "0a1966f95c1c52bee44f8aa77a0cf4914c98e975f14dab213dd2c0ba9504c75b",
+   "scanned_at": "2026-12-23T00:09:08.866039+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "d9c06cbd8e34013423d0835d3520540ada48d380511a3272e2317ba8ee9511e5",
-   "scanned_at": "2026-12-20T14:04:44.183799+00:00",
+   "email_sha256": "98e8ae6ae0274b5250ca2f5229b2e4fde64acfa4b730e5a940a529be355082cd",
+   "scanned_at": "2026-12-23T00:09:08.808419+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "7df03f8bf4fcb2614833902b3555a68911b9aefd2d9c7b383229ab4bcbad430b",
-   "scanned_at": "2026-12-20T14:04:44.158748+00:00",
+   "email_sha256": "cca92f3a31637b97ff7da82cd3814162a4f6d044c916695670024b996de5d06e",
+   "scanned_at": "2026-12-23T00:09:08.766186+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "29c7e5f83bf25dc28b6b3fdf8c637306f01e6333eca32b1ae16c815484f4483f",
-   "scanned_at": "2026-12-20T14:04:44.109196+00:00",
+   "email_sha256": "2eb961b422d0940483c4a53624d5105dd15e83886d4eaa6dc72b859d80740cd8",
+   "scanned_at": "2026-12-23T00:09:08.720175+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "f655a7f656c06fd108dfdfd0cdf68e73e7829b585b079a6427cc3a75f4215f79",
-   "scanned_at": "2026-12-20T14:04:44.079048+00:00",
+   "email_sha256": "0a3a36cd37e8bb3c9d3b7d951c5aba505646e5b0046fed09c39852ce4a10f54d",
+   "scanned_at": "2026-12-23T00:09:08.660902+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "66f74583671ca73274007caee07b99585463ca301a01e95a3e689673d853100c",
-   "scanned_at": "2026-12-20T14:04:44.059943+00:00",
+   "email_sha256": "44baaedad9affa939166df52dd80ebf5493e6cec829b6f8b22ef4b37e25768cf",
+   "scanned_at": "2026-12-23T00:09:08.625697+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "3e5d5790cc800a05d3762d7c409b14ff6ed2447a18a86633c125a5fd376ef81c",
-   "scanned_at": "2026-12-20T14:04:44.025027+00:00",
+   "email_sha256": "7ecd0e8121fb2ddd392b3f79f0d115c70011ec95c992ee9833984c48f28fcf81",
+   "scanned_at": "2026-12-23T00:09:08.581193+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "53300ccdf302cd0bbfc3b55fefebb6d915b9b3066ecb366e1eaaf65b3619c71e",
-   "scanned_at": "2026-12-20T14:04:43.996357+00:00",
+   "email_sha256": "bee574722fe720291bac132efe7e461cd79483113937b81731a3573242427013",
+   "scanned_at": "2026-12-23T00:09:08.535793+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "38eb7bf09bb3793467e12b800ebc7e0d2613bbacb9a1c5e28549128e6af8843f",
-   "scanned_at": "2026-12-20T14:04:43.973904+00:00",
+   "email_sha256": "9a4cc2cdb9c1eb722f9d432deb735fc54bbcac01ad76e095d7a48e538e95d545",
+   "scanned_at": "2026-12-23T00:09:08.496680+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "a9994b4a21472f06dc857fa4cab7d545b42963dd20f6af9dfe15287ac6103c57",
-   "scanned_at": "2026-12-20T14:04:43.954653+00:00",
+   "email_sha256": "01ad7b4c06618e08b9b35e4d3565cf36846c6615f98241dce6346ee8d2187be7",
+   "scanned_at": "2026-12-23T00:09:08.460525+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "db5bf53fbb362ee061117b7e8cf1ae1bd3be12310cbdef12ab20931539312251",
-   "scanned_at": "2026-12-20T14:04:43.912839+00:00",
+   "email_sha256": "0f69ea8cd8dcbe01e3b235eb2df72fb8cfe50606e8aa8c11caed58487d51bc3c",
+   "scanned_at": "2026-12-23T00:09:08.385448+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "a6425cdd4b23415d1de5d6a09435c3da301a44784ad62fe196900b3079e81304",
-   "scanned_at": "2026-12-20T14:04:43.874873+00:00",
+   "email_sha256": "b50ad3d112bf297ae1985c745eb5f33bca2b80f6212f93e8332d24bf37537e48",
+   "scanned_at": "2026-12-23T00:09:08.338698+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "8e1ca9ffe27c578335c1912bf059c5b401d18745de9a0fced8f8cf49c928c53d",
-   "scanned_at": "2026-12-20T14:04:43.835994+00:00",
+   "email_sha256": "ec668d2bdfeeb45405f4ee41837c79a4e2910b0aa727065215d534bfd380a0cc",
+   "scanned_at": "2026-12-23T00:09:08.252285+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "452858452e07908c38d5860c15413afbad1c08a3cd1813c99d861f247269a8b7",
-   "scanned_at": "2026-12-20T14:04:43.806924+00:00",
+   "email_sha256": "1e0c069e839ce88908247f1de6d2328de4ac5b29f36b094767cf6e49326b5769",
+   "scanned_at": "2026-12-23T00:09:08.110034+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "ee31399de275a5c01392ea3f98f1f42ce368a2e6c3c71264d286b30259ef36a5",
-   "scanned_at": "2026-12-20T14:04:43.776140+00:00",
+   "email_sha256": "c4f6bea86cfae540b70bf7b1ec97974f5fe1b4684088803e6119046433298562",
+   "scanned_at": "2026-12-23T00:09:08.060933+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "7c7c63f8fb4ec5ae8d0d4b49e461bb231fb1f51c66005c4f10b316974d9cd900",
-   "scanned_at": "2026-12-20T14:04:43.755361+00:00",
+   "email_sha256": "4bb673f82f5db52312a680a40561483e378725243d10c14ee9f60c5e8dbf4f40",
+   "scanned_at": "2026-12-23T00:09:08.009832+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "27621942ca330a1ad463d69dc6e5ac525d10c5e29fe1c99faf688f5c03adc392",
-   "scanned_at": "2026-12-20T14:04:43.728696+00:00",
+   "email_sha256": "6b59bb2619cb03f7af011973226843808a9cf942b4f74136f23d531c7edaed10",
+   "scanned_at": "2026-12-23T00:09:07.775877+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "d0b802be630ecdc55226cbb72ed86f23700d61e8f2c68ec2a7ef80255abbda17",
-   "scanned_at": "2026-12-20T14:04:43.692071+00:00",
+   "email_sha256": "a47d1176b9e8013bbad249844b3371644be198361fa3b3c73971f73b572e324c",
+   "scanned_at": "2026-12-23T00:09:07.679209+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "1691757855c9c40e2e2e915dc28a82b396602049730dff71adb6b771a1abeada",
-   "scanned_at": "2026-12-20T14:04:43.658991+00:00",
+   "email_sha256": "8b6f75c799de06b324428dc84e1c1494ea0be207ac3a611b0d740794d72b3e99",
+   "scanned_at": "2026-12-23T00:09:07.585550+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "26fed30849fd9de2a137cebef6260ba6ddf8893ffb948c89eb67666be21d16a5",
-   "scanned_at": "2026-12-20T14:04:43.640041+00:00",
+   "email_sha256": "82a877959b9c4f965bf3bc09f9216f8ba0a79eb9f60050551db0ff5dbfad304a",
+   "scanned_at": "2026-12-23T00:09:07.524663+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "2e40ede7e14211987549f2817a57775ef103f99f8549f206e79af700ca511abe",
-   "scanned_at": "2026-12-20T14:04:43.578991+00:00",
+   "email_sha256": "f11b8fa13f8e2b83c7e6c810dd7dbcc366078f3d7feddff4bb675cb32545d58c",
+   "scanned_at": "2026-12-23T00:09:07.476306+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "5e4f13d26dce172328c2bb8b5047045217bfb962542852987c647c060c8095ad",
-   "scanned_at": "2026-12-20T14:04:43.552002+00:00",
+   "email_sha256": "c6617bfbaeb210a12a0fd6abe6e9798ec9d4e7cc0c53af5684628ae4af5601ea",
+   "scanned_at": "2026-12-23T00:09:07.412099+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "8a1bd0295c930fc24a2e6c35adbc04419c89b7220cf7c831633ca6adee816600",
-   "scanned_at": "2026-12-20T14:04:43.527538+00:00",
+   "email_sha256": "c87c488f126d3092155273f40f574de36993ed7ba9afbdbdd106be6656c6dfd8",
+   "scanned_at": "2026-12-23T00:09:07.358909+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "62067c09dfa83f0ef828bbc022908ca6e9f02ea4805a9b2dd83a26c8b6137a36",
-   "scanned_at": "2026-12-20T14:04:43.478497+00:00",
+   "email_sha256": "491642009cf8270e1b8f36666e2d7126191a00f194b53dbef991a12cbc5e1a4c",
+   "scanned_at": "2026-12-23T00:09:07.272458+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "0dd58e6120b936379a8d18dc222012247499d58827670f7fffe1e5f8500d2177",
-   "scanned_at": "2026-12-20T14:04:43.446968+00:00",
+   "email_sha256": "0491e4590fe205983b9c1cfa2ec62d192bd43df9632915b35a9490406102b085",
+   "scanned_at": "2026-12-23T00:09:06.996053+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "8d04a6ae3938690bbb5ac2767e878d5c15bc4cde844eadabad54af2eb63e5dd1",
-   "scanned_at": "2026-12-20T14:04:43.357705+00:00",
+   "email_sha256": "a7831f307b8dcbb3f2f5dc9b52339c1abfc12b53a54f0895ed20dafdff6538a5",
+   "scanned_at": "2026-12-23T00:09:06.963454+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "8ed9a28b580c43c377c1665c4c3f3207d1d955e796e738e5c1c4b5a50e8967eb",
-   "scanned_at": "2026-12-20T14:04:43.323198+00:00",
+   "email_sha256": "9f12d2a5ec67c900d8dd53263e238482b6a159c1416b942b334eda5df0177827",
+   "scanned_at": "2026-12-23T00:09:06.926631+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "cbaafd5468d862b16a3830ed2738a6de1bccf1b52db6980d758c866e8525d8c7",
-   "scanned_at": "2026-12-20T14:04:43.286736+00:00",
+   "email_sha256": "fae9c2492945b0f46b80c5ced3cf7fe4ce5e327ddb41ec1d481fc9e1f8fb77c6",
+   "scanned_at": "2026-12-23T00:09:06.851571+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "bf4aa6bc0ebe11e3d209f8ace227035e6562f4b51f4987b777b544b0a5b1f427",
-   "scanned_at": "2026-12-20T14:04:43.256875+00:00",
+   "email_sha256": "c37bbdeccab6620a68e95f12baca4e5dc8e53d77e940e4c2a221e8ce8b4bf5d7",
+   "scanned_at": "2026-12-23T00:09:06.784430+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -362,7 +407,8 @@
   },
   {
    "email_sha256": "bf03d5a38c1392e6a8823e902bdc178aa039fe6051ab73d46f76ca8474ae2845",
-   "scanned_at": "2026-12-20T14:04:43.204017+00:00",
+   "scanned_at": "2026-12-23T00:09:06.663207+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -370,7 +416,8 @@
   },
   {
    "email_sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
-   "scanned_at": "2026-12-20T14:04:42.421055+00:00",
+   "scanned_at": "2026-12-23T00:09:05.895314+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -378,7 +425,8 @@
   },
   {
    "email_sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
-   "scanned_at": "2026-12-20T14:04:42.377722+00:00",
+   "scanned_at": "2026-12-23T00:09:05.784520+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -386,7 +434,8 @@
   },
   {
    "email_sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
-   "scanned_at": "2026-12-20T14:04:42.356783+00:00",
+   "scanned_at": "2026-12-23T00:09:05.074066+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -394,7 +443,8 @@
   },
   {
    "email_sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
-   "scanned_at": "2026-12-20T14:04:42.338199+00:00",
+   "scanned_at": "2026-12-23T00:09:04.867711+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -402,7 +452,8 @@
   },
   {
    "email_sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
-   "scanned_at": "2026-12-20T14:04:42.279849+00:00",
+   "scanned_at": "2026-12-23T00:09:04.626842+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -410,7 +461,8 @@
   },
   {
    "email_sha256": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
-   "scanned_at": "2026-12-20T14:04:42.256904+00:00",
+   "scanned_at": "2026-12-23T00:09:04.508723+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -418,7 +470,8 @@
   },
   {
    "email_sha256": "0fbfcf1045e8f1ccaf8c13871012d22410f8b46274d2f4b11c257e4476848f7d",
-   "scanned_at": "2026-12-20T14:04:42.234749+00:00",
+   "scanned_at": "2026-12-23T00:09:04.371393+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -426,7 +479,8 @@
   },
   {
    "email_sha256": "39ea2e22ae3574edafbe9760c691cb757192a98bde369884801dbf75ae23e208",
-   "scanned_at": "2026-12-20T14:04:42.209273+00:00",
+   "scanned_at": "2026-12-23T00:09:04.204804+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -434,7 +488,8 @@
   },
   {
    "email_sha256": "082bcd2fef287622370b7626dc6ade8bd1caf24394a17316306cb07421421a2f",
-   "scanned_at": "2026-12-20T14:04:42.155164+00:00",
+   "scanned_at": "2026-12-23T00:09:04.049197+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -442,7 +497,8 @@
   },
   {
    "email_sha256": "7c06cae138dbd8967aaab71bee84bcec21d1848d2c2467e99fcc500dba2beae5",
-   "scanned_at": "2026-12-20T14:04:42.137824+00:00",
+   "scanned_at": "2026-12-23T00:09:03.980565+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -450,7 +506,8 @@
   },
   {
    "email_sha256": "082bcd2fef287622370b7626dc6ade8bd1caf24394a17316306cb07421421a2f",
-   "scanned_at": "2026-12-20T14:04:42.114912+00:00",
+   "scanned_at": "2026-12-23T00:09:03.569019+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -458,7 +515,8 @@
   },
   {
    "email_sha256": "43c781823f147e1ef4c20167b22fb70885f65c282af2323843d767dbb6adcfc8",
-   "scanned_at": "2026-12-20T14:04:42.052968+00:00",
+   "scanned_at": "2026-12-23T00:09:03.313433+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -466,7 +524,8 @@
   },
   {
    "email_sha256": "6a9a2febec2c81e329a65e778e81bfd383238ca87086dd8055fa4580039eaabd",
-   "scanned_at": "2026-12-20T14:04:41.695064+00:00",
+   "scanned_at": "2026-12-23T00:09:02.211504+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": "example.com",
    "signals": [],
@@ -474,7 +533,8 @@
   },
   {
    "email_sha256": "0546df1287cd5998d39840d4f3271208b82c9fbec43820382c891dd8f74e1813",
-   "scanned_at": "2026-12-20T14:04:40.154907+00:00",
+   "scanned_at": "2026-12-23T00:08:59.901255+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -482,7 +542,8 @@
   },
   {
    "email_sha256": "79aa7a38aa7b07fda19c07257c3ef2f8b78a3fbbc54b0732753593afa7eae0c6",
-   "scanned_at": "2026-12-20T14:04:40.115122+00:00",
+   "scanned_at": "2026-12-23T00:08:59.844127+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -490,7 +551,8 @@
   },
   {
    "email_sha256": "0546df1287cd5998d39840d4f3271208b82c9fbec43820382c891dd8f74e1813",
-   "scanned_at": "2026-12-20T14:04:36.957408+00:00",
+   "scanned_at": "2026-12-23T00:08:54.657548+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -498,7 +560,8 @@
   },
   {
    "email_sha256": "6e72d7bdaf93d8945cb47e87b8341d1eaba373ee571c9428b23e214263e0649f",
-   "scanned_at": "2026-12-20T14:04:36.360015+00:00",
+   "scanned_at": "2026-12-23T00:08:53.408710+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -506,7 +569,8 @@
   },
   {
    "email_sha256": "cc462b6ebf0351f83789179341e916f8bf0e154ebccd045bd127cec2ee79e908",
-   "scanned_at": "2026-12-20T14:04:36.008891+00:00",
+   "scanned_at": "2026-12-23T00:08:52.906577+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -514,7 +578,8 @@
   },
   {
    "email_sha256": "1e46925b423b39e97aad94209789512b50b47b185557d97b0c6380a57267ef79",
-   "scanned_at": "2026-12-20T14:04:35.679750+00:00",
+   "scanned_at": "2026-12-23T00:08:52.490404+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -522,15 +587,17 @@
   },
   {
    "email_sha256": "6a9a2febec2c81e329a65e778e81bfd383238ca87086dd8055fa4580039eaabd",
-   "scanned_at": "2026-12-20T14:04:35.404905+00:00",
+   "scanned_at": "2026-12-23T00:08:51.940256+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": "example.com",
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "1b866b7894d8ff66a006468e0f1b301213ee02547f8863caaadd4538f4654c37",
-   "scanned_at": "2026-12-20T14:04:34.648361+00:00",
+   "email_sha256": "f6acfb6a1eab2ae17aa4761b47ef602da09f71b1d92bbf542509ae774769a3ef",
+   "scanned_at": "2026-12-23T00:08:51.098819+00:00",
+   "scanned_by": "amy",
    "score": 40,
    "sender_domain": "example.com",
    "signals": [
@@ -541,7 +608,8 @@
   },
   {
    "email_sha256": "2a8fd6bd8b4da6ad17dc3072e4db91e49217c088073e2506db956dceb26650f9",
-   "scanned_at": "2026-12-20T14:04:34.437519+00:00",
+   "scanned_at": "2026-12-23T00:08:50.819554+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -549,7 +617,8 @@
   },
   {
    "email_sha256": "d24581e03f3d1c683f327568ee09dde4ce7a60b0a41f02768bbdd02e06b636b4",
-   "scanned_at": "2026-12-20T14:04:34.396726+00:00",
+   "scanned_at": "2026-12-23T00:08:50.773376+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -557,7 +626,8 @@
   },
   {
    "email_sha256": "ae9b8b0e9f8e44fc8cb9ad56e4b6516242531409320a8caf797a97a82f319eff",
-   "scanned_at": "2026-12-20T14:04:34.368859+00:00",
+   "scanned_at": "2026-12-23T00:08:50.727939+00:00",
+   "scanned_by": "amy",
    "score": 55,
    "sender_domain": null,
    "signals": [
@@ -567,16 +637,18 @@
    "verdict": "phishing"
   },
   {
-   "email_sha256": "25987e37f629e228bbe875c117f31d0217575919f8fed9937b3c35fcef33adb1",
-   "scanned_at": "2026-12-20T14:04:34.282469+00:00",
+   "email_sha256": "a3a93cfd53b1bf488c86cdf4b50c077dd5fc8da1afc8673d7387fdfc4bc7930b",
+   "scanned_at": "2026-12-23T00:08:50.281404+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": "example.com",
    "signals": [],
    "verdict": "likely_legitimate"
   },
   {
-   "email_sha256": "25987e37f629e228bbe875c117f31d0217575919f8fed9937b3c35fcef33adb1",
-   "scanned_at": "2026-12-20T14:04:34.254981+00:00",
+   "email_sha256": "a3a93cfd53b1bf488c86cdf4b50c077dd5fc8da1afc8673d7387fdfc4bc7930b",
+   "scanned_at": "2026-12-23T00:08:50.243190+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": "example.com",
    "signals": [],
@@ -584,7 +656,8 @@
   },
   {
    "email_sha256": "42905fa1346e7196ece8be03c6f6f0cb074508f6fe02c19d08d5094a2b481bc2",
-   "scanned_at": "2026-12-20T14:04:34.182350+00:00",
+   "scanned_at": "2026-12-23T00:08:49.970671+00:00",
+   "scanned_by": "amy",
    "score": 25,
    "sender_domain": "promo.example.net",
    "signals": [
@@ -597,7 +670,8 @@
   },
   {
    "email_sha256": "fe9fbcac2e470628649228b5274360dcd31edfef34e0868657a3c877bb6a2e11",
-   "scanned_at": "2026-12-20T14:04:34.161015+00:00",
+   "scanned_at": "2026-12-23T00:08:49.870120+00:00",
+   "scanned_by": "amy",
    "score": 100,
    "sender_domain": null,
    "signals": [
@@ -611,7 +685,8 @@
   },
   {
    "email_sha256": "bfaef606e624ed8d045c17836947ba29ca467631cd09cb67b583d7d8565694ed",
-   "scanned_at": "2026-12-20T14:04:34.141467+00:00",
+   "scanned_at": "2026-12-23T00:08:49.779494+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -619,7 +694,8 @@
   },
   {
    "email_sha256": "42e6fa99a14d47cbdf7fa9b4832bff0cf61532068f4f44fb6207a6c7e25198af",
-   "scanned_at": "2026-12-20T14:04:34.060169+00:00",
+   "scanned_at": "2026-12-23T00:08:49.753183+00:00",
+   "scanned_by": "amy",
    "score": 100,
    "sender_domain": "examplebank.test",
    "signals": [
@@ -637,7 +713,8 @@
   },
   {
    "email_sha256": "7a2dacb8e4f9f5d9d24d070c907f5504ef68d903a1190d36d07361c4ea6d2c88",
-   "scanned_at": "2026-12-20T14:04:33.760111+00:00",
+   "scanned_at": "2026-12-23T00:08:49.728820+00:00",
+   "scanned_by": "amy",
    "score": 100,
    "sender_domain": "examp1ebank.test",
    "signals": [
@@ -654,7 +731,8 @@
   },
   {
    "email_sha256": "9eca96a27eb7c828a8aea0d4d2b8e7a27fd21ab505a02355a772d6d066235638",
-   "scanned_at": "2026-12-20T14:04:33.724836+00:00",
+   "scanned_at": "2026-12-23T00:08:49.694358+00:00",
+   "scanned_by": "amy",
    "score": 100,
    "sender_domain": "billing.example.net",
    "signals": [
@@ -668,7 +746,8 @@
   },
   {
    "email_sha256": "14ac3a6f8b664a6ad466361c1685dace112013db5ad7e093dd5a884ee0c55e0e",
-   "scanned_at": "2026-12-20T14:04:33.664879+00:00",
+   "scanned_at": "2026-12-23T00:08:49.646703+00:00",
+   "scanned_by": "amy",
    "score": 80,
    "sender_domain": "news.example.net",
    "signals": [
@@ -683,7 +762,8 @@
   },
   {
    "email_sha256": "54422b63a8b14d61c61d38e6a615d32bb86d66bc82f1da08b1615d068b572a66",
-   "scanned_at": "2026-12-20T14:04:33.643106+00:00",
+   "scanned_at": "2026-12-23T00:08:49.592656+00:00",
+   "scanned_by": "amy",
    "score": 100,
    "sender_domain": "helpdesk.example.net",
    "signals": [
@@ -696,7 +776,8 @@
   },
   {
    "email_sha256": "3692455c63df0930a4fc21968e83d205ad4704e11e9ba21cca756944d2ce9c5c",
-   "scanned_at": "2026-12-20T14:04:33.618909+00:00",
+   "scanned_at": "2026-12-23T00:08:49.472108+00:00",
+   "scanned_by": "amy",
    "score": 65,
    "sender_domain": "staff-portal.example.net",
    "signals": [
@@ -709,7 +790,8 @@
   },
   {
    "email_sha256": "726a9a4fbb59764531700c7435b81d4e3ff61cee57983268e25d9a2979637daf",
-   "scanned_at": "2026-12-20T14:04:33.590512+00:00",
+   "scanned_at": "2026-12-23T00:08:49.436770+00:00",
+   "scanned_by": "amy",
    "score": 10,
    "sender_domain": "docs.example.com",
    "signals": [
@@ -720,7 +802,8 @@
   },
   {
    "email_sha256": "7c7f0b0ebe3e946a46d5a9e087fd2b20b3d54b52c9864b912ee6471b0ab6d895",
-   "scanned_at": "2026-12-20T14:04:33.534134+00:00",
+   "scanned_at": "2026-12-23T00:08:49.408395+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": "examplebank.test",
    "signals": [
@@ -730,7 +813,8 @@
   },
   {
    "email_sha256": "0fd0d589f22eb01627372bf0fae7bcc4cc1fc03f238e1e1723694dcbce5e69f6",
-   "scanned_at": "2026-12-20T14:04:33.463138+00:00",
+   "scanned_at": "2026-12-23T00:08:49.329731+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": "example.org",
    "signals": [
@@ -740,7 +824,8 @@
   },
   {
    "email_sha256": "7bd9978da19d83c538ef20d53b3c19bc242e403d45a26788375ff27688a2e71c",
-   "scanned_at": "2026-12-20T14:04:33.380210+00:00",
+   "scanned_at": "2026-12-23T00:08:49.140456+00:00",
+   "scanned_by": "amy",
    "score": 10,
    "sender_domain": "example.org",
    "signals": [
@@ -752,7 +837,8 @@
   },
   {
    "email_sha256": "5bc409ddea04f96dfa4b76bca3a0dff61237e92cc869273caa8b7e25e96ede56",
-   "scanned_at": "2026-12-20T14:04:33.333522+00:00",
+   "scanned_at": "2026-12-23T00:08:49.025147+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": "accounts.example.com",
    "signals": [
@@ -762,7 +848,8 @@
   },
   {
    "email_sha256": "b55c90c983668a9c4e8a825c3fa96a3751143618b46d7e5e3cc3a9023fbcfaf5",
-   "scanned_at": "2026-12-20T14:04:33.272985+00:00",
+   "scanned_at": "2026-12-23T00:08:48.977863+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": "example.com",
    "signals": [
@@ -772,7 +859,8 @@
   },
   {
    "email_sha256": "42905fa1346e7196ece8be03c6f6f0cb074508f6fe02c19d08d5094a2b481bc2",
-   "scanned_at": "2026-12-20T14:04:33.198421+00:00",
+   "scanned_at": "2026-12-23T00:08:48.921048+00:00",
+   "scanned_by": "amy",
    "score": 25,
    "sender_domain": "promo.example.net",
    "signals": [
@@ -785,7 +873,8 @@
   },
   {
    "email_sha256": "fe9fbcac2e470628649228b5274360dcd31edfef34e0868657a3c877bb6a2e11",
-   "scanned_at": "2026-12-20T14:04:33.145833+00:00",
+   "scanned_at": "2026-12-23T00:08:48.859154+00:00",
+   "scanned_by": "amy",
    "score": 100,
    "sender_domain": null,
    "signals": [
@@ -799,7 +888,8 @@
   },
   {
    "email_sha256": "bfaef606e624ed8d045c17836947ba29ca467631cd09cb67b583d7d8565694ed",
-   "scanned_at": "2026-12-20T14:04:33.111573+00:00",
+   "scanned_at": "2026-12-23T00:08:48.598443+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": null,
    "signals": [],
@@ -807,7 +897,8 @@
   },
   {
    "email_sha256": "42e6fa99a14d47cbdf7fa9b4832bff0cf61532068f4f44fb6207a6c7e25198af",
-   "scanned_at": "2026-12-20T14:04:33.061557+00:00",
+   "scanned_at": "2026-12-23T00:08:48.554094+00:00",
+   "scanned_by": "amy",
    "score": 100,
    "sender_domain": "examplebank.test",
    "signals": [
@@ -825,7 +916,8 @@
   },
   {
    "email_sha256": "7a2dacb8e4f9f5d9d24d070c907f5504ef68d903a1190d36d07361c4ea6d2c88",
-   "scanned_at": "2026-12-20T14:04:33.002092+00:00",
+   "scanned_at": "2026-12-23T00:08:48.470146+00:00",
+   "scanned_by": "amy",
    "score": 100,
    "sender_domain": "examp1ebank.test",
    "signals": [
@@ -842,7 +934,8 @@
   },
   {
    "email_sha256": "9eca96a27eb7c828a8aea0d4d2b8e7a27fd21ab505a02355a772d6d066235638",
-   "scanned_at": "2026-12-20T14:04:32.967053+00:00",
+   "scanned_at": "2026-12-23T00:08:48.411412+00:00",
+   "scanned_by": "amy",
    "score": 100,
    "sender_domain": "billing.example.net",
    "signals": [
@@ -856,7 +949,8 @@
   },
   {
    "email_sha256": "14ac3a6f8b664a6ad466361c1685dace112013db5ad7e093dd5a884ee0c55e0e",
-   "scanned_at": "2026-12-20T14:04:32.934679+00:00",
+   "scanned_at": "2026-12-23T00:08:48.358558+00:00",
+   "scanned_by": "amy",
    "score": 80,
    "sender_domain": "news.example.net",
    "signals": [
@@ -871,7 +965,8 @@
   },
   {
    "email_sha256": "54422b63a8b14d61c61d38e6a615d32bb86d66bc82f1da08b1615d068b572a66",
-   "scanned_at": "2026-12-20T14:04:32.881295+00:00",
+   "scanned_at": "2026-12-23T00:08:48.303072+00:00",
+   "scanned_by": "amy",
    "score": 100,
    "sender_domain": "helpdesk.example.net",
    "signals": [
@@ -884,7 +979,8 @@
   },
   {
    "email_sha256": "3692455c63df0930a4fc21968e83d205ad4704e11e9ba21cca756944d2ce9c5c",
-   "scanned_at": "2026-12-20T14:04:32.841428+00:00",
+   "scanned_at": "2026-12-23T00:08:48.228217+00:00",
+   "scanned_by": "amy",
    "score": 65,
    "sender_domain": "staff-portal.example.net",
    "signals": [
@@ -897,7 +993,8 @@
   },
   {
    "email_sha256": "726a9a4fbb59764531700c7435b81d4e3ff61cee57983268e25d9a2979637daf",
-   "scanned_at": "2026-12-20T14:04:32.787703+00:00",
+   "scanned_at": "2026-12-23T00:08:48.147602+00:00",
+   "scanned_by": "amy",
    "score": 10,
    "sender_domain": "docs.example.com",
    "signals": [
@@ -908,7 +1005,8 @@
   },
   {
    "email_sha256": "7c7f0b0ebe3e946a46d5a9e087fd2b20b3d54b52c9864b912ee6471b0ab6d895",
-   "scanned_at": "2026-12-20T14:04:32.737325+00:00",
+   "scanned_at": "2026-12-23T00:08:48.034908+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": "examplebank.test",
    "signals": [
@@ -918,7 +1016,8 @@
   },
   {
    "email_sha256": "0fd0d589f22eb01627372bf0fae7bcc4cc1fc03f238e1e1723694dcbce5e69f6",
-   "scanned_at": "2026-12-20T14:04:32.647118+00:00",
+   "scanned_at": "2026-12-23T00:08:47.926291+00:00",
+   "scanned_by": "amy",
    "score": 0,
    "sender_domain": "example.org",
    "signals": [
@@ -928,7 +1027,8 @@
   },
   {
    "email_sha256": "7bd9978da19d83c538ef20d53b3c19bc242e403d45a26788375ff27688a2e71c",
-   "scanned_at": "2026-12-20T14:04:32.558845+00:00",
+   "scanned_at": "2026-12-23T00:08:47.763371+00:00",
+   "scanned_by": "amy",
    "score": 10,
    "sender_domain": "example.org",
    "signals": [

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, history, scan, scanForm, version } from "./client";
-import { isHistory, isScanResult, isVersionInfo } from "./types";
+import { isHistory, isScanResult, isUserList, isVersionInfo } from "./types";
 
 // Responses the contract suite recorded from the Spring Boot API (scripts/contract.sh fixtures).
 const fixtures = import.meta.glob<unknown>("./fixtures/*.json", { import: "default", eager: true });
@@ -24,15 +24,16 @@ afterEach(() => {
 
 describe("the recorded API responses", () => {
   it("are all here", () => {
-    expect(Object.keys(fixtures).length).toBeGreaterThanOrEqual(17);
+    expect(Object.keys(fixtures).length).toBeGreaterThanOrEqual(18);
   });
 
   it.each(Object.keys(fixtures).filter((name) => name.includes("/scan_")))("%s is a ScanResult", (name) => {
     expect(isScanResult(fixtures[name])).toBe(true);
   });
 
-  it("history and version match their types", () => {
+  it("history, users and version match their types", () => {
     expect(isHistory(fixture("history"))).toBe(true);
+    expect(isUserList(fixture("users"))).toBe(true);
     expect(isVersionInfo(fixture("version"))).toBe(true);
   });
 

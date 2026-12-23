@@ -33,6 +33,7 @@ export interface HistoryItem {
   verdict: Verdict;
   score: number;
   signals: string[];
+  scanned_by: string;
 }
 
 export interface VersionInfo {
@@ -50,9 +51,24 @@ export interface Person {
   role: Role;
 }
 
+/** Somebody of the admin's organisation. No role: a change of it broke off, and until it is set again they can't get in. */
+export interface User {
+  id: string;
+  login: string;
+  role: Role | null;
+  disabled: boolean;
+  must_change_password: boolean;
+}
+
+export interface UserList {
+  users: User[];
+  truncated: boolean;
+}
+
+export const ROLES: readonly Role[] = ["employee", "analyst", "admin"];
+
 const VERDICTS: readonly string[] = ["phishing", "suspicious", "likely_legitimate"];
 const HISTORY_STATUSES: readonly string[] = ["ok", "unavailable", "skipped"];
-const ROLES: readonly string[] = ["admin", "analyst", "employee"];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -108,7 +124,8 @@ export function isHistoryItem(value: unknown): value is HistoryItem {
     isNullableString(value.sender_domain) &&
     isVerdict(value.verdict) &&
     typeof value.score === "number" &&
-    isStringArray(value.signals)
+    isStringArray(value.signals) &&
+    typeof value.scanned_by === "string"
   );
 }
 
@@ -120,15 +137,37 @@ export function isVersionInfo(value: unknown): value is VersionInfo {
   return isObject(value) && typeof value.version === "string" && typeof value.rules_version === "string";
 }
 
+function isRole(value: unknown): value is Role {
+  return (ROLES as readonly unknown[]).includes(value);
+}
+
 function isPerson(value: unknown): value is Person {
   return (
     isObject(value) &&
     typeof value.id === "string" &&
     typeof value.login === "string" &&
     typeof value.organisation === "string" &&
-    typeof value.role === "string" &&
-    ROLES.includes(value.role)
+    isRole(value.role)
   );
+}
+
+function isUser(value: unknown): value is User {
+  return (
+    isObject(value) &&
+    typeof value.id === "string" &&
+    typeof value.login === "string" &&
+    (value.role === null || isRole(value.role)) &&
+    typeof value.disabled === "boolean" &&
+    typeof value.must_change_password === "boolean"
+  );
+}
+
+export function isUserList(value: unknown): value is UserList {
+  return isObject(value) && Array.isArray(value.users) && value.users.every(isUser) && typeof value.truncated === "boolean";
+}
+
+export function isTemporaryPassword(value: unknown): value is { temporary_password: string } {
+  return isObject(value) && typeof value.temporary_password === "string";
 }
 
 export function isUserAnswer(value: unknown): value is { user: Person } {

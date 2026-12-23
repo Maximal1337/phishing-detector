@@ -2,8 +2,8 @@
 // read them, and nothing here stores a password. Every call carries its own X-Request-Id, which the API logs, so a
 // problem seen in the UI can be found in the API's and the detector's log lines.
 
-import { isHistory, isNewPasswordRequired, isScanResult, isUserAnswer, isVersionInfo, type HistoryItem, type Person,
-  type ScanResult, type VersionInfo } from "./types";
+import { isHistory, isNewPasswordRequired, isScanResult, isTemporaryPassword, isUserAnswer, isUserList, isVersionInfo,
+  type HistoryItem, type Person, type Role, type ScanResult, type UserList, type VersionInfo } from "./types";
 
 // The API refuses a whole request body of 1,048,576 bytes or more (413), so a file near this size is refused too: the
 // form's framing adds a few hundred bytes.
@@ -138,6 +138,38 @@ export async function signIn(name: string, password: string, newPassword?: strin
 /** Signs this browser out. Every answer of the server clears its cookies, an error too. */
 export async function signOut(): Promise<void> {
   await call("/api/session", { method: "DELETE" });
+}
+
+/** Everybody in the admin's own organisation. */
+export async function users(): Promise<UserList> {
+  const body = await call("/api/users");
+  if (!isUserList(body)) {
+    throw unexpected();
+  }
+  return body;
+}
+
+/** Makes a person; the answer is the only place that ever shows the temporary password. */
+export async function addUser(login: string, role: Role): Promise<{ login: string; password: string }> {
+  const body = await call("/api/users", { method: "POST", json: { login, role } });
+  if (!isTemporaryPassword(body) || !isUserAnswer(body)) {
+    throw unexpected();
+  }
+  return { login: body.user.login, password: body.temporary_password };
+}
+
+export async function changeUser(id: string, change: { role: Role } | { disabled: boolean }): Promise<null> {
+  await call(`/api/users/${id}`, { method: "PATCH", json: change });
+  return null;
+}
+
+/** Gives the person a new temporary password. */
+export async function resetPassword(id: string): Promise<string> {
+  const body = await call(`/api/users/${id}/password`, { method: "POST" });
+  if (!isTemporaryPassword(body)) {
+    throw unexpected();
+  }
+  return body.temporary_password;
 }
 
 /** Changes the own password; every browser of this person is then signed out, this one too. */
