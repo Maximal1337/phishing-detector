@@ -9,7 +9,10 @@ evidence that it had reached the API.
 - a request that failed on the client and appears in neither log didn't reach the app: counted, not a failure;
 - every answer the client got must have been logged by the API, and its analysis by the detector (every 200 scan
   calls the detector's /verdict): without that evidence the check above would prove nothing;
-- when the client got no answer at all, the check fails and says what the API logged about its requests.
+- when the client got no answer at all, the check fails too.
+
+A failure is also printed as an error for GitHub's page of the run, with what the API logged about the requests: the log
+itself can't be read there without signing in.
 
     { docker compose ... logs --no-log-prefix api; docker compose ... logs --no-log-prefix detector; } \
         | docker compose ... run -T runner python contract_tests/check_graceful.py
@@ -50,17 +53,18 @@ def main() -> int:
     print(f"graceful stop: the API logged {len(api)} of the phase's requests, the detector {len(detector)}; "
           f"{len(completed)} answered, {len(failed)} failed on the client {by_error}, of which {len(lost)} had "
           f"reached the API (lost in flight)")  # fmt: skip
-    if not completed:  # on GitHub's page of the run, where the log itself can't be read without signing in
-        print(f"\n::error title=check_graceful.py::no scan was answered; the API logged {len(api)} of them "
-              f"{dict(Counter(api.values()))} and {dict(troubles.most_common(5))}")  # fmt: skip
-        return 1
     if lost:
         print(f"  lost in flight: {[(r, failed[r]) for r in lost[:10]]}")
     if unlogged_answers:
         print(f"  answered but not logged: {unlogged_answers[:10]}")
     if no_detector_line:
         print(f"  answered but missing from the detector's log: {no_detector_line[:10]}")
-    return 1 if lost or unlogged_answers or no_detector_line or not api else 0
+    problem = ("no scan was answered" if not completed else f"{len(lost)} lost in flight" if lost
+               else "an answer is missing from a log" if unlogged_answers or no_detector_line else None)  # fmt: skip
+    if problem:
+        print(f"\n::error title=check_graceful.py::{problem}; {len(completed)} answered, {len(failed)} failed {by_error}; "
+              f"the API logged {dict(Counter(api.values()))} and {dict(troubles.most_common(5))}")  # fmt: skip
+    return 1 if problem else 0
 
 
 if __name__ == "__main__":
