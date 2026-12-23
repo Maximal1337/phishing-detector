@@ -145,11 +145,11 @@ run "two_tasks_may_call_cognito" {
   }
 
   assert {
-    condition = { for name, task in aws_ecs_task_definition.main : name => task.task_role_arn } == {
+    condition = { for name, task in aws_ecs_task_definition.main : name => coalesce(task.task_role_arn, "none") } == {
       api         = "arn:aws:iam::111122223333:role/triage-api-task"
       first-admin = "arn:aws:iam::111122223333:role/triage-first-admin-task"
-      detector    = null
-      migrate     = null
+      detector    = "none"
+      migrate     = "none"
     }
     error_message = "The detector reads hostile mail and migrate owns the database: neither may have AWS rights of its own."
   }
