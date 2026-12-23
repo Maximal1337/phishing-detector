@@ -216,7 +216,8 @@ docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" ps -a   # migra
 The first build downloads the JDK, Node and Gradle with the locked dependencies (about 0.7 GB) and runs the UI checks
 and the Java unit tests; later builds reuse the layers. Open http://127.0.0.1:8000 in Chrome or Firefox and sign in as
 `admin@local` with your `ORG_ADMIN_PASSWORD`; the same form then asks for a password of your own (15 to 64 characters).
-The pages: Scan (paste or upload), History (the latest 100 scans, with filters) and Dashboard. Only `127.0.0.1:8000` is
+The pages: Scan (paste or upload), History (the latest 100 scans, with filters), Dashboard and, for an admin, Accounts
+(add people, change a role, disable an account, reset a password). Only `127.0.0.1:8000` is
 published; the database, the cache and the stand-in are reachable only inside the stack (`docker compose -p phishdet-triage -f ... exec db sh -c 'psql -U "$POSTGRES_USER" phishdet'`).
 Stop with `docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" down`; `down -v` also deletes the local
 database.
@@ -253,13 +254,17 @@ The API. `/healthz`, the pages and `POST /api/session` are open; every other `/a
 | Call | What it does |
 |---|---|
 | `POST /api/scan` | scans the multipart field `email` or the form field `text`; the result as JSON plus `cached` |
-| `GET /api/history?limit=20` | the latest scans of your organisation (1 to 100) |
+| `GET /api/history?limit=20` | the latest scans (1 to 100) with who made them: an employee's own ones, for an analyst or an admin the whole organisation's |
 | `GET /api/version` | the app's and the rules' version |
 | `GET /healthz` | exactly `{"status":"ok"}` |
 | `POST /api/session` | signs in: JSON `name`, `password` and, with a temporary password, `new_password` |
 | `GET /api/session` | who is signed in |
 | `DELETE /api/session` | signs this browser out |
 | `PUT /api/session/password` | changes the own password: JSON `current` and `new` |
+| `GET /api/users` | for admins, like the three below: everybody in the own organisation |
+| `POST /api/users` | adds a person: JSON `login` and `role` (`employee`, `analyst` or `admin`); the answer is the only place that ever shows the temporary password |
+| `PATCH /api/users/{id}` | JSON `role`, or `disabled` as true or false |
+| `POST /api/users/{id}/password` | gives the person a new temporary password |
 
 With `curl`, sign in once, then send the cookies along (the password goes in through standard input, so it is in no
 command line; the file `cookies.txt` is as good as your sign-in for up to 8 hours). The first command is for an account
@@ -295,7 +300,7 @@ What a client notices, each pinned by the contract suite (`contract_tests/test_c
 - **Who may call what.** An unknown path under `/api/` answers 401 to a stranger, like a known one, and 404 to somebody
   signed in. A 401 clears the cookies; a 503 of the sign-in service keeps them.
 - **JSON calls** take only `Content-Type: application/json` (else 415), at most 4,096 bytes (else 413), and the fields
-  above as strings (else 400). Other fields are ignored.
+  above as strings, `disabled` as true or false (else 400). Other fields are ignored.
 - **Request ids.** `X-Request-Id` is echoed only if it matches `^[A-Za-z0-9._-]{1,64}$`; otherwise a new 32-hex id
   replaces it.
 - **Cross-site writes.** A POST, PUT, PATCH or DELETE with `Sec-Fetch-Site: cross-site` or `same-site`, or with an
@@ -429,6 +434,13 @@ file or the runner's tools.
   them and they work only through this API. The access token is checked on every call (signature, issuer, client,
   expiry, name and role) and renewed after 5 minutes, which is when a change made in Cognito takes effect; after 8 hours
   one signs in again. A new `COOKIE_KEY` signs everybody out.
+- **Roles.** An employee scans and sees the own scans; an analyst sees the organisation's; an admin also looks after its
+  accounts. A person has exactly one role, and with none or two of them nobody gets in. An admin's calls name people and
+  groups only of the admin's own organisation, so somebody of another one is as unknown as nobody (404). A new role,
+  a disabled account and a reset password end the person's sessions at the next renewal, within 5 minutes; but every
+  change of an account first asks Cognito whether the caller is still an admin, so one who has just been removed changes
+  nothing more. Nobody changes the own account that way, so an organisation doesn't lose its last admin by accident. A
+  test calls every endpoint the app has as everybody it can meet, and fails for one it doesn't know.
 - **Signing out** ends only this browser. A password change ends every browser of the person: at the next renewal, so
   within 5 minutes. While Cognito can't be reached, a sign-out still clears the cookies, but the session itself lives on
   for up to 8 hours; the page says so. Cognito locks a name after 5 wrong passwords for up to 15 minutes, so somebody
