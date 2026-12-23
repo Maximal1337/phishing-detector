@@ -82,6 +82,10 @@ function isVerdict(value: unknown): value is Verdict {
   return typeof value === "string" && VERDICTS.includes(value);
 }
 
+function isScore(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100;
+}
+
 function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === "string";
 }
@@ -102,7 +106,7 @@ export function isScanResult(value: unknown): value is ScanResult {
     isObject(value) &&
     (value.input_type === "email" || value.input_type === "body_only") &&
     isVerdict(value.verdict) &&
-    typeof value.score === "number" &&
+    isScore(value.score) &&
     Array.isArray(value.indicators) &&
     value.indicators.every(isIndicator) &&
     isStringArray(value.notes) &&
@@ -123,7 +127,7 @@ export function isHistoryItem(value: unknown): value is HistoryItem {
     typeof value.email_sha256 === "string" &&
     isNullableString(value.sender_domain) &&
     isVerdict(value.verdict) &&
-    typeof value.score === "number" &&
+    isScore(value.score) &&
     isStringArray(value.signals) &&
     typeof value.scanned_by === "string"
   );

@@ -22,12 +22,14 @@ fail() {  # GitHub shows such a line on the run's page
 }
 
 log=$(mktemp)
+trap 'rm -f "$log"' EXIT
 if ! docker build --progress=plain --platform linux/amd64 --provenance=false --sbom=false --build-arg APP_VERSION=ci -f "$dockerfile" \
         -t "$image" . 2>&1 | tee "$log"; then
     tests=$(grep -E ' FAILED$| FAIL ' "$log" | head -n 5 | tr '\n' ';') || true
     fail "the image doesn't build: ${tests:-see the log}"
 fi
 rm -f "$log"
+trap - EXIT
 
 # A plain `docker run` passes no --user, so an image that lost its USER line would run as root there.
 user=$(docker image inspect -f '{{.Config.User}}' "$image")
@@ -46,13 +48,22 @@ trap 'docker logs "$container" 2>&1 | tail -n 20 || true; docker rm -f "$contain
 docker run -d --name "$container" -p "127.0.0.1:$host_port:$port" --read-only --tmpfs /tmp --cap-drop ALL \
     --security-opt no-new-privileges "$image" >/dev/null
 
+probe() {
+    curl -sS --connect-timeout 2 --max-time 5 -w ' %{http_code}' "http://127.0.0.1:$host_port$1"
+}
+
 body=""
 for _ in $(seq 60); do
-    body=$(curl -fsS "http://127.0.0.1:$host_port/healthz" 2>/dev/null) && break
+    if body=$(probe /healthz 2>/dev/null); then
+        [[ $body == *" 200" ]] && break
+    else
+        body="request failed or timed out"
+    fi
     sleep 1
 done
-if [[ $body != '{"status":"ok"}' ]]; then
-    fail "/healthz answered '$body', not {\"status\":\"ok\"}"
+# Flask's jsonify adds a trailing newline before curl appends the status.
+if [[ $body != '{"status":"ok"} 200' && $body != '{"status":"ok"}'$'\n'' 200' ]]; then
+    fail "/healthz answered '$body', expected {\"status\":\"ok\"} 200"
 fi
 
 status=""
@@ -67,7 +78,7 @@ fi
 
 # There is no way to run the API without sign-in: with nothing configured it is healthy, and refuses every call.
 if [[ $name == api ]]; then
-    body=$(curl -sS -w ' %{http_code}' "http://127.0.0.1:$host_port/api/version")
+    body=$(probe /api/version) || fail "/api/version request failed or timed out"
     if [[ $body != '{"error":"sign-in is not configured"} 503' ]]; then
         fail "/api/version answered '$body' without any sign-in settings"
     fi

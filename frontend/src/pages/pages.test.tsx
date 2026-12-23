@@ -84,6 +84,28 @@ afterEach(() => {
 });
 
 describe("the scan page", () => {
+  it("keeps a late response with the email that was submitted", async () => {
+    api();
+    show("/");
+    const input = screen.getByLabelText(/Raw email/);
+    fireEvent.change(input, { target: { value: "first" } });
+    fireEvent.click(screen.getByRole("button", { name: "Scan" }));
+    fireEvent.change(input, { target: { value: "second" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Scan" }).hasAttribute("disabled")).toBe(false));
+    expect(screen.queryByText("Result")).toBeNull();
+    fireEvent.change(input, { target: { value: "first" } });
+    expect(await screen.findByText("Result")).toBeTruthy();
+  });
+
+  it("hides the previous verdict when the pasted email changes", async () => {
+    api();
+    show("/");
+    await scanPasted("first");
+    fireEvent.change(screen.getByLabelText(/Raw email/), { target: { value: "second" } });
+    expect(screen.queryByText("Result")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
   it("shows the verdict, the score, the signals and the version", async () => {
     api();
     show("/");
@@ -151,6 +173,7 @@ describe("the scan page", () => {
     expect((sentForm(fetchMock).get("email") as File).name).toBe("mail.eml");
     fireEvent.click(screen.getByRole("button", { name: "Clear file" }));
     expect(screen.queryByText("mail.eml")).toBeNull();
+    expect(screen.queryByText("Result")).toBeNull();
   });
 
   it("scans only the open tab: a file chosen in Upload isn't sent from Paste", async () => {
@@ -178,6 +201,7 @@ describe("the scan page", () => {
     expect((form.get("email") as File).name).toBe("mail.eml");
     fireEvent.click(screen.getByRole("button", { name: "Paste" }));
     expect(screen.getByLabelText<HTMLTextAreaElement>(/Raw email/).value).toBe("hello"); // kept for later
+    expect(screen.queryByText("Result")).toBeNull();
   });
 
   it("warns before sending text the server would refuse", () => {

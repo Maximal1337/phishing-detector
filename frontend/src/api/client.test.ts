@@ -23,6 +23,13 @@ afterEach(() => {
 });
 
 describe("the recorded API responses", () => {
+  it.each([-1, 101, 1.5, Infinity])("rejects invalid score %s in scans and history", (score) => {
+    const result = fixture("scan_plain_legit") as Record<string, unknown>;
+    const history = fixture("history") as { scans: Record<string, unknown>[] };
+    expect(isScanResult({ ...result, score })).toBe(false);
+    expect(isHistory({ scans: [{ ...history.scans[0], score }] })).toBe(false);
+  });
+
   it("are all here", () => {
     expect(Object.keys(fixtures).length).toBeGreaterThanOrEqual(18);
   });

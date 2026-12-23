@@ -19,7 +19,7 @@ export function ScanPage() {
   const [file, setFile] = useState<File | null>(null);
   const [pickerKey, setPickerKey] = useState(0); // a new picker after "Clear file", so the same file can be chosen again
   const mutation = useMutation({
-    mutationFn: (input: { text: string; file: File | null }) => scan(input.text, input.file),
+    mutationFn: (input: { mode: Mode; text: string; file: File | null }) => scan(input.text, input.file),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["history"] }),
   });
 
@@ -27,11 +27,14 @@ export function ScanPage() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     // Only the open tab's input: a hidden file or hidden text is never scanned in place of what the user sees.
-    mutation.mutate(mode === "paste" ? { text, file: null } : { text: "", file });
+    mutation.mutate(mode === "paste" ? { mode, text, file: null } : { mode, text: "", file });
   };
+  // The user can edit the form while the previous scan is still in flight.
+  const submitted = mutation.variables;
+  const current = submitted?.mode === mode && (mode === "paste" ? submitted.text === text : submitted.file === file);
   const status = mutation.isPending
-    ? "Scanning…"
-    : mutation.isError
+    ? (current ? "Scanning…" : "Scanning the previous email…")
+    : !current ? "" : mutation.isError
       ? mutation.error instanceof ApiError
         ? mutation.error.message
         : "The request failed."
@@ -102,7 +105,7 @@ export function ScanPage() {
           </div>
         </form>
       </Card>
-      {mutation.data ? <ResultView result={mutation.data} /> : null}
+      {current && mutation.data ? <ResultView result={mutation.data} /> : null}
     </div>
   );
 }
