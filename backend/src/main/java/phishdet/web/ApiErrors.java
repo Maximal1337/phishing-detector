@@ -20,7 +20,6 @@ import phishdet.account.KeysUnavailable;
 import phishdet.detector.DetectorException;
 import phishdet.log.EventLog;
 import phishdet.scan.ScanService;
-import phishdet.web.multipart.ClientDisconnected;
 
 /**
  * Every error body the app writes is {"error": "..."}: 404, 405 and 500 too, never a server's HTML page. No body ever
@@ -50,10 +49,10 @@ public class ApiErrors {
     }
 
     /**
-     * Reading the request body failed (a broken chunked framing, a body cut short): Werkzeug's ClientDisconnected, a
-     * BadRequest, so 400 as on Flask, and no error line (Flask writes none either). Tomcat has already marked the
-     * response as a 400 when the read failed, so it answers through the /error page (JsonErrorController), with this
-     * same body; without this handler the catch-all below would add a false unhandled_error line.
+     * Reading the request body failed (a broken chunked framing, a body cut short): a 400 without an error line. Tomcat
+     * has already marked the response as a 400 when the read failed, so it answers through the /error page
+     * (JsonErrorController), with this same body; without this handler the catch-all below would add a false
+     * unhandled_error line.
      */
     @ExceptionHandler(ClientDisconnected.class)
     ResponseEntity<Map<String, String>> clientDisconnected() {

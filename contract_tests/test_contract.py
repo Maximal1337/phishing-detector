@@ -244,7 +244,7 @@ def assert_too_large(response, *, pasted: bool = False):
 
 
 def test_whole_multipart_bodies_of_1_mib_and_more_are_413():
-    # A multipart body of exactly 1,048,576 bytes is refused too (the largest accepted is 1,048,575), as Werkzeug does.
+    # A multipart body of exactly 1,048,576 bytes is refused too (the largest accepted is 1,048,575).
     assert scan_file_body(1_048_575).status == 200
     assert_too_large(scan_file_body(1_048_576))
     assert_too_large(scan_file_body(1_048_577))
@@ -299,7 +299,7 @@ def test_chunked_urlencoded_bodies_up_to_1_mib():
         assert response.status == 200 and response.json()["email_sha256"] == sha(b"z" * (size - 5)), size
 
 
-# Refused whole: the body is not cut to its first 1,048,576 bytes and scanned, as Werkzeug's LimitedStream would.
+# Refused whole: the body is not cut to its first 1,048,576 bytes and scanned.
 def test_chunked_urlencoded_bodies_over_1_mib():
     for size in (1_048_577, 2 * MIB):
         assert_too_large(raw_request("POST", "/api/scan", urlencoded_of_size(size), URLENCODED, chunked=True))
@@ -347,7 +347,7 @@ def test_a_chunked_body_without_a_content_type_is_400():
     assert (response.status, response.json()) == (400, {"error": EMPTY_INPUT_ERROR})
 
 
-# --- the byte rules that turn a field into the email's bytes (Werkzeug's, which the API ports) -----------------------
+# --- the byte rules that turn a field into the email's bytes ---------------------------------------------------------
 # The email_sha256 is the email's identity: its cache key and its history row. These pin how a field's bytes become
 # the scanned text, and which malformed bodies count as an empty form.
 
@@ -366,10 +366,10 @@ def part(headers: bytes, value: bytes) -> bytes:
 
 # (body, Content-Type, the scanned bytes, or None for a form read as empty: 400)
 BYTE_RULES = {
-    # A text part is decoded with its charset only if that is ascii, us-ascii, utf-8 or iso-8859-1, otherwise as
-    # UTF-8; an invalid byte becomes U+FFFD; the text is scanned encoded as UTF-8 again.
+    # A text part is read as UTF-8 whatever charset it names (a known limitation: browsers name none); an invalid byte
+    # becomes U+FFFD; the text is scanned encoded as UTF-8 again.
     "text part, no charset": (part(TEXT_FIELD, b"caf\xe9 \xff") + END, MULTIPART, "caf\ufffd \ufffd".encode()),
-    "text part, iso-8859-1": (part(TEXT_FIELD + LATIN_1, b"caf\xe9 \xff") + END, MULTIPART, "caf\u00e9 \u00ff".encode()),
+    "text part, iso-8859-1": (part(TEXT_FIELD + LATIN_1, b"caf\xe9 \xff") + END, MULTIPART, "caf\ufffd \ufffd".encode()),
     "text part, windows-1252": (part(TEXT_FIELD + WINDOWS_1252, b"caf\xe9 \xff") + END, MULTIPART, "caf\ufffd \ufffd".encode()),
     # Urlencoded: "+" is a space; escaped bytes that aren't UTF-8 become U+FFFD; a broken escape stays as it is; the
     # key is unescaped too; the first of two values wins.
@@ -381,18 +381,18 @@ BYTE_RULES = {
     "urlencoded, a raw 0xFF byte": (b"text=caf\xff", URLENCODED["Content-Type"], None),
     "multipart, no closing boundary": (part(TEXT_FIELD, b"hello"), MULTIPART, None),
     "multipart, no boundary parameter": (part(TEXT_FIELD, b"hello") + END, "multipart/form-data", None),
+    # Tomcat's parser skips a part without a Content-Disposition, wants CRLF at the end of every line, joins continued
+    # header lines, and doesn't mind other bytes than UTF-8 in a part's headers.
     "multipart, a part without Content-Disposition": (part(NO_DISPOSITION, b"ignored") + part(TEXT_FIELD, b"hello") + END,
-                                                      MULTIPART, None),
-    # Werkzeug accepts LF or CR alone as a line break, joins continued header lines, and drops the whole form when a
-    # part's headers aren't UTF-8. The API ports its parser (phishdet.web.multipart), so it reads these alike.
+                                                      MULTIPART, b"hello"),
     "multipart, LF line breaks": (part(TEXT_FIELD, b"hello").replace(b"\r\n", b"\n") + END.replace(b"\r\n", b"\n"),
-                                  MULTIPART, b"hello"),
+                                  MULTIPART, None),
     "multipart, CR line breaks": (part(TEXT_FIELD, b"hello").replace(b"\r\n", b"\r") + END.replace(b"\r\n", b"\r"),
-                                  MULTIPART, b"hello"),
+                                  MULTIPART, None),
     "multipart, a continued header line": (part(b'Content-Disposition: form-data;\r\n name="text"', b"hello") + END,
                                            MULTIPART, b"hello"),
-    "multipart, a header that isn't UTF-8": (part(TEXT_FIELD + b'; x="\xff"', b"hello") + END, MULTIPART, None),
-    # request.files.get("email") is the FIRST email file; with an empty file name it is false, so the text field wins.
+    "multipart, a header that isn't UTF-8": (part(TEXT_FIELD + b'; x="\xff"', b"hello") + END, MULTIPART, b"hello"),
+    # Only the first email file counts; with an empty file name (no file chosen) the text field is scanned.
     "multipart, two email files, the first without a file name": (
         part(b'Content-Disposition: form-data; name="email"; filename=""', b"ignored")
         + part(b'Content-Disposition: form-data; name="email"; filename="m.eml"', b"From: a@example.org\r\n\r\nhi")
@@ -527,7 +527,7 @@ def test_a_raw_pipe_in_the_query(at_least_101_rows, browser, escaped_status):
 
 @pytest.mark.parametrize("framing", ["a chunk size that isn't hex", "a chunk without its CRLF"])
 def test_a_broken_chunked_body_is_400(framing):
-    # A body the server can't read is a 400, as JSON (Werkzeug's ClientDisconnected is a 400 too).
+    # A body the server can't read is a 400, as JSON.
     first, rest = FORM_BODY[:16], FORM_BODY[16:]
     if framing == "a chunk size that isn't hex":
         body = b"10\r\n" + first + b"\r\nzz\r\n" + rest + b"\r\n0\r\n\r\n"
@@ -542,13 +542,17 @@ def test_a_broken_chunked_body_is_400(framing):
 # Content-Length that comes with Transfer-Encoding: chunked and reads the chunks, before any filter runs.
 
 
-@pytest.mark.parametrize("content_type, body", [("multipart/form-data; boundary=b", FORM_BODY),
-                                                ("application/x-www-form-urlencoded", b"text=hello")])
-def test_a_body_shorter_than_its_content_length(content_type, body):
-    # The client announces 50 bytes more than it sends and stops sending (it shuts its side of the connection).
+@pytest.mark.parametrize("content_type, body, status", [("multipart/form-data; boundary=b", FORM_BODY, 200),
+                                                        ("multipart/form-data; boundary=b", FORM_BODY[:-9], 400),
+                                                        ("application/x-www-form-urlencoded", b"text=hello", 400)])
+def test_a_body_shorter_than_its_content_length(content_type, body, status):
+    # The client announces 50 bytes more than it sends and stops sending (it shuts its side of the connection). Tomcat
+    # reads a multipart form up to its closing boundary and no further, so one that has come whole is scanned.
     response = raw_bytes(_scan_head(f"Content-Type: {content_type}", f"Content-Length: {len(body) + 50}"), body,
                          half_close=True)
-    assert response is not None and response.status == 400
+    assert response is not None and response.status == status
+    if status == 200:
+        assert response.json()["email_sha256"] == sha(b"hello")
 
 
 def test_after_chunked_with_a_content_length_the_connection_is_closed():

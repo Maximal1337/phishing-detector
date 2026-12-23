@@ -24,8 +24,8 @@ import phishdet.log.EventLog;
  * {@code --spring.profiles.active=migrate} it runs the Flyway migrations as the schema owner and exits; with
  * {@code --spring.profiles.active=first-admin} it makes an organisation and its first admin in Cognito and exits.
  *
- * <p>The database, the transaction manager, the users and the request encoding are wired by hand (config/), so the
- * auto-configurations that would otherwise create them are excluded.
+ * <p>The database, the transaction manager and the users are wired by hand (config/), so the auto-configurations that
+ * would otherwise create them are excluded.
  */
 @SpringBootApplication(exclude = {
         DataSourceAutoConfiguration.class, // the pool is config/AppConfig's
@@ -35,7 +35,7 @@ import phishdet.log.EventLog;
         JdbcTemplateAutoConfiguration.class,
         TransactionAutoConfiguration.class,
         UserDetailsServiceAutoConfiguration.class, // no generated user: people sign in at Cognito
-        HttpEncodingAutoConfiguration.class, // the UTF-8 request filter is registered explicitly (config/WebConfig)
+        HttpEncodingAutoConfiguration.class, // no filter for the encoding: forms and JSON are read as UTF-8 anyway
 })
 public class PhishdetApplication {
 

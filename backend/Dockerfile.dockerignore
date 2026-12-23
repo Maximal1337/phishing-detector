@@ -9,7 +9,6 @@
 !backend/gradle/
 !backend/src/
 !frontend/
-!THIRD_PARTY.md
 frontend/node_modules
 frontend/dist
 **/.DS_Store

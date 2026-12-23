@@ -39,8 +39,6 @@ FROM eclipse-temurin:25.0.5.1_2-jre-noble@sha256:22979b66470fe2b26bfe2716793388d
 WORKDIR /app
 # Owned by root: the app's user can read the jar but not change it.
 COPY --from=build --chown=0:0 /work/build/libs/phishdet-api.jar /app/phishdet-api.jar
-# The licence of the code the jar holds from another project (Werkzeug's form parser, BSD-3-Clause: its clause 2).
-COPY --chown=0:0 THIRD_PARTY.md /app/THIRD_PARTY.md
 ARG APP_VERSION=dev
 ENV APP_VERSION=${APP_VERSION}
 USER 10001

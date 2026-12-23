@@ -10,6 +10,7 @@ import org.springframework.web.servlet.config.annotation.ContentNegotiationConfi
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
+import jakarta.servlet.MultipartConfigElement;
 import phishdet.web.OriginCheckFilter;
 import phishdet.web.RequestContextFilter;
 import phishdet.web.RequestSizeLimitFilter;
@@ -23,11 +24,9 @@ import phishdet.web.RequestSizeLimitFilter;
  * <li>RequestSizeLimitFilter, on POST /api/scan only: 413 from the Content-Length, after auth, so 401 comes first.</li>
  * </ol>
  * No filter reads a body before auth: Spring's FormContentFilter and Spring's multipart parsing are off
- * (application.yml). Only ScanController (forms) and JsonBody (JSON) read a body, and both read bytes; the one
- * parameter the API reads (limit) comes from the raw query string, read as Werkzeug reads it, never through
- * getParameter. So no request character encoding matters: the form parsers decode as Werkzeug does and JSON is UTF-8,
- * whatever charset the request names. (Spring Boot still registers its own UTF-8 CharacterEncodingFilter before these;
- * nothing depends on it, and every test passes without it.)
+ * (application.yml). Only ScanController (forms) and JsonBody (JSON) read a body; the one parameter the API reads
+ * (limit) comes from the raw query string, never through getParameter, which would make Tomcat read a form too. No
+ * CharacterEncodingFilter is needed: forms and JSON are read as UTF-8 whatever charset the request names.
  */
 @Configuration
 @Profile("!migrate & !first-admin")
@@ -37,7 +36,7 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Bean
     FilterRegistrationBean<RequestContextFilter> requestContextFilterRegistration() {
-        // Outermost of ours; only Spring Boot's CharacterEncodingFilter (HIGHEST_PRECEDENCE) runs before it.
+        // Before every other filter, Spring's own too.
         return registration(new RequestContextFilter(), Ordered.HIGHEST_PRECEDENCE + 1);
     }
 
@@ -52,6 +51,17 @@ public class WebConfig implements WebMvcConfigurer {
         // Only a scan may have a large body; JsonBody keeps the account calls to 4,096 bytes itself.
         registration.addUrlPatterns("/api/scan");
         return registration;
+    }
+
+    /**
+     * What Tomcat accepts as a multipart form (application.yml has the limits on the parts). Both sizes are the
+     * largest it still accepts. No part is ever written to disk: one goes to a file only when it is over the threshold,
+     * and that is the limit of the whole body.
+     */
+    @Bean
+    MultipartConfigElement multipartLimits() {
+        int largest = RequestSizeLimitFilter.MAX_BODY_BYTES - 1;
+        return new MultipartConfigElement("", largest, largest, largest);
     }
 
     private static <F extends jakarta.servlet.Filter> FilterRegistrationBean<F> registration(F filter, int order) {

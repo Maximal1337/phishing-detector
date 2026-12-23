@@ -257,9 +257,10 @@ class ApiHttpTest {
                 new Part("text", text, null)), Map.of());
         assertThat(ignored.json().path("email_sha256").asString()).isEqualTo(phishdet.scan.ScanService.sha256Hex(text));
         assertJsonError(http().multipart(List.of(new Part("email", new byte[0], "empty.eml"), new Part("text", text, null)), Map.of()), 400);
-        // An empty file name is a file Python treats as absent: the text is used.
-        assertThat(http().multipart(List.of(new Part("email", "x".getBytes(StandardCharsets.UTF_8), ""), new Part("text", text, null)),
-                Map.of()).status()).isEqualTo(200);
+        // An empty file name means that no file was chosen: the text is used.
+        var notChosen = http().multipart(List.of(new Part("email", "x".getBytes(StandardCharsets.UTF_8), ""), new Part("text", text, null)),
+                Map.of());
+        assertThat(notChosen.json().path("email_sha256").asString()).isEqualTo(ScanService.sha256Hex(text));
     }
 
     @Test
@@ -270,28 +271,25 @@ class ApiHttpTest {
         assertThat(response.json().path("error").asString()).isEqualTo(ScanController.EMPTY_INPUT);
     }
 
-    /** The body is read by the port of Werkzeug's parser (phishdet.web.multipart), not by Tomcat. */
+    /** Lines must end with CRLF; a part without a Content-Disposition is skipped, and odd bytes in a header don't matter. */
     @Test
-    void multipartBodiesAreReadAsWerkzeugReadsThem() {
+    void multipartBodiesAreReadByTomcat() {
         var text = "Grüße,\r\nbitte bestätigen Sie Ihr Konto.\r\n";
         var crlf = http().scanText(text);
         assertThat(crlf.status()).isEqualTo(200);
         assertThat(crlf.json().path("email_sha256").asString()).isEqualTo(ScanService.sha256Hex(text.getBytes(StandardCharsets.UTF_8)));
         var type = "multipart/form-data; boundary=x";
-        var lfOnly = http().post("/api/scan", "--x\nContent-Disposition: form-data; name=\"text\"\n\nhello\n--x--\n"
-                .getBytes(StandardCharsets.UTF_8), type, Map.of());
-        assertThat(lfOnly.json().path("email_sha256").asString()).isEqualTo(ScanService.sha256Hex("hello".getBytes(StandardCharsets.UTF_8)));
-        // Werkzeug drops the whole form for a part without Content-Disposition, or with part headers that aren't
-        // UTF-8, so the text in a later part is not scanned either: 400.
-        var noDisposition = "--x\r\nContent-Type: text/plain\r\n\r\nignored\r\n--x\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nhello\r\n--x--\r\n";
-        var notUtf8 = new java.io.ByteArrayOutputStream();
-        notUtf8.writeBytes("--x\r\nContent-Disposition: form-data; name=\"text\"; x=\"".getBytes(StandardCharsets.UTF_8));
-        notUtf8.write(0xff);
-        notUtf8.writeBytes("\"\r\n\r\nhello\r\n--x--\r\n".getBytes(StandardCharsets.UTF_8));
-        for (var body : List.of(noDisposition.getBytes(StandardCharsets.UTF_8), notUtf8.toByteArray())) {
+        for (var lineEnd : List.of("\n", "\r")) {
+            var body = TEXT_FORM.replace("\r\n", lineEnd).getBytes(StandardCharsets.UTF_8);
             var response = http().post("/api/scan", body, type, Map.of());
             assertJsonError(response, 400);
             assertThat(response.json().path("error").asString()).isEqualTo(ScanController.EMPTY_INPUT);
+        }
+        var noDisposition = "--x\r\nContent-Type: text/plain\r\n\r\nignored\r\n" + TEXT_FORM;
+        var notUtf8 = TEXT_FORM.replace("name=\"text\"", "name=\"text\"; x=\"\u00ff\"").getBytes(StandardCharsets.ISO_8859_1);
+        for (var body : List.of(noDisposition.getBytes(StandardCharsets.UTF_8), notUtf8)) {
+            var response = http().post("/api/scan", body, type, Map.of());
+            assertThat(response.json().path("email_sha256").asString()).isEqualTo(ScanService.sha256Hex("hello".getBytes(StandardCharsets.UTF_8)));
         }
     }
 
@@ -353,7 +351,7 @@ class ApiHttpTest {
     }
 
     @Test
-    void chunkedMultipartBodiesHaveTheSameLimits() { // no Content-Length: the parser's LimitedStream refuses
+    void chunkedMultipartBodiesHaveTheSameLimits() { // no Content-Length: refused while the body is read
         assertThat(raw().send("POST", "/api/scan", authAnd(MULTIPART), Body.of(multipartOfSize(1_048_575)), Framing.CHUNKED)
                 .status()).isEqualTo(200);
         for (var size : List.of(1_048_576, 2 * 1024 * 1024)) {
@@ -371,7 +369,7 @@ class ApiHttpTest {
         assertThat(refused.json().path("error").asString()).isEqualTo(Requests.TEXT_TOO_LARGE);
     }
 
-    /** Refused whole, not cut to its first 1,048,576 bytes and scanned as Werkzeug's LimitedStream would. */
+    /** Refused whole, not cut to its first 1,048,576 bytes and scanned. */
     @Test
     void aChunkedUrlencodedBodyOver1MiBIsRefused() {
         for (int length : List.of(1_048_575, 1_048_576)) {
@@ -549,10 +547,8 @@ class ApiHttpTest {
     }
 
     /**
-     * A body that can't be read is Werkzeug's ClientDisconnected, a 400 (werkzeug 3.1.9 wsgi.py:569-575, 499-515).
-     * gunicorn raises an IOError for each of these: a bad chunk-size line, a chunk without its CRLF, a chunked body
-     * that ends before its last chunk (gunicorn http/body.py:62-118). Tomcat throws an IOException for each and marks
-     * the response as a 400 itself; the answer (through the /error page) is JSON with the security headers, and no
+     * A body that can't be read: a bad chunk-size line, a chunk without its CRLF, a chunked body that ends before its
+     * last chunk. Tomcat throws an IOException for each and marks the response as a 400 itself; the answer (through the /error page) is JSON with the security headers, and no
      * error line is written. The client gets it, then Tomcat closes the connection.
      */
     @Test
@@ -579,20 +575,30 @@ class ApiHttpTest {
     }
 
     /**
-     * A Content-Length body cut short (the client sends less, then shuts its side): Tomcat reports it as a read error,
-     * so it is 400 "bad request" too, and the client still reads the answer. gunicorn ends such a body quietly instead
-     * (its LengthReader returns the short data, gunicorn http/body.py:121-148), so Flask parses what came.
+     * A Content-Length body cut short (the client sends less, then shuts its side) is a read error, so a 400 too, and the
+     * client still reads the answer. But Tomcat reads a multipart form only up to its closing boundary: when the whole
+     * form has come, it is scanned, however much was announced.
      */
     @Test
-    void aContentLengthBodyCutShortIs400() {
-        for (var type : List.of("multipart/form-data; boundary=x", FORM)) {
+    void aContentLengthBodyCutShortIs400UnlessTheWholeFormHasCome() {
+        record Case(String id, String contentType, String body, int status) {
+        }
+        var multipart = "multipart/form-data; boundary=x";
+        for (var c : List.of(new Case("cut-short-urlencoded", FORM, "text=hello", 400),
+                new Case("cut-short-multipart", multipart, TEXT_FORM.substring(0, TEXT_FORM.length() - 9), 400),
+                new Case("whole-multipart", multipart, TEXT_FORM, 200))) {
             var raw = raw();
-            var id = "cut-short-" + (type.equals(FORM) ? "urlencoded" : "multipart");
-            var body = type.equals(FORM) ? "text=hello" : TEXT_FORM;
             var answer = raw.sendBytes(rawRequest(List.of("POST /api/scan HTTP/1.1", raw.host(), "Cookie: " + cookie(),
-                    "Content-Type: " + type, "Content-Length: " + (body.length() + 100), "X-Request-Id: " + id), body), true);
-            assertJsonError(answer, 400, "bad request");
-            assertLoggedOnlyAsRequest(id, 400);
+                    "Content-Type: " + c.contentType(), "Content-Length: " + (c.body().length() + 100), "X-Request-Id: " + c.id()),
+                    c.body()), true);
+            if (c.status() == 400) {
+                assertJsonError(answer, 400, "bad request");
+                assertLoggedOnlyAsRequest(c.id(), 400);
+            } else {
+                assertThat(answer.status()).isEqualTo(200);
+                assertThat(answer.json().path("email_sha256").asString())
+                        .isEqualTo(ScanService.sha256Hex("hello".getBytes(StandardCharsets.UTF_8)));
+            }
         }
     }
 
@@ -662,9 +668,8 @@ class ApiHttpTest {
     }
 
     /**
-     * Werkzeug decodes a form as UTF-8 whatever charset the request's Content-Type names: an urlencoded body as a
-     * whole (werkzeug 3.1.9 formparser.py:293-297), a multipart part by its own Content-Type only
-     * (werkzeug 3.1.9 formparser.py:327-340). The API reads bytes, so no request character encoding is involved.
+     * A form is UTF-8 whatever charset the request's Content-Type names: ScanInput and ScanForm decode the bytes
+     * themselves.
      */
     @Test
     void aCharsetOnTheRequestChangesNothing() {

@@ -13,10 +13,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 
-import phishdet.web.multipart.MultipartForm;
-import phishdet.web.multipart.MultipartForm.FileStorage;
-import phishdet.web.multipart.MultipartForm.FormField;
-
 /** The byte rules of the input, the history limit, scanned_at, request ids and the origin check, as pure functions. */
 class WebUnitTest {
 
@@ -25,26 +21,12 @@ class WebUnitTest {
     }
 
     @Test
-    void blankIsWhatPythonsBytesStripRemoves() {
+    void blankIsAsciiWhitespaceOnly() {
         assertThat(ScanInput.isBlank(new byte[0])).isTrue();
         assertThat(ScanInput.isBlank(new byte[] {' ', '\t', '\r', '\n', 0x0b, 0x0c})).isTrue();
         assertThat(ScanInput.isBlank(utf8(" "))).isFalse(); // a no-break space is not ASCII whitespace
-        assertThat(ScanInput.isBlank(new byte[] {0x1c})).isFalse(); // str.isspace() would say yes; bytes.strip() doesn't
+        assertThat(ScanInput.isBlank(new byte[] {0x1c})).isFalse(); // a control character is text
         assertThat(ScanInput.isBlank(utf8(" x "))).isFalse();
-    }
-
-    @Test
-    void aMultipartFormGivesTheFirstNamedEmailFileOrElseTheFirstTextField() {
-        var file = new FileStorage("email", "m.eml", utf8("From: a@example.com"), null);
-        var unnamed = new FileStorage("email", "", utf8("ignored"), null);
-        var text = new FormField("text", "Grüße");
-        assertThat(ScanInput.multipartInput(new MultipartForm(List.of(text), List.of(file)))).isEqualTo(utf8("From: a@example.com"));
-        // An empty file name is a FileStorage Python treats as false: the text is scanned, encoded as UTF-8.
-        assertThat(ScanInput.multipartInput(new MultipartForm(List.of(text), List.of(unnamed, file)))).isEqualTo(utf8("Grüße"));
-        assertThat(ScanInput.multipartInput(new MultipartForm(List.of(text, new FormField("text", "second")), List.of())))
-                .isEqualTo(utf8("Grüße"));
-        assertThat(ScanInput.multipartInput(new MultipartForm(List.of(new FormField("email", "a field")), List.of()))).isEmpty();
-        assertThat(ScanInput.multipartInput(MultipartForm.EMPTY)).isEmpty();
     }
 
     @Test
@@ -89,7 +71,7 @@ class WebUnitTest {
     }
 
     @Test
-    void scannedAtIsFormattedAsPythonsIsoformat() {
+    void scannedAtHasMicrosecondsOnlyWhenThereAreAny() {
         assertThat(ScanController.isoformat(OffsetDateTime.of(2026, 12, 18, 10, 1, 2, 345_678_000, ZoneOffset.UTC)))
                 .isEqualTo("2026-12-18T10:01:02.345678+00:00");
         assertThat(ScanController.isoformat(OffsetDateTime.of(2026, 12, 18, 10, 1, 2, 0, ZoneOffset.UTC)))

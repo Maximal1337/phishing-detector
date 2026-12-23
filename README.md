@@ -121,12 +121,11 @@ flowchart LR
 - **The schema belongs to the migrate job** (Flyway, V1-V5), which runs as the owner before the API starts; the API
   never runs DDL and logs in as `phishdet_app`. The `trusted` column is computed by PostgreSQL, so the API needs no
   poisoning rule of its own.
-- **Forms are read as Werkzeug reads them.** The API has its own multipart parser
-  (`backend/src/main/java/phishdet/web/multipart/`), ported from Werkzeug 3.1.9 under its BSD-3-Clause licence
-  (`THIRD_PARTY.md` holds the notice, the licence text and the list of ported files), instead of Tomcat's: the bytes a
-  form is decoded from decide the email's SHA-256, its cache key and its history row, and Tomcat reads malformed forms
-  differently (a part without `Content-Disposition`, lone CR or LF line breaks). A case file made by the real Werkzeug
-  checks the port.
+- **Tomcat reads the forms**, and only the one of `POST /api/scan`, after the sign-in check, in memory
+  (`backend/src/main/java/phishdet/web/ScanForm.java`; the limits are in `config/WebConfig.java` and `application.yml`).
+  The bytes it finds decide the email's SHA-256, its cache key and its history row. So the tests hold forms written as
+  Chrome, Firefox, curl, Python's requests and .NET write them, each with the exact bytes that must be scanned. Where
+  Tomcat gets one wrong, the test says so, and so does [How the API reads requests](#how-the-api-reads-requests).
 - **HTTP hardening:** request ids are kept only when they look like ids; a cross-site browser write (`Sec-Fetch-Site`
   cross-site or same-site, or a foreign `Origin`) gets 403; every error the app answers is JSON (some malformed
   requests never reach it: Tomcat refuses them with its own 400 page).
@@ -187,10 +186,9 @@ the reasons, the order of work, the estimated cost, and what is left out or unce
 | `tests/` | pytest: the detector, the detector service and the scripts. |
 | `contract_tests/` | The black-box HTTP suite against the API; `oracle.py`, what the API must answer, from the detector library with a history in memory; the differential and fault runs; the log check. |
 | `compose.test.yml`, `tests.Dockerfile` | The test stacks (project `phishdet-test`) and the Python test runner image, driven by `scripts/contract.sh`. |
-| `scripts/` | `contract.sh` (the test runs in compose), `ci_local.sh` (the CI jobs as local commands), `ci_image_check.sh` (the image check), `check_repo.py` (the repository rules), `check_release_age.py` and `lock_requirements.py` (the 7-day rule and the Python locks), `tf_check.sh` (the checks of `infra/`), `smoke_test.py`, `load_test.py`, `fetch_datasets.py` and `evaluate.py` (evaluation), `make_multipart_cases.py` (the Werkzeug case file). |
+| `scripts/` | `contract.sh` (the test runs in compose), `ci_local.sh` (the CI jobs as local commands), `ci_image_check.sh` (the image check), `check_repo.py` (the repository rules), `check_release_age.py` and `lock_requirements.py` (the 7-day rule and the Python locks), `tf_check.sh` (the checks of `infra/`), `smoke_test.py`, `load_test.py`, `fetch_datasets.py` and `evaluate.py` (evaluation). |
 | `infra/` | The target AWS design, as code only: checked with scanners and mocks, never applied. |
 | `docs/` | `aws_target.md` (the design in `infra/`), `evaluation.md`, and `screenshots/` of the submitted version's deployment. |
-| `THIRD_PARTY.md` | Code ported from another project (Werkzeug's form parser), with its licence. |
 | `.github/workflows/ci.yml` | CI. |
 
 ## Run locally
@@ -345,20 +343,31 @@ Where it differs from Cognito, and what covers the difference:
 What a client notices, each pinned by the contract suite (`contract_tests/test_contract.py`) or the API's own tests:
 
 - **Sizes.** A body of 1,048,576 bytes or more is refused whole with 413 `{"error": "upload is larger than 1024 KB"}`,
-  a chunked one too; it is never cut to its first MiB. A multipart `text` field over 500,000 bytes gets 413
-  `{"error": "pasted text is larger than 500 KB"}`; an urlencoded body has only the 1 MiB limit. A form has at most
-  10 parts.
-- **Input.** The first `email` file whose file name isn't empty, otherwise the first `text` field. An empty file part
-  with a file name wins over the `text` field, so the request is empty (400). A malformed multipart body (no boundary,
-  no closing boundary, a part without `Content-Disposition`) reads as an empty form: the same 400.
+  a chunked one too; it is never cut to its first MiB. (An urlencoded body may have exactly 1,048,576.) A multipart
+  `text` field over 500,000 bytes gets 413 `{"error": "pasted text is larger than 500 KB"}`; an urlencoded one has only the
+  1 MiB limit. A form has at most 10 parts, each with at most 8 KB of headers.
+- **What the limits don't count.** Tomcat reads a multipart form up to its closing boundary: what a chunked body holds
+  after it isn't counted. Neither are parts without a name, which it skips. A form of nothing but the tiniest parts is the
+  most expensive one: about 0.2 s and 1.3 GB of short-lived memory for 1 MiB. Only a signed-in person can send it.
+- **Input.** Only the first `email` file counts. If its file name is empty (no file was chosen), the first `text` field is
+  scanned, even when another `email` file follows. An empty file with a name wins over the `text` field, so the request is
+  empty (400). A malformed multipart body (no boundary, no closing boundary, lines that end with LF alone) reads as an
+  empty form: the same 400. A part without `Content-Disposition` is skipped.
+- **A body shorter than its `Content-Length`** gets 400 `{"error": "bad request"}`, but a multipart form that has arrived
+  whole, with its closing boundary, is scanned.
+- **Text is UTF-8.** Any other byte becomes U+FFFD, also when it is percent-encoded and when the part names another
+  charset, which isn't read. An urlencoded body that holds such a byte unescaped reads as an empty form (400). Browsers
+  send the UI's forms in UTF-8.
+- **Odd file names.** Tomcat decodes a name that looks like an encoded word of a mail header (`=?UTF-8?B?...?=`). A broken
+  one makes the whole form unreadable (400). A name that comes out empty, or is a single space, counts as no file chosen:
+  the `text` field is scanned.
 - **Errors** are JSON `{"error": ...}`, 404, 405 and 500 too, with the security headers and a request id. The detector
   down or stuck gives 503 `{"error": "the analysis service is unavailable"}` within about 11 s; a crash in the rules
   gives 500 `{"error": "the analysis failed"}`.
-- **Tomcat answers some requests itself**, before the sign-in check and without the API's JSON or headers: 400 for a raw character
-  that must be percent-encoded (such as `|` in the query), a repeated `Host` or `Content-Length`, or a body shorter
-  than its `Content-Length`; 405 for `TRACE`. A repeated `Content-Type` gets the API's JSON 400, also before it. A
-  request with both `Transfer-Encoding: chunked` and `Content-Length` is read by its chunks, answered, and its
-  connection closed.
+- **Tomcat answers some requests itself**, before the sign-in check and without the API's JSON or headers: 400 for a raw
+  character that must be percent-encoded (such as `|` in the query), or a repeated `Host` or `Content-Length`; 405 for
+  `TRACE`. A repeated `Content-Type` gets the API's JSON 400, also before it. A request with both
+  `Transfer-Encoding: chunked` and `Content-Length` is read by its chunks, answered, and its connection closed.
 - **Who may call what.** An unknown path under `/api/` answers 401 to a stranger, like a known one, and 404 to somebody
   signed in. A 401 clears the cookies, except that of a refused sign-in; a 503 of the sign-in service keeps them, except
   after a sign-out and after a change of the own password that stopped half-way.

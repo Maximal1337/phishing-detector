@@ -10,17 +10,16 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * 413 from the Content-Length alone, before the body is read: more than 1,048,576 bytes (Flask's MAX_CONTENT_LENGTH),
- * for every Content-Type, none included, as Werkzeug's get_input_stream refuses it (werkzeug 3.1.9 wsgi.py:187-189).
- * A multipart body of exactly 1,048,576 bytes is 413 too; that one comes from the multipart parser's
- * LimitedStream (phishdet.web.multipart), which, as Werkzeug's, reads once more after the limit and refuses then.
+ * 413 from the Content-Length alone, before the body is read: more than 1,048,576 bytes, for every Content-Type, none
+ * included. A multipart body of exactly 1,048,576 bytes is 413 too; that one comes from Tomcat's multipart limit
+ * (config/WebConfig).
  *
  * <p>Only POST /api/scan is checked (config/WebConfig maps the filter to that path), because it is the only request
  * with a large body: the account calls read at most 4 KB themselves (JsonBody), and every other path reads none.
  *
  * <p>It runs after the security chain, so a request without credentials gets 401 first. A chunked body has
- * no Content-Length: ScanController refuses its form over the same limit while reading it (a multipart one through
- * LimitedStream).
+ * no Content-Length: its form is refused while it is read, over the same limit (ScanController an urlencoded one, Tomcat
+ * a multipart one).
  */
 public final class RequestSizeLimitFilter extends OncePerRequestFilter {
 

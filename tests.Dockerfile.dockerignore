@@ -8,7 +8,6 @@
 !scripts/
 !tests/
 !contract_tests/
-!backend/src/test/resources/phishdet/web/multipart/werkzeug-cases.json
 **/__pycache__
 **/.DS_Store
 **/.pytest_cache

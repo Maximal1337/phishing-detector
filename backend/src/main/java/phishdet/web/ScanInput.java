@@ -8,8 +8,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.Optional;
 
-import phishdet.web.multipart.MultipartForm;
-
 /**
  * The byte rules of a scan's input, as pure functions. The scanned bytes are the email's identity: its SHA-256, its cache
  * key and its history row.
@@ -18,9 +16,6 @@ public final class ScanInput {
 
     /** A multipart text field may hold at most this many bytes. */
     public static final int MAX_TEXT_FIELD_BYTES = 500_000;
-
-    /** At most this many multipart parts; the 11th is a 413. */
-    public static final int MAX_FORM_PARTS = 10;
 
     private ScanInput() {
     }
@@ -33,20 +28,6 @@ public final class ScanInput {
             }
         }
         return true;
-    }
-
-    /**
-     * The bytes scanned from a multipart form: the first "email" file if its
-     * file name isn't empty (a FileStorage with an empty name is false in Python,
-     * werkzeug 3.1.9 datastructures/file_storage.py:145-146), otherwise the first "text" field encoded as UTF-8,
-     * otherwise nothing.
-     */
-    public static byte[] multipartInput(MultipartForm form) {
-        var upload = form.file("email");
-        if (upload.isPresent() && !upload.get().filename().isEmpty()) {
-            return upload.get().content();
-        }
-        return form.value("text").orElse("").getBytes(StandardCharsets.UTF_8);
     }
 
     /**

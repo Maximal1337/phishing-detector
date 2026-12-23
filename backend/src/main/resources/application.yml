@@ -22,8 +22,8 @@ spring:
       add-mappings: false
   servlet:
     multipart:
-      # Off: neither Spring nor Tomcat parses multipart bodies. ScanController reads POST /api/scan's form with a port
-      # of Werkzeug's parser (phishdet.web.multipart), so malformed bodies and the limits give what Flask gives.
+      # Off: Spring would read every multipart body before it picks the handler, so a form sent to any path would hold
+      # its answer. Tomcat reads POST /api/scan's form when phishdet.web.ScanForm asks (config/WebConfig has its limits).
       enabled: false
 
 server:
@@ -52,6 +52,10 @@ server:
     # Tomcat's default, written down: after an early answer (401, 405, 413) Tomcat reads and drops up to 2 MB of the
     # unread body, then closes the connection, so a large body never costs more than that.
     max-swallow-size: 2MB
+    # A multipart form with more parts than this is a 413.
+    max-part-count: 10
+    # One part's headers. Tomcat's default, 512 bytes, is less than a long file name in Russian or Chinese takes.
+    max-part-header-size: 8KB
 
 logging:
   structured:

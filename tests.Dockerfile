@@ -21,8 +21,6 @@ COPY samples/ samples/
 COPY scripts/ scripts/
 COPY tests/ tests/
 COPY contract_tests/ contract_tests/
-# The Werkzeug case file, which the drift check regenerates with the real Werkzeug (the detector's lock installs it).
-COPY backend/src/test/resources/phishdet/web/multipart/werkzeug-cases.json backend/src/test/resources/phishdet/web/multipart/
 
 # /results holds the differential run's recordings (a compose volume, created owned by this user).
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin runner && mkdir /results && chown 10001 /results

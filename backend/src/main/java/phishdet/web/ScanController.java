@@ -28,12 +28,6 @@ import phishdet.detector.DetectorClient;
 import phishdet.history.ScanStore;
 import phishdet.log.EventLog;
 import phishdet.scan.ScanService;
-import phishdet.web.multipart.ClientDisconnected;
-import phishdet.web.multipart.FormDataParser;
-import phishdet.web.multipart.LimitedStream;
-import phishdet.web.multipart.MultipartForm;
-import phishdet.web.multipart.OptionsHeader;
-import phishdet.web.multipart.TooLarge;
 
 /** The detector's API for the signed-in person: POST /api/scan, GET /api/history, GET /api/version. */
 @RestController
@@ -45,12 +39,6 @@ public class ScanController {
     static final int MAX_HISTORY = 100;
     private static final Pattern ASCII_INTEGER = Pattern.compile("[+-]?[0-9]+");
     private static final DateTimeFormatter SECONDS = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss");
-    /**
-     * Werkzeug's form parser as Flask's Request makes it: silent (the default), so a multipart body it can't read is an
-     * empty form (werkzeug 3.1.9 wrappers/request.py:254-266, werkzeug 3.1.9 formparser.py:184, 253-257).
-     */
-    private static final FormDataParser FORM_PARSER =
-            new FormDataParser(ScanInput.MAX_TEXT_FIELD_BYTES, ScanInput.MAX_FORM_PARTS, true);
 
     private final ScanService scans;
     private final ScanStore store;
@@ -67,24 +55,13 @@ public class ScanController {
     @PostMapping("/api/scan")
     public ResponseEntity<?> scan(@AuthenticationPrincipal Account person, HttpServletRequest request) throws IOException {
         byte[] raw;
-        // Werkzeug's Request.mimetype (the value, lower-cased) and mimetype_params: the Content-Type read by
-        // parse_options_header (werkzeug 3.1.9 sansio/request.py:328-351).
-        var contentType = OptionsHeader.parse(request.getContentType());
-        var mimetype = contentType.value().toLowerCase(Locale.ROOT);
+        var mimetype = Requests.mimetype(request);
         if (mimetype.equals("multipart/form-data")) {
-            MultipartForm form;
             try {
-                // Request.stream: the body through LimitedStream, at most MAX_BODY_BYTES (Flask's MAX_CONTENT_LENGTH)
-                // (werkzeug 3.1.9 wrappers/request.py:331-365).
-                var stream = LimitedStream.getInputStream(request.getInputStream(), request.getContentLengthLong(),
-                        RequestSizeLimitFilter.MAX_BODY_BYTES);
-                form = FORM_PARSER.parse(stream, mimetype, contentType.options());
-            } catch (TooLarge tooLarge) {
-                // A "text" field over 500,000 bytes gets its own message; every other limit has the upload's.
-                boolean pastedText = tooLarge.reason() == TooLarge.Reason.FIELD && "text".equals(tooLarge.field());
-                return error(HttpStatus.CONTENT_TOO_LARGE, pastedText ? Requests.TEXT_TOO_LARGE : Requests.UPLOAD_TOO_LARGE);
+                raw = ScanForm.input(request);
+            } catch (ScanForm.TooLarge tooLarge) {
+                return error(HttpStatus.CONTENT_TOO_LARGE, tooLarge.getMessage());
             }
-            raw = ScanInput.multipartInput(form);
         } else if (mimetype.equals("application/x-www-form-urlencoded")) {
             // At most one byte more than the limit is read: a chunked body has no Content-Length, so nothing has
             // checked its size yet. Tomcat drops the unread rest (up to max-swallow-size, then it closes the connection).
@@ -92,8 +69,6 @@ public class ScanController {
             try {
                 body = request.getInputStream().readNBytes(RequestSizeLimitFilter.MAX_BODY_BYTES + 1);
             } catch (IOException readError) {
-                // Werkzeug reads this body through LimitedStream too, where a read error is a 400
-                // (werkzeug 3.1.9 wsgi.py:573-575, 499-515).
                 throw new ClientDisconnected(readError);
             }
             if (body.length > RequestSizeLimitFilter.MAX_BODY_BYTES) { // refused whole, not cut to its first MiB
@@ -171,7 +146,7 @@ public class ScanController {
     static String isoformat(OffsetDateTime time) {
         var utc = time.withOffsetSameInstant(ZoneOffset.UTC);
         int micros = utc.getNano() / 1000;
-        return SECONDS.format(utc) + (micros == 0 ? "" : String.format(java.util.Locale.ROOT, ".%06d", micros)) + "+00:00";
+        return SECONDS.format(utc) + (micros == 0 ? "" : String.format(Locale.ROOT, ".%06d", micros)) + "+00:00";
     }
 
     private static ResponseEntity<Map<String, String>> error(HttpStatus status, String message) {
