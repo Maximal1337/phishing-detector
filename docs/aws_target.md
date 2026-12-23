@@ -271,9 +271,9 @@ Not in it: the domain, traffic to visitors, log files in S3, the dashboard. The 
   here). Enough of them to hold all four processes of a task for about 30 s fail its health check; ECS replaces it.
 - `ci-plan` runs code from a pull request and can read the state, all settings and the images, but no secret values, logs
   or other files. Only people who can push to the repository can start it.
-- `ci-apply` may do anything within the services it manages. It can't read a secret directly, but it could let others read
-  one: a task that prints it, a new role, the secret's own policy. The reviewer of the `prod` environment is what stands
-  before it.
+- `ci-apply` may do anything within the services it manages, except to read a secret or to make and change people in the
+  user pool. It could still let others do that: a task that prints the secret, a new role, the secret's own policy. The
+  reviewer of the `prod` environment is what stands before it.
 
 ## Not tried yet: Cognito itself
 

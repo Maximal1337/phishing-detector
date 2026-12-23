@@ -114,12 +114,13 @@ flowchart LR
   input would cost twice. The detector being down or stuck gives 503 within about 11 s; its sync workers are killed
   after 10 s, so one slow input stalls one process, not the service.
 - **Bounded waits.** PostgreSQL: a connection within 3 s, statements 3 s, the socket 5 s; Valkey: 1 s, and after one
-  failure a scan skips the cache for the rest of its steps; Cognito: 2 s a call, and a few calls at once, the rest is
-  refused as busy. A database outage gives the cautious verdict in about
+  failure a scan skips the cache for the rest of its steps; Cognito: 2 s a call, and a few calls at once. The rest is
+  refused as busy, a sign-in with 429 and everything else with 503: a stranger's flood must not look like a fault of the
+  service, whose alarm on 5xx answers rolls a deployment back. A database outage gives the cautious verdict in about
   6 s, and a scan with the cache down stays under 5 s (the fault runs check both).
 - **The schema belongs to the migrate job** (Flyway, V1-V5), which runs as the owner before the API starts; the API
   never runs DDL and logs in as `phishdet_app`. The `trusted` column is computed by PostgreSQL, so the API needs no
-  poisoning rule of its own. The one copy in Java is in `MemoryScanStore`, the history for runs without a database.
+  poisoning rule of its own.
 - **Forms are read as Werkzeug reads them.** The API has its own multipart parser
   (`backend/src/main/java/phishdet/web/multipart/`), ported from Werkzeug 3.1.9 under its BSD-3-Clause licence
   (`THIRD_PARTY.md` holds the notice, the licence text and the list of ported files), instead of Tomcat's: the bytes a
@@ -252,10 +253,10 @@ database.
 - **If `up` stops at `first-admin` or `cognito`**, its log says why (`... logs first-admin cognito`): the rule that the
   name or the password in `.env` breaks, or the ids to put into the compose file.
 - **The stand-in for Cognito keeps people in memory.** When it restarts it knows nobody. Run `up` again: `first-admin`
-  makes `admin@local` anew, with the password from `.env`, and you choose your own again. Until then a browser that was
-  signed in shows "the sign-in service is unavailable": press "Sign out" there. The scans stay in PostgreSQL, under the
-  same name. For the same reason a new `ORG_ADMIN_PASSWORD` in `.env` counts only after `down` and `up` (without `-v`):
-  the stand-in then forgets every local account.
+  makes `admin@local` anew, with the password from `.env`, and you choose your own again. A browser that was signed in
+  shows "the sign-in service is unavailable", also after the `up`, until you press "Sign out" there. The scans stay in
+  PostgreSQL, under the same name. For the same reason a new `ORG_ADMIN_PASSWORD` in `.env` counts only after `down` and
+  `up` (without `-v`): the stand-in then forgets every local account.
 - **A second organisation**, or a new first admin when nobody can sign in to the old one (another `ORG_ADMIN`):
 
   ```bash
@@ -263,9 +264,9 @@ database.
   ORG_NAME=globex ORG_ADMIN=dana docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" run --rm first-admin
   unset ORG_ADMIN_PASSWORD
   ```
-- **Without `DB_HOST`** the API keeps its history in memory; **without `CACHE_URL`** it caches nothing (same verdicts,
-  slower); without any `COGNITO_*` and `COOKIE_KEY` it starts, but answers every `/api/` call with 503
-  `sign-in is not configured`. No setting turns the sign-in off.
+- **Without a database** the API starts and scans, with the cautious verdict, but saves nothing, and the history answers
+  503; **without `CACHE_URL`** it caches nothing (same verdicts, slower); without any `COGNITO_*` and `COOKIE_KEY` it
+  starts, but answers every `/api/` call with 503 `sign-in is not configured`. No setting turns the sign-in off.
 
 The API. `/healthz`, the pages and `POST /api/session` are open; every other `/api/` call needs a signed-in person.
 
@@ -356,7 +357,13 @@ What a client notices, each pinned by the contract suite (`contract_tests/test_c
   request with both `Transfer-Encoding: chunked` and `Content-Length` is read by its chunks, answered, and its
   connection closed.
 - **Who may call what.** An unknown path under `/api/` answers 401 to a stranger, like a known one, and 404 to somebody
-  signed in. A 401 clears the cookies; a 503 of the sign-in service keeps them.
+  signed in. A 401 clears the cookies; a 503 of the sign-in service keeps them, except after a sign-out and after a change
+  of the own password that stopped half-way.
+- **Both cookies count only together.** The refresh cookie opens only next to an access cookie of the same sign-in, and the
+  access cookie, however fresh, only next to that refresh cookie. So an answer that was on its way during a sign-out can
+  bring its access cookie back, but signs nobody in.
+- **No answer in time is not a no.** When Cognito doesn't answer a new password within 2 s, the API can't know whether it
+  holds. The 503 then says so: try the new one, or else the old one.
 - **JSON calls** take only `Content-Type: application/json` (else 415), at most 4,096 bytes (else 413), and the fields
   above as strings, `disabled` as true or false (else 400). Other fields are ignored.
 - **Request ids.** `X-Request-Id` is echoed only if it matches `^[A-Za-z0-9._-]{1,64}$`; otherwise a new 32-hex id
@@ -368,8 +375,8 @@ What a client notices, each pinned by the contract suite (`contract_tests/test_c
 
 ### Migrations (runbook)
 
-The `migrate` service runs Flyway once as the owner before the API starts (`docker compose ... up` does it). Each
-migration is idempotent. On a database made by the submitted version's own `migrate()`, Flyway baselines at version 0:
+The `migrate` service runs Flyway once as the owner before the API starts (`docker compose ... up` does it). V1 to V4 are
+idempotent; V5 runs once. On a database made by the submitted version's own `migrate()`, Flyway baselines at version 0:
 V1 and V2 change nothing; V3 adds the API's role and grants, and takes the right to create temporary tables in the
 database away from PUBLIC; V4 gives the `trusted` column its current rule, for the old rows too. V4 rewrites the table
 under an exclusive lock: 1 to 4 s for 200,000 rows and 5 to 12 s for a million, depending on the load (PostgreSQL 18.4
@@ -607,17 +614,20 @@ only in part. All this was the same in the submitted version.
 - Somebody who knows a name can keep its owner from signing in with wrong passwords, 15 minutes at a time and again after
   each lock. Who is signed in already works on until the next renewal. For an organisation the way out is a new first
   admin whose name nobody can guess; the real end is a second factor.
-- Two connections that send wrong passwords without a pause keep the sign-in busy (503) for everybody else. The limit per
+- Two connections that send wrong passwords without a pause keep the sign-in busy (429) for everybody else. The limit per
   address at the edge (`infra/service/waf.tf`) counts each IPv6 address alone, so a host with a block of them passes it.
 - A disabled person works on for up to 5 minutes, also in a copy of the cookies made earlier. After a sign-out such a copy
   works for up to 5 minutes; after one that was answered 503, or without any sign-out, for up to 8 hours. A new password,
   a new role, a reset or a disable ends it sooner.
+- Somebody with a real sign-in, even one who was disabled within the last 8 hours, can send stale cookies without a pause
+  and take the 4 places for renewals. Others whose 5 minutes are over then see "busy".
 - A person has at most 20 sessions; the 21st sign-in ends the one used least recently. `load_test.py` signs in once per
   thread, so run it as a person who is signed in nowhere else.
 - Every app in the same AWS account and region shares Cognito's quotas, and those for account changes can't be raised:
   two admins of large organisations at once may see "busy".
 - A taken-over API can act on every organisation's people and read every organisation's scans.
-- Two tabs share the cookies: after signing in as somebody else in one, the other shows the old name until it is reloaded.
+- The tabs of a browser share the cookies, so they load anew when somebody signs in or out in one of them. A mail that was
+  pasted in another tab but not checked yet is lost.
 - People can't be deleted, only disabled; their scans stay.
 
 ## Assumptions
