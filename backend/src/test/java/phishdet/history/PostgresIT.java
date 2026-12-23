@@ -9,6 +9,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -102,7 +103,11 @@ class PostgresIT {
 
     /** V1 to V4 only: the schema before organisations, which is also what the submitted app's migrate() made. */
     private static MigrateResult migrateTo4(TestDatabase db) {
-        var full = MigrationRunner.flyway(db.env(), "phishdet-it");
+        return migrateTo4(db.env());
+    }
+
+    private static MigrateResult migrateTo4(Env env) {
+        var full = MigrationRunner.flyway(env, "phishdet-it");
         return Flyway.configure().configuration(full.getConfiguration()).target("4").load().migrate();
     }
 
@@ -237,6 +242,27 @@ class PostgresIT {
         }
     }
 
+    /**
+     * The same with an owner like the one on RDS. The other tests' owner is a superuser, whom no policy ever binds; this one
+     * would see no row if V5 said FORCE instead of ENABLE.
+     */
+    @Test
+    void anOwnerWhoIsNoSuperuserMigratesAndGivesTheOldRowsAway() throws SQLException {
+        try (var db = new TestDatabase()) {
+            db.execute("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'it_owner') THEN"
+                    + " CREATE ROLE it_owner LOGIN CREATEROLE PASSWORD '" + TestDatabase.APP_PASSWORD + "'; END IF; END $$",
+                    "ALTER DATABASE " + db.name + " OWNER TO it_owner");
+            var settings = new HashMap<>(db.env().values());
+            settings.put("DB_MIGRATION_USER", "it_owner");
+            settings.put("DB_MIGRATION_PASSWORD", TestDatabase.APP_PASSWORD);
+            migrateTo4(new Env(settings));
+            db.execute("INSERT INTO scans (email_sha256, verdict, score, signals) VALUES ('" + sha('a') + "', 'phishing', 80, '[]')");
+            assertThat(applied(MigrationRunner.flyway(new Env(settings), "phishdet-it").migrate())).containsExactly("5");
+            db.execute("SET ROLE it_owner", "UPDATE scans SET org = 'acme', login = 'anna' WHERE org IS NULL");
+            assertThat(db.column("SELECT org || ' ' || login FROM scans")).containsExactly("acme anna");
+        }
+    }
+
     @Test
     void everyMethodOfTheStoreStaysInItsOrganisation() throws SQLException {
         try (var db = new TestDatabase()) {
@@ -285,7 +311,7 @@ class PostgresIT {
                         .as("a row for another organisation").isInstanceOfSatisfying(SQLException.class,
                                 refused -> assertThat(refused.getSQLState()).isEqualTo("42501"));
             }
-            var owner = new java.util.HashMap<>(db.env().values()); // the owner sees every row: the policy doesn't bind it
+            var owner = new HashMap<>(db.env().values()); // the owner sees every row: the policy doesn't bind it
             owner.put("DB_USER", owner.get("DB_MIGRATION_USER"));
             owner.put("DB_PASSWORD", owner.get("DB_MIGRATION_PASSWORD"));
             try (var pool = new HikariDataSource(AppConfig.hikari(new Env(owner)))) {
@@ -293,6 +319,23 @@ class PostgresIT {
                 assertThat(store.latest(OLGA, 10)).extracting(ScanStore.StoredScan::emailSha256).containsExactly(sha('a'));
                 assertThat(store.latest(OTHER_ANNA, 10)).isEmpty();
                 assertThat(store.trustedFlagShas(GUS, "bank.test", sha('f'), 5)).containsExactly(sha('c'));
+            }
+        }
+    }
+
+    /** The organisation ends with the store's transaction: a later statement that forgets it fails, never shows the last one's. */
+    @Test
+    void theNextUserOfAPooledConnectionInheritsNoOrganisation() throws SQLException {
+        try (var db = new TestDatabase()) {
+            migrate(db);
+            db.ensureAppLogin();
+            var one = AppConfig.hikari(db.env());
+            one.setMaximumPoolSize(1);
+            try (var pool = new HikariDataSource(one)) {
+                new PostgresScanStore(pool).insert(ANNA, flag('a'));
+                try (var next = pool.getConnection(); var statement = next.createStatement()) {
+                    assertThatThrownBy(() -> statement.execute("SELECT count(*) FROM scans")).isInstanceOf(SQLException.class);
+                }
             }
         }
     }
