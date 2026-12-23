@@ -47,11 +47,14 @@ done
 work=$(mktemp -d)
 work=$(native "$work")
 finish() {
-    local code=$?
-    if ((code)) && [[ ${CI:-} == true ]]; then # GitHub shows this line on the run's page; everything here is made up
-        sleep 1                                # until tee has written the last lines
-        printf '::error title=tf_check.sh::%s\n' "$(grep -E 'Error|fail|\.(tf|hcl)|^  \S|tf_check:' "$work/output" | grep -vE '\.\.\. (pass|in progress|tearing down)$|, 0 failed' |
-            awk '!seen[$0]++' | head -n 80 | sed 's/%/%25/g' | tr '\n' '\r' | sed 's/\r/%0A/g')"
+    local code=$? lines
+    if ((code)) && [[ ${CI:-} == true ]]; then
+        sleep 1 # until tee has written the last lines
+        # What failed and where, each line once. Everything in these checks is made up, so the public page may show it.
+        lines=$(grep -E 'Error|fail|\.(tf|hcl)|^  \S|tf_check:' "$work/output" |
+            grep -vE '\.\.\. (pass|in progress|tearing down)$|, 0 failed' | awk '!seen[$0]++' | head -n 80 || true)
+        lines=${lines//'%'/%25}
+        printf '::error title=tf_check.sh::%s\n' "${lines//$'\n'/%0A}"
     fi
     rm -rf "$work"
 }
