@@ -13,7 +13,7 @@ import phishdet.web.multipart.PythonCodecs;
 /**
  * The byte rules of a scan's input, as pure functions. They mirror what Flask and Werkzeug do on
  * {@code main}, because the input's bytes are the email's identity: the SHA-256, the cache key and the history row.
- * Multipart bodies are read by phishdet.web.multipart, a port of Werkzeug's parser.
+ * Multipart bodies are read by ScanForm.
  */
 public final class ScanInput {
 
