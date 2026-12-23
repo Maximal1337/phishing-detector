@@ -12,7 +12,7 @@ locals {
     HistoryErrors = ["history_read_failed", "history_write_failed"]
     CacheErrors   = ["cache_failed", "cache_decode_failed"]
 
-    SignInServiceErrors = ["idp_unavailable", "jwks_unavailable", "session_tracking_off"]
+    SignInServiceErrors = ["idp_unavailable", "jwks_unavailable", "session_tracking_off", "unexpected_challenge"]
   }
 
   log_patterns = merge(
@@ -68,7 +68,7 @@ locals {
     }
     # Whoever is signed in keeps working for up to 5 minutes, so nothing else shows it at first. The number is a guess.
     sign_in_service_errors = {
-      description = "Nobody can sign in: Cognito or its public keys can't be reached, or session tracking is off (run first-admin without a name)."
+      description = "Nobody can sign in: Cognito or its public keys can't be reached, session tracking is off (run first-admin without a name), or the pool asks for something the api doesn't know, such as a second factor."
       namespace   = local.metrics_namespace, metric = "SignInServiceErrors", dimensions = {}
       statistic   = "Sum", period = 300, threshold = 3
     }

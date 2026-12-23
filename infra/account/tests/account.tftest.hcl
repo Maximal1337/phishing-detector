@@ -175,7 +175,7 @@ run "the_apply_role_cannot_become_an_administrator" {
     condition = alltrue([
       for action in [
         "iam:CreateUser", "iam:CreateAccessKey", "iam:DeleteRolePermissionsBoundary", "secretsmanager:GetSecretValue", "sts:AssumeRole",
-        "ecr:PutImage", "logs:PutAccountPolicy", "logs:DeleteAccountPolicy", "cognito-idp:Admin*",
+        "ecr:PutImage", "logs:PutAccountPolicy", "logs:DeleteAccountPolicy", "cognito-idp:Admin*", "cognito-idp:ListUsers*",
       ] :
       contains(one([for statement in local.ci_apply_policy.Statement : statement.Action if statement.Sid == "NeverNeeded" && statement.Effect == "Deny"]), action)
     ])

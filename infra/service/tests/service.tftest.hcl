@@ -124,8 +124,23 @@ run "every_container_is_locked_down" {
   }
 
   assert {
+    condition = alltrue([
+      for name, task in aws_ecs_task_definition.main : jsondecode(task.container_definitions) == jsondecode(jsonencode([local.containers[name]]))
+    ])
+    error_message = "What the other checks read in local.containers is what each task gets."
+  }
+
+  assert {
     condition     = alltrue([for task in aws_ecs_task_definition.main : task.skip_destroy])
     error_message = "Old revisions stay for a rollback."
+  }
+
+  assert {
+    condition = (
+      toset(aws_ecs_service.api.network_configuration[0].security_groups) == toset(["sg-api"]) &&
+      toset(aws_ecs_service.detector.network_configuration[0].security_groups) == toset(["sg-detector"])
+    )
+    error_message = "In the api's group the detector could reach Cognito, the database and the cache."
   }
 }
 
@@ -135,13 +150,13 @@ run "two_tasks_may_call_cognito" {
   override_resource {
     target          = aws_iam_role.task["api"]
     override_during = plan
-    values          = { arn = "arn:aws:iam::111122223333:role/triage-api-task" }
+    values          = { arn = "arn:aws:iam::111122223333:role/triage-api-task", id = "triage-api-task" }
   }
 
   override_resource {
     target          = aws_iam_role.task["first-admin"]
     override_during = plan
-    values          = { arn = "arn:aws:iam::111122223333:role/triage-first-admin-task" }
+    values          = { arn = "arn:aws:iam::111122223333:role/triage-first-admin-task", id = "triage-first-admin-task" }
   }
 
   assert {
@@ -181,10 +196,11 @@ run "two_tasks_may_call_cognito" {
   }
 
   assert {
-    condition = alltrue([
-      for name, policy in aws_iam_role_policy.task : jsondecode(policy.policy) == jsondecode(jsonencode(local.task_policies[name]))
-    ])
-    error_message = "Each role gets its own list."
+    condition = (
+      { for name, policy in aws_iam_role_policy.task : name => policy.role } == { api = "triage-api-task", first-admin = "triage-first-admin-task" } &&
+      alltrue([for name, policy in aws_iam_role_policy.task : jsondecode(policy.policy) == jsondecode(jsonencode(local.task_policies[name]))])
+    )
+    error_message = "Each of the two roles gets its own list."
   }
 
   assert {
@@ -232,6 +248,18 @@ run "the_first_admin_command" {
     values          = { arn = "arn:aws:ecs:eu-north-1:111122223333:task-definition/triage-migrate:1" }
   }
 
+  override_resource {
+    target          = aws_ecs_task_definition.main["api"]
+    override_during = plan
+    values          = { arn = "arn:aws:ecs:eu-north-1:111122223333:task-definition/triage-api:1" }
+  }
+
+  override_resource {
+    target          = aws_ecs_task_definition.main["detector"]
+    override_during = plan
+    values          = { arn = "arn:aws:ecs:eu-north-1:111122223333:task-definition/triage-detector:1" }
+  }
+
   assert {
     condition = (
       strcontains(local.run_once.first-admin, "task-definition/triage-first-admin:1 ") && strcontains(local.run_once.first-admin, "securityGroups=[sg-first-admin]") &&
@@ -241,13 +269,16 @@ run "the_first_admin_command" {
   }
 
   assert {
-    condition = jsondecode(regex("--overrides '(.*)'", output.release_commands.first_admin)[0]) == {
-      containerOverrides = [{
-        name        = local.containers.first-admin.name
-        environment = [{ name = "ORG_NAME", value = "<organisation>" }, { name = "ORG_ADMIN", value = "<login>" }]
-      }]
-    }
+    condition = output.release_commands.first_admin == join("", [
+      "${local.run_once.first-admin} --overrides 'containerOverrides=[{name=${local.containers.first-admin.name},",
+      "environment=[{name=ORG_NAME,value=<organisation>},{name=ORG_ADMIN,value=<login>}]}]'",
+    ])
     error_message = "ECS refuses an override that names no container of the task."
+  }
+
+  assert {
+    condition     = alltrue([for command in output.release_commands : !strcontains(command, "\"")])
+    error_message = "\"terraform output\" prints a double quote with a backslash before it, and a pasted command then fails."
   }
 
   assert {
@@ -727,11 +758,11 @@ run "failures_in_the_log_become_metrics" {
 
   assert {
     condition = (
-      toset(local.log_metrics.SignInServiceErrors) == toset(["idp_unavailable", "jwks_unavailable", "session_tracking_off"]) &&
+      toset(local.log_metrics.SignInServiceErrors) == toset(["idp_unavailable", "jwks_unavailable", "session_tracking_off", "unexpected_challenge"]) &&
       aws_cloudwatch_metric_alarm.main["sign_in_service_errors"].metric_name == "SignInServiceErrors" &&
       aws_cloudwatch_metric_alarm.main["sign_in_service_errors"].threshold == 3 && aws_cloudwatch_metric_alarm.main["sign_in_service_errors"].period == 300
     )
-    error_message = "The three ways in which nobody can sign in ring."
+    error_message = "The four ways in which nobody can sign in ring."
   }
 
   assert {

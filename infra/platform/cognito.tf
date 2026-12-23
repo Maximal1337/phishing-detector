@@ -1,6 +1,8 @@
 # The people who sign in: one user pool and the one app client the api uses. standin/start.py makes the same pool and
 # client for the local stack; keep the settings of the two equal.
 #
+# No domain, ever: AWS refuses every call through a VPC endpoint to a pool that has one, so nobody could sign in.
+#
 # Two things are not here, and the first-admin task (infra/service) makes them: the groups of each organisation, and
 # session tracking, without which the api lets nobody in. The AWS provider has no argument for the tracking.
 
@@ -43,7 +45,8 @@ resource "aws_cognito_user_pool_client" "api" {
   name         = "${var.name_prefix}-api"
   user_pool_id = aws_cognito_user_pool.main.id
 
-  # No secret: only calls signed by the api's own role can use these two flows.
+  # No secret: the password flow works only for calls signed by the api's own role, and a refresh needs the refresh token,
+  # which leaves the api only encrypted.
   generate_secret     = false
   explicit_auth_flows = ["ALLOW_ADMIN_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
 

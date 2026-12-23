@@ -230,6 +230,11 @@ run "nobody_signs_up_and_sessions_can_be_ended" {
   }
 
   assert {
+    condition     = aws_cognito_user_pool.main.mfa_configuration == "OFF"
+    error_message = "The api doesn't know the second step, so nobody could sign in."
+  }
+
+  assert {
     condition     = aws_cognito_user_pool.main.deletion_protection == "ACTIVE"
     error_message = "Nobody deletes everybody's account by accident."
   }
@@ -274,7 +279,12 @@ run "tokens_live_for_minutes" {
 
   assert {
     condition     = toset(aws_cognito_user_pool_client.api.explicit_auth_flows) == toset(["ALLOW_ADMIN_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"])
-    error_message = "Only the two flows that need the api's own AWS rights; any other could be used from the internet."
+    error_message = "Only the two flows the api uses; with any other a stranger could try passwords from the internet."
+  }
+
+  assert {
+    condition     = !aws_cognito_user_pool_client.api.generate_secret
+    error_message = "The api sends no proof of a client secret, so with one every sign-in would fail."
   }
 
   assert {

@@ -162,8 +162,8 @@ locals {
         Sid    = "NeverNeeded"
         Effect = "Deny"
         Action = [
-          "cognito-idp:Admin*", "ecr:PutImage", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:CreateUser",
-          "iam:DeleteRolePermissionsBoundary", "logs:DeleteAccountPolicy", "logs:PutAccountPolicy",
+          "cognito-idp:Admin*", "cognito-idp:ListUsers*", "ecr:PutImage", "iam:CreateAccessKey", "iam:CreateLoginProfile",
+          "iam:CreateUser", "iam:DeleteRolePermissionsBoundary", "logs:DeleteAccountPolicy", "logs:PutAccountPolicy",
           "secretsmanager:BatchGetSecretValue", "secretsmanager:GetSecretValue", "sts:AssumeRole",
         ]
         Resource = ["*"]

@@ -33,7 +33,8 @@ output "release_commands" {
     "6_api"  = "aws ecs update-service --cluster ${local.cluster} --service api --force-new-deployment --task-definition ${aws_ecs_task_definition.main["api"].arn}"
     "7_wait" = "aws ecs wait services-stable --cluster ${local.cluster} --services api"
 
-    # Fill in the two names. Left as they are, the task refuses them: "<" is in no valid name.
-    "first_admin" = "${local.run_once["first-admin"]} --overrides '{\"containerOverrides\":[{\"name\":\"first-admin\",\"environment\":[{\"name\":\"ORG_NAME\",\"value\":\"<organisation>\"},{\"name\":\"ORG_ADMIN\",\"value\":\"<login>\"}]}]}'"
+    # Fill in the two names. Left as they are, the task refuses them: "<" is in no valid name. No double quotes in any
+    # command: "terraform output" prints them as \", and pasted like that they are wrong. So this is not JSON.
+    "first_admin" = "${local.run_once["first-admin"]} --overrides 'containerOverrides=[{name=first-admin,environment=[{name=ORG_NAME,value=<organisation>},{name=ORG_ADMIN,value=<login>}]}]'"
   }
 }
