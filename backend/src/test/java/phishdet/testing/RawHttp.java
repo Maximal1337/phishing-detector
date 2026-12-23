@@ -105,6 +105,17 @@ public final class RawHttp {
         }
     }
 
+    /** Sends {@code requests}, the last one with "Connection: close", and returns everything the server answers. */
+    public String sendForAll(byte[] requests) {
+        try (var socket = new Socket(InetAddress.getLoopbackAddress(), port)) {
+            socket.setSoTimeout(READ_TIMEOUT_MILLIS);
+            socket.getOutputStream().write(requests);
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** "Host: 127.0.0.1:port", the Host header this client sends. */
     public String host() {
         return "Host: 127.0.0.1:" + port;
