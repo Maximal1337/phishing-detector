@@ -46,8 +46,8 @@ PHASES = {
     "neighbour": {("request", 200): 4 * 36, ("request", 500): 4},
     # every fault phase but the unroutable ones, the graceful stop and the smoke test: the API's last container
     "faults": {("history_read_failed", None): 8, ("history_write_failed", None): 7, ("cache_failed", None): 12,
-               ("detector_unavailable", None): 2, ("idp_unavailable", None): 12, ("request", 503): 50, ("request", 401): 1,
-               ("request", 200): 50},
+               ("detector_unavailable", None): 2, ("idp_unavailable", None): 12, ("request", 503): 33, ("request", 401): 1,
+               ("request", 200): 50, ("request", 429): 100},  # the flood alone brings thousands
     # the detector: every scan through the API calls it
     "detector": {("detector_request", None): 100},
     # the migrate job: it ran and finished at least once
