@@ -6,7 +6,8 @@
 #   scripts/tf_check.sh platform service         these roots
 #   scripts/tf_check.sh --only test platform     only `terraform test` (the same protection from AWS)
 #
-# Per root: fmt, init without a backend and with the lock file read-only, validate, tflint, checkov, terraform test.
+# Per root: fmt, init without a backend and with the lock file read-only, validate, tflint, checkov, terraform test. A
+# root that fails doesn't stop the next one; the script fails at the end.
 #
 # Needs terraform 1.17, tflint 0.65 and checkov 3.4.0 (or set CHECKOV to its path). The AWS provider is never
 # downloaded on a workstation: it comes from TF_PLUGIN_DIR, a folder that holds it (for example the
@@ -45,7 +46,17 @@ done
 # would delete it.
 work=$(mktemp -d)
 work=$(native "$work")
-trap 'rm -rf "$work"' EXIT
+finish() {
+    local code=$?
+    if ((code)) && [[ ${CI:-} == true ]]; then # GitHub shows this line on the run's page; everything here is made up
+        sleep 1                                # until tee has written the last lines
+        printf '::error title=tf_check.sh::%s\n' "$(grep -E 'Error|fail|\.(tf|hcl)|^  \S|tf_check:' "$work/output" | grep -vE '\.\.\. (pass|in progress|tearing down)$|, 0 failed' |
+            head -n 80 | sed 's/%/%25/g' | tr '\n' '\r' | sed 's/\r/%0A/g')"
+    fi
+    rm -rf "$work"
+}
+trap finish EXIT
+if [[ ${CI:-} == true ]]; then exec > >(tee "$work/output") 2>&1; fi
 
 # --- no way to AWS ----------------------------------------------------------------------------------------------------
 # `terraform test` applies by default, so a test without a mock would reach the real API. Three layers: no credentials
@@ -97,8 +108,8 @@ if [[ -n $plugins ]]; then
     init_args+=("-plugin-dir=$(native "$plugins")")
 fi
 
-for root in "${roots[@]}"; do
-    dir=infra/$root
+check_root() { # $1: the root's name
+    local dir=infra/$1
     [[ -d $dir ]] || die "no folder $dir"
     printf '\n=== %s\n' "$dir"
     check_mocks "$dir"
@@ -118,5 +129,16 @@ for root in "${roots[@]}"; do
         if grep -q 'Failed to run check' "$work/checkov.err"; then die "$dir: checkov could not run one of its checks"; fi
     fi
     offline terraform -chdir="$dir" test "${color[@]}"
+}
+
+failed=()
+for root in "${roots[@]}"; do
+    # A subshell with its own -e: inside "if" or "||" bash would go on after a failed check.
+    set +e
+    (set -e; check_root "$root")
+    code=$?
+    set -e
+    ((code == 0)) || failed+=("$root")
 done
+((${#failed[@]} == 0)) || die "failed: ${failed[*]}"
 printf '\ntf_check: passed for %s\n' "${roots[*]}"
