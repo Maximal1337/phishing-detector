@@ -3,6 +3,7 @@ recorded to RESULTS_DIR; then the recordings are compared. scripts/contract.sh r
 test here touches docker).
 
     DIFF_PHASE=record  DIFF_LABEL=<label>             replay the sequence against TARGET_URL into <label>.json
+                       DIFF_NEIGHBOUR=1               another organisation scans every step before and in between
     DIFF_PHASE=compare DIFF_A=<label> DIFF_B=<label>  every step's status and parsed JSON equal, the history equal
 
 The labels `oracle` and `oracle-nocache` are not recorded: oracle.py says what the API must answer, with and without
@@ -23,21 +24,21 @@ from datetime import datetime
 
 import pytest
 
-from conftest import RESULTS, SECURITY_HEADERS, request
+from conftest import DEFAULT, GUS, RESULTS, SECURITY_HEADERS, request, sign_in
 from scenarios import FLAGGED_STEPS, sequence
 
 PHASE = os.environ.get("DIFF_PHASE")
 pytestmark = pytest.mark.skipif(not PHASE, reason="run by scripts/contract.sh with DIFF_PHASE set")
 
 
-def _record_step(step) -> dict:
+def _record_step(step, browser=DEFAULT) -> dict:
     from conftest import multipart
 
     if step.field == "email":
         body, content_type = multipart([("email", step.data, "mail.eml")])
     else:
         body, content_type = multipart([("text", step.data, None)])
-    response = request("POST", "/api/scan", body, {"Content-Type": content_type})
+    response = request("POST", "/api/scan", body, {"Content-Type": content_type}, browser)
     is_json = (response.header("Content-Type") or "").startswith("application/json")
     headers = all(response.header(name) == value for name, value in SECURITY_HEADERS.items())
     headers = headers and bool(response.header("X-Request-Id"))
@@ -48,7 +49,14 @@ def _record_step(step) -> dict:
 @pytest.mark.skipif(PHASE != "record", reason="record phase only")
 def test_record():
     label = os.environ["DIFF_LABEL"]
-    steps = [_record_step(step) for step in sequence()]
+    neighbour = sign_in(GUS) if os.environ.get("DIFF_NEIGHBOUR") else None
+    for step in sequence() if neighbour else ():
+        _record_step(step, neighbour)
+    steps = []
+    for step in sequence():
+        steps.append(_record_step(step))
+        if neighbour:
+            _record_step(step, neighbour)
     history = request("GET", "/api/history?limit=100")
     recording = {"steps": steps, "history_status": history.status, "history": history.json()}
     RESULTS.mkdir(parents=True, exist_ok=True)

@@ -246,6 +246,12 @@ def test_cognito_down_leaves_who_is_signed_in_alone():
     cookies = dict(browser.cookies)
     mail = (SAMPLES / "legit_receipt.eml").read_bytes()
     answers = [scan_file(mail, browser=browser).status, request("GET", "/api/history", browser=browser).status]
+    calls = [("GET", "/api/users", None), ("POST", "/api/users", {"login": f"never-{RUN}", "role": "employee"})]
+    for method, path, body in calls:
+        request_id = new_id()
+        people = post_json(path, body, browser, method, {"X-Request-Id": request_id})
+        assert (people.status, people.json(), browser.cookies) == (503, UNAVAILABLE, cookies) and people.seconds < 3
+        expect("idp_unavailable", request_id)
     assert time.time() - signed_in_at < STALE - 1, "the tokens were stale already: this proves nothing"
     assert answers == [200, 200]
 

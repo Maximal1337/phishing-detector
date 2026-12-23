@@ -15,8 +15,8 @@ from urllib.parse import quote, urlencode
 
 import pytest
 
-from conftest import (DEFAULT, EMPTY_INPUT_ERROR, OLGA, RULES_VERSION, SAMPLES, TARGET, assert_security_headers, default_browser,
-                      multipart, raw_bytes, raw_request, record_fixture, request, scan_file, scan_text)  # fmt: skip
+from conftest import (DEFAULT, EMPTY_INPUT_ERROR, RULES_VERSION, SAMPLES, TARGET, assert_error_body, assert_security_headers,
+                      default_browser, multipart, raw_bytes, raw_request, record_fixture, request, scan_file, scan_text)  # fmt: skip
 from helpers import make_email, nested_email
 
 EXPECTED = {
@@ -40,12 +40,6 @@ CRASHING_EMAIL = nested_email()
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def assert_error_body(response, status: int):
-    """400 for a body that can't be read, 404, 405 and 500: JSON {"error": ...}, never a server's HTML page."""
-    assert response.status == status
-    assert response.header("Content-Type").startswith("application/json") and set(response.json()) == {"error"}
 
 
 # --- health --------------------------------------------------------------------------------------------------------
@@ -84,7 +78,7 @@ def test_unknown_paths_are_404():
     assert_error_body(request("GET", "/no/such/path", browser=None), 404)
 
 
-@pytest.mark.parametrize("path", ["/", "/history", "/dashboard", "/password"])
+@pytest.mark.parametrize("path", ["/", "/history", "/dashboard", "/password", "/accounts"])
 def test_the_ui_pages_are_the_same_file_for_anybody(path):
     response = request("GET", path, browser=None)  # it asks who is signed in, and shows the sign-in form to nobody
     assert response.status == 200 and response.header("Content-Type").startswith("text/html")
@@ -453,7 +447,7 @@ def test_history_rows_are_newest_first_with_exactly_the_stored_columns(at_least_
     scans = body["scans"]
     assert scans[0]["email_sha256"] == sha
     assert all(set(r) == {"scanned_at", "email_sha256", "sender_domain", "verdict", "score", "signals", "scanned_by"} for r in scans)
-    assert {r["scanned_by"] for r in scans} == {OLGA.split("@")[0]}
+    assert {r["scanned_by"] for r in scans} == {"amy"}
     assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{6})?\+00:00", r["scanned_at"]) for r in scans)
     assert [r["scanned_at"] for r in scans] == sorted((r["scanned_at"] for r in scans), reverse=True)
     assert all(isinstance(s, str) for r in scans for s in r["signals"])

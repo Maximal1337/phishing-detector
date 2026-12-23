@@ -223,11 +223,9 @@ services:
       # The differential run records each phase here and compares them at the end (removed by `down -v`).
       - results:/results
     environment:
-      <<: *cognito  # contract_tests/stand_in.py makes and changes people there
       PYTHONDONTWRITEBYTECODE: "1"
     networks:
-      - backend
-      - idp
+      - backend  # not idp: the tests change people only through the API
 
 networks:
   backend:

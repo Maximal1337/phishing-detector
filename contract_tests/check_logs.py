@@ -35,17 +35,19 @@ FAILURE_KEYS = {"event", "error", "request_id", "ts", "level", "operation", "rea
 
 # The least each phase's log holds: (event, status or None) -> lines. Counted from what the phase sends.
 PHASES = {
-    # the contract suite, then the sign-in suite, on one app container
-    "contract": {("sign_in_stand_in", None): 1, ("sign_in_warmed_up", None): 1, ("request", 200): 160,
-                 ("request", 400): 35, ("request", 401): 18, ("request", 403): 4, ("request", 404): 6, ("request", 405): 7,
-                 ("request", 413): 10, ("request", 415): 1, ("request", 500): 1},
+    # the contract suite with the accounts, then the sign-in suite, on one app container
+    "contract": {("sign_in_stand_in", None): 1, ("sign_in_warmed_up", None): 1, ("request", 200): 230, ("request", 201): 10,
+                 ("request", 400): 37, ("request", 401): 32, ("request", 403): 14, ("request", 404): 21, ("request", 405): 7,
+                 ("request", 409): 5, ("request", 413): 10, ("request", 415): 1, ("request", 500): 1},
     # the second instance, which only the sign-in suite calls
-    "second": {("request", 200): 5, ("request", 401): 9},
+    "second": {("request", 200): 5, ("request", 401): 11},
     # one differential run (the sequence has 46 steps, one of them the crashing email)
     "differential": {("request", 200): 36, ("request", 500): 1},
+    # two of them on one container: alone, and next to an organisation that scans the whole sequence twice
+    "neighbour": {("request", 200): 4 * 36, ("request", 500): 4},
     # every fault phase but the unroutable ones, the graceful stop and the smoke test: the API's last container
     "faults": {("history_read_failed", None): 8, ("history_write_failed", None): 7, ("cache_failed", None): 12,
-               ("detector_unavailable", None): 2, ("idp_unavailable", None): 10, ("request", 503): 48, ("request", 401): 1,
+               ("detector_unavailable", None): 2, ("idp_unavailable", None): 12, ("request", 503): 50, ("request", 401): 1,
                ("request", 200): 50},
     # the detector: every scan through the API calls it
     "detector": {("detector_request", None): 100},

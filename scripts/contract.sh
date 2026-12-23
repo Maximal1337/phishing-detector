@@ -132,9 +132,9 @@ wait_healthy() {
 }
 
 # The people of the run, once after the stand-in for Cognito has started: globex, a second organisation, made with the
-# README's own command, then the two first admins choose their passwords (contract_tests/accounts.py).
+# README's own command; then contract_tests/accounts.py.
 make_people() {
-    say "two organisations and their admins"
+    say "two organisations and their people"
     "${COMPOSE[@]}" run --rm -T -e ORG_NAME=globex -e ORG_ADMIN=gus first-admin
     "${COMPOSE[@]}" run --rm -T runner python contract_tests/accounts.py
 }
@@ -171,7 +171,7 @@ cmd_java() {
     say "contract suite"
     local started
     started=$(started_at api)
-    runner contract_tests/test_contract.py
+    runner contract_tests/test_contract.py contract_tests/test_accounts.py
     same_container api "$started"  # the anonymous 64 MiB forms and the chunked scans never stopped the JVM
 
     say "sign-in: two browsers, two instances"
@@ -188,7 +188,12 @@ cmd_java() {
     reset_java
     runner -e DIFF_PHASE=record -e DIFF_LABEL=java-cache contract_tests/test_differential.py -s
     runner -e DIFF_PHASE=compare -e DIFF_A=java-cache -e DIFF_B=oracle contract_tests/test_differential.py -s
-    save_logs api differential  # before compose replaces the container for the run without a cache
+    # Once more, next to an organisation that has scanned all of it before and scans each mail again in between: neither
+    # its history nor its cached answers change anything.
+    reset_java
+    runner -e DIFF_PHASE=record -e DIFF_LABEL=java-neighbour -e DIFF_NEIGHBOUR=1 contract_tests/test_differential.py -s
+    runner -e DIFF_PHASE=compare -e DIFF_A=java-neighbour -e DIFF_B=oracle contract_tests/test_differential.py -s
+    save_logs api neighbour  # before compose replaces the container for the run without a cache
     reset_java_nocache
     runner -e DIFF_PHASE=record -e DIFF_LABEL=java-nocache contract_tests/test_differential.py -s
     runner -e DIFF_PHASE=compare -e DIFF_A=java-nocache -e DIFF_B=oracle-nocache contract_tests/test_differential.py -s
@@ -307,7 +312,7 @@ cmd_fixtures() {
     "${COMPOSE[@]}" up -d --wait api >/dev/null
     make_people
     say "contract suite, recording its responses"
-    runner contract_tests/test_contract.py
+    runner contract_tests/test_contract.py contract_tests/test_accounts.py
     rm -f frontend/src/api/fixtures/*.json
     mkdir -p frontend/src/api/fixtures
     "${COMPOSE[@]}" run --rm -T runner tar -C /results/fixtures -cf - . | tar -C frontend/src/api/fixtures -xf -

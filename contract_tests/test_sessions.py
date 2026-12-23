@@ -19,8 +19,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-import stand_in
-from accounts import new_password
+from accounts import first_sign_in, make_person, new_password
 from conftest import (ACCESS, CLEARED, OLGA, REFRESH, RESULTS, SAMPLES, Browser, assert_security_headers, never_logged,
                       password_of, post_json, request, scan_file, sign_in)  # fmt: skip
 from scenarios import shop_mail
@@ -37,6 +36,12 @@ RUN = uuid.uuid4().hex[:8]
 
 def me(browser: Browser, **options):
     return request("GET", "/api/session", browser=browser, **options)
+
+
+def expect_line(request_id: str, **fields) -> None:
+    """check_logs.py --events: the `request` line of this request has these fields."""
+    lines = json.loads(EVENTS.read_text()) if EVENTS.exists() else []
+    EVENTS.write_text(json.dumps([*lines, {"event": "request", "request_id": request_id, **fields}]))
 
 
 def change_password(browser: Browser, current: str, chosen: str):
@@ -64,9 +69,8 @@ def test_the_cookies_and_who_i_am():
     assert scan.status == 200
     ends = request("DELETE", "/api/session", browser=browser, headers={"X-Request-Id": f"sign-out-{RUN}"})
     assert (ends.status, ends.json(), ends.set_cookies) == (200, {"status": "signed out"}, CLEARED)
-    # check_logs.py --events: these requests' lines name the organisation and the person's id
-    EVENTS.write_text(json.dumps([{"event": "request", "request_id": f"{what}-{RUN}", "org": "acme", "user_sub": person["id"]}
-                                  for what in ("sign-in", "scan", "sign-out")]))  # fmt: skip
+    for what in ("sign-in", "scan", "sign-out"):
+        expect_line(f"{what}-{RUN}", org="acme", user_sub=person["id"])
 
 
 @everything
@@ -98,6 +102,7 @@ class Case:
 
     name: str
     password: str
+    admin: Browser
     first: Browser = field(init=False)
     copies: list[Browser] = field(init=False)
     later: list = field(init=False)
@@ -105,6 +110,14 @@ class Case:
     def __post_init__(self):
         self.first = sign_in(self.name, self.password)
         self.copies = [self.first.copy(), sign_in(self.name, self.password)]
+
+    def changed_by_the_admin(self, method: str, rest: str = "", **change) -> dict:
+        """An admin's call on this person's account, and what its log line must say."""
+        user_id, request_id = me(self.first).json()["user"]["id"], f"account-{uuid.uuid4().hex}"
+        response = post_json(f"/api/users/{user_id}{rest}", change, self.admin, method, {"X-Request-Id": request_id})
+        assert response.status == 200, (response.status, response.json())
+        expect_line(request_id, org="acme", user_sub=me(self.admin).json()["user"]["id"], target_user_sub=user_id, **change)
+        return response.json()
 
 
 def sign_out(case: Case) -> None:
@@ -128,31 +141,40 @@ def wrong_current_password(case: Case) -> None:
 
 
 def disabled(case: Case) -> None:
-    stand_in.call("AdminUserGlobalSignOut", Username=case.name)
-    stand_in.call("AdminDisableUser", Username=case.name)
+    case.changed_by_the_admin("PATCH", disabled=True)
     assert post_json("/api/session", {"name": case.name, "password": case.password}, None).status == 401
+    case.changed_by_the_admin("PATCH", disabled=False)
+    sign_in(case.name, case.password)  # and still no earlier session comes back
 
 
 def reset(case: Case) -> None:
-    temporary = new_password()
-    stand_in.call("AdminSetUserPassword", Username=case.name, Password=temporary, Permanent=False)
-    stand_in.call("AdminUserGlobalSignOut", Username=case.name)
-    again = post_json("/api/session", {"name": case.name, "password": temporary}, None)
-    assert (again.status, again.json()) == (200, {"new_password_required": True})
+    temporary = case.changed_by_the_admin("POST", "/password")["temporary_password"]
+    assert post_json("/api/session", {"name": case.name, "password": case.password}, None).status == 401
+    first_sign_in(case.name, temporary, "employee")
+
+
+def no_admin_any_more(case: Case) -> None:
+    case.changed_by_the_admin("PATCH", role="employee")
+    read = request("GET", "/api/users", browser=case.first)
+    assert read.status == 200  # the old token still reads, until it is stale
+    write = post_json("/api/users", {"login": f"never-{RUN}", "role": "admin"}, case.first)
+    assert (write.status, write.json(), write.set_cookies) == (401, {"error": "authentication required"}, CLEARED)
+    assert me(sign_in(case.name, case.password)).json()["user"]["role"] == "employee"
 
 
 CASES = {"sign_out": sign_out, "own_change": own_change, "wrong_current_password": wrong_current_password,
-         "disabled": disabled, "reset": reset}  # fmt: skip
-LOGINS = dict(zip(CASES, ("ivan", "ingrid", "gleb", "yuri", "oksana"), strict=True))
+         "disabled": disabled, "reset": reset, "no_admin_any_more": no_admin_any_more}  # fmt: skip
+LOGINS = dict(zip(CASES, ("igor", "ingrid", "gleb", "yuri", "oksana", "tanya"), strict=True))
 
 
 @pytest.fixture(scope="module")
 def cases() -> dict[str, Case]:
     """Every case, after its change and the wait; `later` holds what the two copies then get, from api-b."""
-    made = {}
+    made, admin = {}, sign_in(OLGA)
     for what, change in CASES.items():
         name = f"{LOGINS[what]}@acme"
-        case = made[what] = Case(name, stand_in.make_person(name, "employee"))
+        password = make_person(admin, name, "admin" if what == "no_admin_any_more" else "employee")
+        case = made[what] = Case(name, password, admin)
         change(case)
         for copy in case.copies:  # the change is not seen before the access token must be refreshed
             assert me(copy.copy()).status == 200, what

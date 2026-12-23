@@ -7,7 +7,7 @@
                   cookie value seen, which check_logs.py then looks for in the logs
 
 Only the standard library talks HTTP (http.client, and a raw socket for chunked bodies and early answers), so nothing
-between the suite and the server rewrites requests. A request is made as OLGA unless a test names another Browser, or
+between the suite and the server rewrites requests. A request is made as AMY unless a test names another Browser, or
 None for nobody.
 """
 
@@ -46,8 +46,8 @@ EMPTY_INPUT_ERROR = "send an email file (field 'email') or pasted text (field 't
 PHASE_VARIABLES = ("FAULT", "DIFF_PHASE")
 
 
-OLGA = "olga@acme"  # an admin; GUS is one too, of another organisation (scripts/contract.sh, accounts.py)
-GUS = "gus@globex"
+# The people accounts.py makes: acme's admin, analyst and employee, and the admin of another organisation.
+OLGA, IVAN, AMY, GUS = "olga@acme", "ivan@acme", "amy@acme", "gus@globex"
 ACCESS, REFRESH = "__Host-Http-access", "__Host-Http-refresh"
 CLEARED = [f"{name}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict" for name in (ACCESS, REFRESH)]
 
@@ -105,11 +105,11 @@ _default: Browser | None = None
 
 
 def default_browser() -> Browser:
-    """OLGA's, signed in when first needed."""
+    """AMY's, signed in when first needed: most of the API needs no more than an employee."""
     global _default
     with _signing_in:
         if _default is None:
-            _default = sign_in(OLGA)
+            _default = sign_in(AMY)
         return _default
 
 
@@ -264,6 +264,12 @@ def assert_security_headers(response: Response, *, request_id: str | None = None
     assert response.header("X-Request-Id"), response.status
     if request_id:
         assert response.header("X-Request-Id") == request_id
+
+
+def assert_error_body(response: Response, status: int) -> None:
+    """400 for a body that can't be read, 404, 405 and 500: JSON {"error": ...}, never a server's HTML page."""
+    assert response.status == status
+    assert response.header("Content-Type").startswith("application/json") and set(response.json()) == {"error"}
 
 
 def multipart(fields: list[tuple[str, bytes, str | None]]) -> tuple[bytes, str]:
