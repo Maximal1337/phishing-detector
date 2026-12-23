@@ -268,7 +268,8 @@ database.
   503; **without `CACHE_URL`** it caches nothing (same verdicts, slower); without any `COGNITO_*` and `COOKIE_KEY` it
   starts, but answers every `/api/` call with 503 `sign-in is not configured`. No setting turns the sign-in off.
 
-The API. `/healthz`, the pages and `POST /api/session` are open; every other `/api/` call needs a signed-in person.
+The API. `/healthz`, the pages, and `POST` and `DELETE /api/session` are open; every other `/api/` call needs a signed-in
+person.
 
 | Call | What it does |
 |---|---|
@@ -359,8 +360,8 @@ What a client notices, each pinned by the contract suite (`contract_tests/test_c
   request with both `Transfer-Encoding: chunked` and `Content-Length` is read by its chunks, answered, and its
   connection closed.
 - **Who may call what.** An unknown path under `/api/` answers 401 to a stranger, like a known one, and 404 to somebody
-  signed in. A 401 clears the cookies; a 503 of the sign-in service keeps them, except after a sign-out and after a change
-  of the own password that stopped half-way.
+  signed in. A 401 clears the cookies, except that of a refused sign-in; a 503 of the sign-in service keeps them, except
+  after a sign-out and after a change of the own password that stopped half-way.
 - **Both cookies count only together.** The refresh cookie opens only next to an access cookie of the same sign-in, and the
   access cookie, however fresh, only next to that refresh cookie. So an answer that was on its way during a sign-out can
   bring its access cookie back, but signs nobody in.

@@ -1,6 +1,6 @@
 # The detector service image (phase 1). Build context: the repository root.
 #   docker build -f detector_service/Dockerfile -t phishdet-detector .
-# Base: main's Python image, by the same digest as the root Dockerfile.
+# Base: the official Python image, by digest.
 FROM python:3.13.18-slim@sha256:09a17cad02668ae61ece136b4fd36ac3849e14f670ebedb637ea3e15580525bc
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -9,7 +9,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Flask, gunicorn and their dependencies only (main's lock entries); wheels only, nothing is built.
+# Flask, gunicorn and their dependencies only; wheels only, nothing is built.
 COPY detector_service/requirements.lock detector_service/requirements.lock
 RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r detector_service/requirements.lock
 

@@ -7,8 +7,8 @@ import java.util.function.LongSupplier;
 
 /**
  * How many requests of one kind may talk to Cognito at once and, for sign-ins, how many may start in a second. It never
- * waits: a request without a place is answered 503 at once, so a slow Cognito can hold only as many of Tomcat's
- * threads as the budgets have places.
+ * waits: a request without a place is refused at once, a sign-in with 429 and everything else with 503. So a slow Cognito
+ * can hold only as many of Tomcat's threads as the budgets have places.
  */
 final class Budget {
 

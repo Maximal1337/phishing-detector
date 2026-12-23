@@ -6,7 +6,8 @@ compose pause/stop), runs one phase here with FAULT set, and repairs it; no test
     db_unroutable    the same with DB_HOST=10.0.0.5, an address nothing answers on
     db_repaired      the cookies of the outage read the history
     idp_before       Cognito still answers: signs two browsers in for the next phase
-    idp_paused       who is signed in works on until the token is stale; the rest is a quick 503, and no cookie is lost
+    idp_paused       who is signed in works on until the token is stale; the rest is a quick 503, or 429 for a sign-in
+                     without a place, and no cookie is lost
     idp_repaired     the same cookies work again
     idp_unroutable   an instance that never had Cognito's keys, both addresses 10.0.0.5: 503, never signed out
     idp_and_db_paused both at once: a scan with the cautious verdict

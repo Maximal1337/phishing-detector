@@ -65,7 +65,8 @@ export function SignInPage({ notice, become }: { notice: string; become: Become 
         </form>
       </Card>
       <p className="text-xs text-slate-600">
-        Forgot your password, or does your first password no longer work? An admin of your organisation can give you a new one.
+        Forgot your password, or does your first password no longer work? If you have just chosen your own one, try that
+        first. An admin of your organisation can give you a new one.
       </p>
     </div>
   );
