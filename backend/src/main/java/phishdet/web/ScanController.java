@@ -117,9 +117,8 @@ public class ScanController {
 
     @GetMapping("/api/history")
     public ResponseEntity<?> history(@AuthenticationPrincipal Account person, HttpServletRequest request) {
-        // request.args as Werkzeug builds it from the raw query (werkzeug 3.1.9 wrappers/request.py:137,
-        // sansio/request.py:157-177), never Tomcat's getParameter: Tomcat throws on a bad escape such as %G or %FF
-        // anywhere in the query, where Werkzeug keeps it as text and the limit falls back to 20.
+        // From the raw query, never Tomcat's getParameter: Tomcat throws on a bad escape such as %G or %FF anywhere in
+        // the query. Here it is text that isn't a number, so the limit falls back to 20.
         var query = request.getQueryString();
         int limit = limit(query == null ? null
                 : ScanInput.urlencodedField(query.getBytes(StandardCharsets.ISO_8859_1), "limit").orElse(null));
@@ -154,8 +153,8 @@ public class ScanController {
     }
 
     /**
-     * request.args.get("limit", 20, type=int), then "or 20" and the bounds 1..100. Only plain ASCII digits with an
-     * optional sign are read; Python's int() also takes spaces, underscores and other digits.
+     * The given limit within 1 and 100; 20 when there is none, for 0, and for anything but ASCII digits with an optional
+     * sign.
      */
     static int limit(String given) {
         if (given == null || !ASCII_INTEGER.matcher(given).matches()) {

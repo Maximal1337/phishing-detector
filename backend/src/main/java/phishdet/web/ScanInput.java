@@ -1,32 +1,31 @@
 package phishdet.web;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
+import java.util.HexFormat;
 import java.util.Optional;
 
 import phishdet.web.multipart.MultipartForm;
-import phishdet.web.multipart.PythonCodecs;
 
 /**
- * The byte rules of a scan's input, as pure functions. They mirror what Flask and Werkzeug do on
- * {@code main}, because the input's bytes are the email's identity: the SHA-256, the cache key and the history row.
- * Multipart bodies are read by phishdet.web.multipart, a port of Werkzeug's parser.
+ * The byte rules of a scan's input, as pure functions. The scanned bytes are the email's identity: its SHA-256, its cache
+ * key and its history row.
  */
 public final class ScanInput {
 
-    /** Werkzeug's max_form_memory_size: a multipart text field may hold at most this many bytes. */
+    /** A multipart text field may hold at most this many bytes. */
     public static final int MAX_TEXT_FIELD_BYTES = 500_000;
 
-    /** At most this many multipart parts; the 11th is a 413 (Werkzeug's default allows 1,000). */
+    /** At most this many multipart parts; the 11th is a 413. */
     public static final int MAX_FORM_PARTS = 10;
 
     private ScanInput() {
     }
 
-    /** True when nothing is left after Python's bytes.strip(): space, \t, \n, \r, \x0b and \x0c only. */
+    /** True when there is nothing but ASCII whitespace: space, \t, \n, \r, \x0b and \x0c, as the detector strips it. */
     public static boolean isBlank(byte[] raw) {
         for (byte b : raw) {
             if (b != ' ' && b != '\t' && b != '\n' && b != '\r' && b != 0x0b && b != 0x0c) {
@@ -51,10 +50,8 @@ public final class ScanInput {
     }
 
     /**
-     * The first {@code name} value of an urlencoded body or query string, as Werkzeug parses it: the whole text must be
-     * UTF-8 (otherwise the form is empty); then urllib's parse_qsl(keep_blank_values=True) with Werkzeug's error
-     * handler, which writes percent-decoded bytes that aren't UTF-8 back as %XX (werkzeug 3.1.9 formparser.py:280-298
-     * for a body, sansio/request.py:157-177 for the query string).
+     * The first {@code name} value of an urlencoded body or query string, "" for a name without a value. The whole text
+     * must be UTF-8, otherwise the form is empty.
      *
      * <p>The pairs are walked one at a time and only the current key is built, so a body of many short pairs (a 1 MiB
      * body of {@code a&} has 524,288) costs no more memory than its decoded text: splitting it first would build every
@@ -73,11 +70,10 @@ public final class ScanInput {
             if (end < 0) {
                 end = text.length();
             }
-            if (end > start) { // parse_qsl skips an empty pair
+            if (end > start) { // an empty pair ("&&") is skipped
                 int equals = text.indexOf('=', start, end); // the first '=' of this pair only
                 if (keyIs(text, start, equals < 0 ? end : equals, name)) {
-                    var value = equals < 0 ? "" : text.substring(equals + 1, end); // keep_blank_values=True
-                    return Optional.of(unquote(value.replace('+', ' ')));
+                    return Optional.of(equals < 0 ? "" : decode(text.substring(equals + 1, end)));
                 }
             }
             start = end + 1;
@@ -86,45 +82,35 @@ public final class ScanInput {
     }
 
     /**
-     * unquote(key.replace("+", " ")) == name for the key text[start, end). A key with no '%' and no '+' is its own
-     * unquoted form (urllib's unquote returns a string without '%' unchanged), so it is compared in place.
+     * True when the key text[start, end) is {@code name} once it is decoded. A key with no '%' and no '+' is compared in
+     * place, so many short pairs build no strings.
      */
     private static boolean keyIs(String text, int start, int end, String name) {
         for (int i = start; i < end; i++) {
             char c = text.charAt(i);
             if (c == '%' || c == '+') {
-                return unquote(text.substring(start, end).replace('+', ' ')).equals(name);
+                return decode(text.substring(start, end)).equals(name);
             }
         }
         return end - start == name.length() && text.regionMatches(start, name, 0, name.length());
     }
 
-    /** urllib.parse.unquote(s, errors="werkzeug.url_quote"): percent-decoding of each run of ASCII characters. */
-    static String unquote(String s) {
-        return PythonCodecs.urlUnquote(s, ScanInput::decodeQuoted);
-    }
-
     /**
-     * UTF-8 decoding where every invalid part (the maximal subpart, as Python's decoder reports it) is written as %XX
-     * per byte, upper-case, as urllib's quote(bytes, safe="") does.
+     * A name or a value decoded: "+" is a space and %XX a byte, a "%" without two hex digits stays as it is (URLDecoder
+     * would throw), and bytes that aren't UTF-8 become U+FFFD, as in a multipart text.
      */
-    static String decodeQuoted(byte[] bytes) {
-        var out = new StringBuilder();
-        int i = 0;
-        while (i < bytes.length) {
-            int valid = PythonCodecs.utf8SequenceLength(bytes, i);
-            if (valid > 0) {
-                out.append(new String(bytes, i, valid, StandardCharsets.UTF_8));
-                i += valid;
+    private static String decode(String encoded) {
+        var in = encoded.getBytes(StandardCharsets.UTF_8);
+        var out = new ByteArrayOutputStream(in.length);
+        for (int i = 0; i < in.length; i++) {
+            if (in[i] == '%' && i + 2 < in.length && HexFormat.isHexDigit(in[i + 1]) && HexFormat.isHexDigit(in[i + 2])) {
+                out.write(HexFormat.fromHexDigit(in[i + 1]) * 16 + HexFormat.fromHexDigit(in[i + 2]));
+                i += 2;
             } else {
-                int bad = PythonCodecs.utf8MaximalSubpart(bytes, i);
-                for (int k = i; k < i + bad; k++) {
-                    out.append('%').append(String.format(Locale.ROOT, "%02X", bytes[k] & 0xff));
-                }
-                i += bad;
+                out.write(in[i] == '+' ? ' ' : in[i]);
             }
         }
-        return out.toString();
+        return out.toString(StandardCharsets.UTF_8);
     }
 
     private static String strictUtf8(byte[] bytes) throws CharacterCodingException {

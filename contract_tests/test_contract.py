@@ -371,9 +371,9 @@ BYTE_RULES = {
     "text part, no charset": (part(TEXT_FIELD, b"caf\xe9 \xff") + END, MULTIPART, "caf\ufffd \ufffd".encode()),
     "text part, iso-8859-1": (part(TEXT_FIELD + LATIN_1, b"caf\xe9 \xff") + END, MULTIPART, "caf\u00e9 \u00ff".encode()),
     "text part, windows-1252": (part(TEXT_FIELD + WINDOWS_1252, b"caf\xe9 \xff") + END, MULTIPART, "caf\ufffd \ufffd".encode()),
-    # Urlencoded: "+" is a space; an escape that isn't valid UTF-8 stays as the escape; a broken escape stays as it
-    # is; the key is unescaped too; the first of two values wins.
-    "urlencoded, escapes that are not UTF-8": (b"text=%FF%E9+a%2Bb", URLENCODED["Content-Type"], b"%FF%E9 a+b"),
+    # Urlencoded: "+" is a space; escaped bytes that aren't UTF-8 become U+FFFD; a broken escape stays as it is; the
+    # key is unescaped too; the first of two values wins.
+    "urlencoded, escapes that are not UTF-8": (b"text=%FF%E9+a%2Bb", URLENCODED["Content-Type"], "\ufffd\ufffd a+b".encode()),
     "urlencoded, broken escapes": (b"text=%zz%", URLENCODED["Content-Type"], b"%zz%"),
     "urlencoded, escaped key": (b"te%78t=hi", URLENCODED["Content-Type"], b"hi"),
     "urlencoded, the key twice": (b"text=a&text=b", URLENCODED["Content-Type"], b"a"),
@@ -438,8 +438,8 @@ def test_history_limit(at_least_101_rows, limit, rows):
 
 @pytest.mark.parametrize(("query", "rows"), [("limit=%G", 20), ("x=%G&limit=7", 7), ("limit=%FF", 20)])
 def test_history_limit_with_a_bad_escape(at_least_101_rows, query, rows):
-    # Werkzeug keeps a bad escape as text, so int() fails quietly and the limit is the default. Tomcat's parameter
-    # parser would refuse the whole query; the API reads the raw query string as Werkzeug does.
+    # Text that isn't a number, so the limit is the default. The API reads the raw query string itself: Tomcat's
+    # parameter parser would refuse the whole query.
     response = request("GET", "/api/history?" + query)
     assert response.status == 200 and len(response.json()["scans"]) == rows
 

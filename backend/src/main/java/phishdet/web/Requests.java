@@ -2,6 +2,7 @@ package phishdet.web;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -40,6 +41,12 @@ public final class Requests {
         fields.put("org", org);
         fields.put("user_sub", sub);
         request.setAttribute(SIGNED_IN, fields);
+    }
+
+    /** The Content-Type without its parameters, in lower case; "" when there is none. */
+    static String mimetype(HttpServletRequest request) {
+        var type = request.getContentType();
+        return type == null ? "" : type.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
     }
 
     /** The paths that hold data; every other one is /healthz, the UI's own files, or nothing. */

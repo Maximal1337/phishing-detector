@@ -501,8 +501,8 @@ class ApiHttpTest {
         assertThat(http().get("/api/history?limit=-3").json().path("scans").size()).isEqualTo(1);
         assertThat(http().get("/api/history?limit=7").json().path("scans").size()).isEqualTo(7);
         assertThat(http().get("/api/history?limit=%207").json().path("scans").size()).isEqualTo(20); // ASCII digits only
-        // Read from the raw query as Werkzeug reads it: a bad escape stays text, int() fails, 20 (Tomcat's
-        // getParameter would throw on it, anywhere in the query: a 500). Sent raw: java.net.URI refuses these.
+        // Read from the raw query: a bad escape is text, not a number, so 20 (Tomcat's getParameter would throw on it,
+        // anywhere in the query: a 500). Sent raw: java.net.URI refuses these.
         assertThat(historySize("?limit=%G")).isEqualTo(20);
         assertThat(historySize("?x=%G&limit=7")).isEqualTo(7);
         assertThat(historySize("?limit=%FF")).isEqualTo(20);

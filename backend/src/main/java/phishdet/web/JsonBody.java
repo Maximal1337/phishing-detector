@@ -1,14 +1,12 @@
 package phishdet.web;
 
 import java.io.IOException;
-import java.util.Locale;
 import java.util.Optional;
 
 import org.springframework.http.HttpStatus;
 
 import jakarta.servlet.http.HttpServletRequest;
 import phishdet.web.multipart.ClientDisconnected;
-import phishdet.web.multipart.OptionsHeader;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -40,7 +38,7 @@ public final class JsonBody {
     }
 
     public static JsonBody read(HttpServletRequest request) throws IOException {
-        if (!"application/json".equals(OptionsHeader.parse(request.getContentType()).value().toLowerCase(Locale.ROOT))) {
+        if (!Requests.mimetype(request).equals("application/json")) {
             throw new Unusable(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "send JSON");
         }
         byte[] body;

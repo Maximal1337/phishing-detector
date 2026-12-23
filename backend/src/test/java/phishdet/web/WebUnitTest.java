@@ -48,7 +48,7 @@ class WebUnitTest {
     }
 
     @Test
-    void urlencodedFieldsAreReadAsWerkzeugReadsThem() {
+    void urlencodedFields() {
         assertThat(ScanInput.urlencodedField(utf8("text=a+b%20c"), "text")).contains("a b c");
         assertThat(ScanInput.urlencodedField(utf8("x=1&text=first&text=second"), "text")).contains("first");
         assertThat(ScanInput.urlencodedField(utf8("text"), "text")).contains(""); // a name without "=" is blank
@@ -56,9 +56,11 @@ class WebUnitTest {
         assertThat(ScanInput.urlencodedField(utf8("te%78t=x"), "text")).contains("x"); // names are unquoted too
         assertThat(ScanInput.urlencodedField(utf8("text=%zz%4"), "text")).contains("%zz%4"); // not escapes: kept
         assertThat(ScanInput.urlencodedField(utf8("text=%C3%A9"), "text")).contains("é");
-        assertThat(ScanInput.urlencodedField(utf8("text=%FF%C3"), "text")).contains("%FF%C3"); // not UTF-8: quoted again
+        assertThat(ScanInput.urlencodedField(utf8("text=%FF%C3+%e2%82"), "text")).contains("\ufffd\ufffd \ufffd"); // not UTF-8
         assertThat(ScanInput.urlencodedField(utf8("text=é%41"), "text")).contains("éA"); // raw non-ASCII is kept
         assertThat(ScanInput.urlencodedField(new byte[] {'t', 'e', 'x', 't', '=', (byte) 0xff}, "text")).isEmpty(); // body not UTF-8
+        assertThat(ScanInput.urlencodedField(utf8("text=%c3%A9%4é%41%"), "text")).contains("é%4éA%"); // either case of hex
+        assertThat(ScanInput.urlencodedField(utf8("text=%2B%25%34%31"), "text")).contains("+%41"); // decoded once
         assertThat(ScanInput.urlencodedField(utf8("other=1"), "text")).isEmpty();
         assertThat(ScanInput.urlencodedField(utf8("a=1=2&text=x=y"), "text")).contains("x=y"); // the first '=' splits
         assertThat(ScanInput.urlencodedField(utf8("text&text=b"), "text")).contains("");
@@ -71,7 +73,7 @@ class WebUnitTest {
     // The pairs are walked once: searching each pair's '=' past its end would take minutes here. A separate thread, so
     // the test fails at 10 s instead of waiting for a loop that never checks for interrupts.
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void manyShortPairsGiveTheSameFirstValue() { // a 1 MiB body of "a&", as parse_qsl then MultiDict.get read it
+    void manyShortPairsGiveTheSameFirstValue() { // a 1 MiB body of "a&"
         var pairs = "a&".repeat(524_288 - 16);
         assertThat(ScanInput.urlencodedField(utf8(pairs + "text=last&text=later"), "text")).contains("last");
         assertThat(ScanInput.urlencodedField(utf8(pairs + "te%78t=escaped"), "text")).contains("escaped");
@@ -103,6 +105,18 @@ class WebUnitTest {
         for (var invalid : new String[] {null, "", "bad id!", "a".repeat(65), "ünïcode"}) {
             assertThat(RequestContextFilter.requestId(invalid)).matches("[0-9a-f]{32}");
         }
+    }
+
+    @Test
+    void theMimetypeIsTheContentTypeWithoutItsParameters() {
+        var request = new MockHttpServletRequest();
+        assertThat(Requests.mimetype(request)).isEmpty();
+        for (var given : List.of("application/json", " Application/JSON\t; charset=utf-8; x=\"a;b\"", "application/json;")) {
+            request.setContentType(given);
+            assertThat(Requests.mimetype(request)).as(given).isEqualTo("application/json");
+        }
+        request.setContentType("; application/json");
+        assertThat(Requests.mimetype(request)).isEmpty();
     }
 
     @Test
