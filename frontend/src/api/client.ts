@@ -46,7 +46,7 @@ async function failure(response: Response): Promise<ApiError> {
   return new ApiError(response.status, `Error ${response.status}`);
 }
 
-async function call(path: string, init: { method?: string; body?: FormData; json?: unknown } = {}): Promise<unknown> {
+async function call(path: string, init: { method?: string; body?: FormData; json?: unknown; signal?: AbortSignal } = {}): Promise<unknown> {
   const { json, ...rest } = init;
   const sent = json === undefined ? rest : { ...rest, body: JSON.stringify(json) };
   let response: Response;
@@ -135,9 +135,9 @@ export async function signIn(name: string, password: string, newPassword?: strin
   return body.user;
 }
 
-/** Signs this browser out. Every answer of the server clears its cookies, an error too. */
+/** Signs this browser out. The API answers within a few seconds even when Cognito doesn't; after 10 nobody will. */
 export async function signOut(): Promise<void> {
-  await call("/api/session", { method: "DELETE" });
+  await call("/api/session", { method: "DELETE", signal: AbortSignal.timeout(10_000) });
 }
 
 /** Everybody in the admin's own organisation. */

@@ -1,5 +1,5 @@
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BrowserRouter, NavLink, Route, Routes } from "react-router";
 
 import { ApiError, session, version } from "./api/client";
@@ -25,8 +25,10 @@ export function newQueryClient(onSignedOut: (notice: string) => void = () => {})
   return new QueryClient({
     queryCache: new QueryCache({ onError: (error, query) => onError(error, query.meta) }),
     mutationCache: new MutationCache({ onError: (error, _input, _result, mutation) => onError(error, mutation.meta) }),
-    // One attempt: a failed read is shown at once (a 503 is a service being down, not worth retrying in a loop).
-    defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+    // One attempt: a failed read is shown at once (a 503 is a service being down, not worth retrying in a loop). And always
+    // an attempt: by default TanStack Query holds every call back while the browser says it is offline, without a word, a
+    // sign-out too, and asks everything again when it is back, which would replace the page and the mail pasted in it.
+    defaultOptions: { queries: { networkMode: "always", retry: false, refetchOnWindowFocus: false }, mutations: { networkMode: "always" } },
   });
 }
 
@@ -95,7 +97,7 @@ export function Layout({ person, become }: { person: Person; become: Become }) {
           <Route path="/" element={<ScanPage />} />
           <Route path="/history" element={<HistoryPage person={person} />} />
           <Route path="/dashboard" element={<DashboardPage />} />
-          <Route path="/password" element={<PasswordPage become={become} />} />
+          <Route path="/password" element={<PasswordPage person={person} become={become} />} />
           <Route path="/accounts" element={<AccountsPage person={person} />} />
         </Routes>
       </main>
@@ -144,17 +146,35 @@ function Start({ become }: { become: Become }) {
   );
 }
 
+const loadAnew = () => window.location.reload();
+
 type Who = { person: Person } | { notice: string } | null;
 
 /**
  * One visit: from one sign-in or sign-out to the next. Each starts with a new query client under a new React key, so no
- * answer, form text or error of the last person is left for the next one.
+ * answer, form text or error of the last person is left for the next one. The browser's other tabs share the cookies, so
+ * they load anew when a visit begins or ends here. What a tab finds out by itself at its start is no news to the others:
+ * otherwise tabs would reload each other for ever.
  */
-export function Visits() {
+export function Visits({ reload = loadAnew }: { reload?: () => void }) {
   const [visit, setVisit] = useState<{ number: number; who: Who }>({ number: 0, who: null });
-  // Only the visit on the screen may end itself: a late answer to an earlier one changes nothing.
+  const latest = useRef(0);
+  const otherTabs = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    const channel = new BroadcastChannel("phishdet-visits");
+    channel.onmessage = reload;
+    otherTabs.current = channel;
+    return () => channel.close();
+  }, [reload]);
   const { number, who } = visit;
-  const become: Become = (next) => setVisit((now) => (now.number === number ? { number: number + 1, who: next } : now));
+  const become: Become = (next) => {
+    if (latest.current !== number) {
+      return; // only the visit on the screen may end itself: a late answer to an earlier one changes nothing
+    }
+    latest.current = number + 1;
+    setVisit({ number: number + 1, who: next });
+    otherTabs.current?.postMessage("a visit began or ended");
+  };
   return <Visit key={number} who={who} become={become} />;
 }
 

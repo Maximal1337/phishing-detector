@@ -12,7 +12,13 @@ export const SIGN_IN_CALL: Record<string, unknown> = { signIn: true };
 const SIGNED_OUT_HERE =
   "Signed out of this browser. Your other browsers stay signed in; changing your password signs them all out.";
 
-/** Any answer of the server clears the cookies, so any answer ends the visit; only without one does the person stay. */
+// How the API's answer begins when the browser is signed out, but Cognito couldn't end the session.
+const COOKIES_GONE = "this browser is signed out";
+
+/**
+ * The visit ends only when the API says that the cookies are gone. Without an answer, or with another one (a load
+ * balancer's error page, a refused request), they are still there, and the person stays and reads so.
+ */
 export function useSignOut(become: Become) {
   return useMutation({
     mutationFn: async () => {
@@ -20,7 +26,7 @@ export function useSignOut(become: Become) {
         await signOut();
         return SIGNED_OUT_HERE;
       } catch (error) {
-        if (error instanceof ApiError && error.status !== 0) {
+        if (error instanceof ApiError && error.message.startsWith(COOKIES_GONE)) {
           return error.message;
         }
         throw error;

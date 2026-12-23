@@ -1,6 +1,6 @@
 // Signing in and out as the page sees it: the start, the first password, the own password, the accounts an admin looks
 // after, and that nothing of one person is left for the next.
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +13,7 @@ const OFFLINE = "offline";
 const SILENCE = "silence"; // the answer never comes
 const SIGNED_OUT = "You were signed out. Sign in again.";
 const UNAVAILABLE = "the sign-in service is unavailable, try again in a minute";
+const STILL_HERE = "You are still signed in. Try again before you leave this computer.";
 
 type Answer = [status: number, body: unknown] | typeof OFFLINE | typeof SILENCE;
 
@@ -26,7 +27,10 @@ function error(status: number, text: string): Answer {
 
 const NOBODY = error(401, "authentication required");
 
-/** The server: each call ("METHOD /path") takes the next of its answers, and its last one again and again. */
+/**
+ * The server: each call ("METHOD /path") takes the next of its answers, and its last one again and again. A text is sent
+ * as it is, like a proxy's error page.
+ */
 function server(answers: Record<string, Answer[]>) {
   const all: Record<string, Answer[]> = {
     "GET /api/version": [[200, { version: "1", rules_version: "a39288cb01ce" }]],
@@ -40,12 +44,12 @@ function server(answers: Record<string, Answer[]>) {
     const queue = all[call] ?? [];
     const answer = queue.length > 1 ? queue.shift() : queue[0];
     if (answer === SILENCE) {
-      return new Promise(() => {});
+      return new Promise((_, reject) => { init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))); });
     }
     if (answer === undefined || answer === OFFLINE) {
       return Promise.reject(new TypeError("network"));
     }
-    return Promise.resolve(new Response(JSON.stringify(answer[1]), { status: answer[0] }));
+    return Promise.resolve(new Response(typeof answer[1] === "string" ? answer[1] : JSON.stringify(answer[1]), { status: answer[0] }));
   }));
   return { calls, of: (call: string) => calls.filter((made) => made.call === call) };
 }
@@ -60,6 +64,11 @@ function type(label: string, value: string) {
 
 function press(name: string) {
   fireEvent.click(screen.getByRole("button", { name }));
+}
+
+/** What the hidden field says, in a form that doesn't ask for the name. */
+function nameForThePasswordManager() {
+  return document.querySelector<HTMLInputElement>('input[autocomplete="username"][hidden]')?.value;
 }
 
 async function signInAs(name: string, password = "a password") {
@@ -130,6 +139,7 @@ describe("the sign-in form", () => {
     const first = await screen.findByLabelText("Choose your own password");
     expect(document.activeElement).toBe(first);
     expect(first.getAttribute("autocomplete")).toBe("new-password");
+    expect(nameForThePasswordManager()).toBe("ben@acme");
     type("Choose your own password", "a long new password");
     type("The same password again", "another one");
     expect(screen.getByRole("alert").textContent).toBe("The two passwords are not the same.");
@@ -140,6 +150,31 @@ describe("the sign-in form", () => {
     press("Save and sign in");
     expect(await screen.findByText("ben@acme")).toBeTruthy();
     expect(of("POST /api/session")[2]?.body).toEqual({ name: "ben@acme", password: "temporary", new_password: "a long new password" });
+  });
+
+  it.each([
+    ["the server doesn't know", error(503, "your new password may already be set"), "your new password may already be set"],
+    ["the account has no role", error(403, "this account has no role"), "this account has no role"],
+    ["the temporary one no longer works", error(401, "wrong name or password"), "wrong name or password"],
+    ["no answer comes", OFFLINE as Answer, "The request failed."],
+  ])("asks for name and password again when the own one may already hold: %s", async (_, answer, text) => {
+    const { of } = server({ "GET /api/session": [NOBODY],
+      "POST /api/session": [[200, { new_password_required: true }], error(429, "sign-in is busy"), answer, person("ben")] });
+    open();
+    await signInAs("ben@acme", "temporary");
+    await screen.findByLabelText("Choose your own password");
+    type("Choose your own password", "a long new password");
+    type("The same password again", "a long new password");
+    press("Save and sign in");
+    expect((await screen.findByRole("alert")).textContent).toBe("sign-in is busy");
+    press("Save and sign in"); // a 429 leaves the form as it is
+    const password = await screen.findByLabelText<HTMLInputElement>("Password");
+    expect(screen.getByRole("alert").textContent).toBe(text);
+    expect([password.value, screen.getByLabelText<HTMLInputElement>("Name").value]).toEqual(["", "ben@acme"]);
+    type("Password", "a long new password");
+    press("Sign in");
+    expect(await screen.findByText("ben@acme")).toBeTruthy();
+    expect(of("POST /api/session")[3]?.body).toEqual({ name: "ben@acme", password: "a long new password" });
   });
 });
 
@@ -158,13 +193,52 @@ describe("signing out", () => {
     expect(screen.queryByText("anna@acme")).toBeNull();
   });
 
-  it("keeps the person on the page when no answer comes", async () => {
-    server({ "GET /api/session": [person("anna")], "DELETE /api/session": [OFFLINE] });
+  it.each([
+    ["no answer comes", OFFLINE as Answer],
+    ["a load balancer answers", [502, "<html>Bad Gateway</html>"] as Answer],
+    ["the request is refused", error(403, "cross-site request refused")],
+    ["the sign-in service is down before the cookies are cleared", error(503, "sign-in is not configured")],
+  ])("keeps the person on the page when %s", async (_, answer) => {
+    server({ "GET /api/session": [person("anna")], "DELETE /api/session": [answer] });
     open();
     await screen.findByText("anna@acme");
     press("Sign out");
-    expect((await screen.findByRole("alert")).textContent).toBe("You are still signed in. Try again before you leave this computer.");
+    expect((await screen.findByRole("alert")).textContent).toBe(STILL_HERE);
     expect(screen.getByText("anna@acme")).toBeTruthy();
+  });
+
+  it("gives up after 10 seconds without an answer", async () => {
+    const stop = new AbortController();
+    const limit = vi.spyOn(AbortSignal, "timeout").mockReturnValue(stop.signal);
+    try {
+      server({ "GET /api/session": [person("anna")], "DELETE /api/session": [SILENCE] });
+      open();
+      await screen.findByText("anna@acme");
+      expect(limit).not.toHaveBeenCalled();
+      press("Sign out");
+      await waitFor(() => expect(limit).toHaveBeenCalledExactlyOnceWith(10_000));
+      expect(screen.queryByRole("alert")).toBeNull();
+      act(() => stop.abort());
+      expect((await screen.findByRole("alert")).textContent).toBe(STILL_HERE);
+    } finally {
+      limit.mockRestore();
+    }
+  });
+
+  it("is tried, and a pasted mail stays, although the browser says it is offline", async () => {
+    const { of } = server({ "GET /api/session": [person("anna"), error(503, UNAVAILABLE)], "DELETE /api/session": [OFFLINE] });
+    open();
+    fireEvent.change(await screen.findByLabelText(/Raw email/), { target: { value: "a pasted mail" } });
+    try {
+      act(() => { window.dispatchEvent(new Event("offline")); });
+      press("Sign out");
+      expect((await screen.findByRole("alert")).textContent).toBe(STILL_HERE);
+    } finally {
+      act(() => { window.dispatchEvent(new Event("online")); });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(of("GET /api/session").length).toBe(1);
+    expect(screen.getByLabelText<HTMLTextAreaElement>(/Raw email/).value).toBe("a pasted mail");
   });
 
   it("leaves nothing of one person for the next", async () => {
@@ -244,17 +318,74 @@ describe("the password page", () => {
     expect(await screen.findByRole("heading", { name: "Scan an email" })).toBeTruthy();
   });
 
-  it("shows the server's words above the sign-in form when the current password was wrong", async () => {
-    await change({ "PUT /api/session/password": [error(401, "the current password is wrong, sign in again")] });
+  it.each([
+    ["the current password was wrong", 401, "the current password is wrong, sign in again"],
+    ["the change stopped half-way", 503, "the password may have been changed; sign in with the new one, or else with the old one"],
+  ])("shows the server's words above the sign-in form when %s", async (_, status, text) => {
+    await change({ "PUT /api/session/password": [error(status, text)] });
     await screen.findByRole("heading", { name: "Sign in" });
-    expect(screen.getByRole("status").textContent).toBe("the current password is wrong, sign in again");
+    expect(screen.getByRole("status").textContent).toBe(text);
   });
 
-  it("stays on the page with any other error", async () => {
-    await change({ "PUT /api/session/password": [error(429, "too many wrong passwords for this name")] });
-    expect((await screen.findByRole("alert")).textContent).toBe("too many wrong passwords for this name");
+  it.each([[429, "too many wrong passwords for this name"], [503, UNAVAILABLE]])("stays on the page with any other error: %s", async (status, text) => {
+    await change({ "PUT /api/session/password": [error(status, text)] });
+    expect((await screen.findByRole("alert")).textContent).toBe(text);
     expect(screen.getByText("anna@acme")).toBeTruthy();
+    expect(nameForThePasswordManager()).toBe("anna@acme");
   });
+});
+
+describe("two tabs of one browser", () => {
+  /** A tab with its own page; its reload starts the page anew, as the browser does. */
+  function tab(path: string) {
+    const start = () => render(<MemoryRouter initialEntries={[path]}><Visits reload={reload} /></MemoryRouter>);
+    const reload = vi.fn<() => void>(() => {
+      page.unmount();
+      page = start();
+    });
+    let page = start();
+    const see = () => within(page.container);
+    const find = (text: string) => waitFor(() => see().getAllByText(text)); // in the page as it is by then
+    return { reload, see, find, text: () => page.container.textContent };
+  }
+
+  it("both show the sign-in form after a sign-out in one, and the next person after a sign-in", async () => {
+    const row = { ...ROW, sender_domain: "only-anna-saw-this.example" };
+    server({ "GET /api/session": [person("anna"), person("anna"), NOBODY, person("ben")], "DELETE /api/session": [[200, { status: "signed out" }]],
+      "POST /api/session": [error(401, "wrong name or password"), person("ben")], "GET /api/history": [[200, { scans: [row] }], [200, { scans: [] }]] });
+    const a = tab("/");
+    await a.find("anna@acme");
+    const b = tab("/history");
+    await b.find("only-anna-saw-this[.]example");
+
+    fireEvent.click(a.see().getByRole("button", { name: "Sign out" }));
+    await b.find("name@organisation");
+    expect(b.text()).not.toContain("anna");
+    expect([a.reload.mock.calls.length, b.reload.mock.calls.length]).toEqual([0, 1]);
+    expect(a.see().getByRole("status").textContent).toContain("Signed out of this browser.");
+
+    const signIn = () => fireEvent.click(a.see().getByRole("button", { name: "Sign in" }));
+    fireEvent.change(a.see().getByLabelText("Name"), { target: { value: "ben@acme" } });
+    fireEvent.change(a.see().getByLabelText("Password"), { target: { value: "a password" } });
+    signIn();
+    await a.see().findByRole("alert"); // a refused sign-in is no news for the other tab
+    signIn();
+    await b.find("ben@acme");
+    expect(b.text()).not.toContain("anna");
+    expect([a.reload.mock.calls.length, b.reload.mock.calls.length]).toEqual([0, 2]);
+  });
+
+  it.each([["somebody", person("anna"), "anna@acme"], ["nobody", NOBODY, "Sign in"]])("leave each other alone while %s is signed in and nothing happens",
+    async (_, answer, shown) => {
+      const { of } = server({ "GET /api/session": [answer] });
+      const tabs = [tab("/"), tab("/")];
+      for (const one of tabs) {
+        await one.find(shown);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(tabs.map((one) => one.reload.mock.calls.length)).toEqual([0, 0]);
+      expect(of("GET /api/session").length).toBe(2);
+    });
 });
 
 describe("the accounts page", () => {

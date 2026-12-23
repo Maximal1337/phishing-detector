@@ -1,8 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
-import { signIn } from "../api/client";
-import { Banner, Button, Card, Field, NewPasswordFields } from "../components/ui";
+import { ApiError, signIn } from "../api/client";
+import { Banner, Button, Card, Field, HiddenName, NewPasswordFields } from "../components/ui";
 import { SIGN_IN_CALL, type Become } from "../lib/visit";
 
 /**
@@ -24,6 +24,16 @@ export function SignInPage({ notice, become }: { notice: string; become: Become 
         setChoosing(true);
       }
     },
+    onError: (error) => {
+      // 400 refuses the new password, 429 asks to wait: the same form again. After anything else the new password may
+      // already hold, and then each further try with the temporary one counts as a wrong password.
+      if (choosing && !(error instanceof ApiError && (error.status === 400 || error.status === 429))) {
+        setChoosing(false);
+        setPassword("");
+        setChosen("");
+        setAgain("");
+      }
+    },
     meta: SIGN_IN_CALL,
   });
   const differ = choosing && again !== "" && again !== chosen;
@@ -39,6 +49,7 @@ export function SignInPage({ notice, become }: { notice: string; become: Become 
           {choosing ? (
             <>
               <p className="text-sm text-slate-700">{`This password of ${name.trim()} works only once.`}</p>
+              <HiddenName name={name.trim()} />
               <NewPasswordFields label="Choose your own password" chosen={chosen} again={again} onChosen={setChosen}
                 onAgain={setAgain} autoFocus />
             </>

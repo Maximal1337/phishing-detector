@@ -154,6 +154,11 @@ export function CopyButton({ value, autoFocus = false }: { value: string; autoFo
   );
 }
 
+/** Not shown: tells a password manager whose password the form is about, where the page doesn't ask for the name. */
+export function HiddenName({ name }: { name: string }) {
+  return <input type="text" autoComplete="username" value={name} readOnly hidden />;
+}
+
 /** The two fields for a new password, and what the server asks of it. */
 export function NewPasswordFields({ label, chosen, again, onChosen, onAgain, autoFocus = false }: {
   label: string;

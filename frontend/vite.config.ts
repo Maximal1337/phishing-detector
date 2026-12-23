@@ -15,5 +15,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    // The image build runs these next to the Java tests, on machines of any speed: a slow one must not look like a fault.
+    setupFiles: "./src/test-setup.ts",
+    testTimeout: 20_000,
   },
 });
