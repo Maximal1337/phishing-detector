@@ -59,9 +59,10 @@ def sign_in(url, who: bytes, cookies: dict[str, str]) -> None:
             refuse_temporary_password(answer)
             take_cookies(cookies, response.headers.get_all("Set-Cookie") or [])
             return
-        if response.status != 503:
+        wait = response.headers.get("Retry-After")
+        if not wait:  # any other answer, such as a wrong password's, stays the same
             break
-        time.sleep(float(response.headers.get("Retry-After") or 2))
+        time.sleep(float(wait))
     sys.exit(f"the sign-in answered {response.status}")
 
 

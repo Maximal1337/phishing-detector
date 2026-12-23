@@ -43,7 +43,7 @@ SECURITY_HEADERS = {
 EMPTY_INPUT_ERROR = "send an email file (field 'email') or pasted text (field 'text')"
 # The phases scripts/contract.sh selects with these variables skip every test of the other phases. A mistyped
 # phase name would skip them all and pass, so a session with one of them set must pass at least one test.
-PHASE_VARIABLES = ("FAULT", "DIFF_PHASE")
+PHASE_VARIABLES = ("FAULT", "DIFF_PHASE", "SESSIONS")
 
 
 # The people accounts.py makes: acme's admin, analyst and employee, and the admin of another organisation.
@@ -144,13 +144,13 @@ def _response(answer: http.client.HTTPResponse, started: float, browser: Browser
 
 def request(method: str, path: str, body: bytes | None = None, headers: dict | None = None, browser=DEFAULT,
             timeout: float = 30, target=TARGET, patient: bool = True) -> Response:  # fmt: skip
-    """One request on a fresh connection. browser=None: without a cookie. patient: when sign-in is busy (503 with a
-    short Retry-After), ask again after that time, as the page's user would."""
+    """One request on a fresh connection. browser=None: without a cookie. patient: when sign-in is busy (429, or 503 for a
+    refresh, with a short Retry-After), ask again after that time, as the page's user would."""
     browser = _browser(browser)
     for _ in range(10):
         response = _request(method, path, body, headers, browser, timeout, target)
         wait = int(response.header("Retry-After") or 0)
-        if not patient or response.status != 503 or not 0 < wait < 5:
+        if not patient or response.status not in (429, 503) or not 0 < wait < 5:
             break
         time.sleep(wait)
     return response

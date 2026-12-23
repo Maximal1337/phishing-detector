@@ -25,8 +25,16 @@ public final class Sessions {
 
     /** What the access cookie says; INVALID also without one and for a value we didn't write. */
     Checked current(HttpServletRequest request) throws KeysUnavailable {
-        var token = cookies.token(request, SessionCookies.ACCESS);
+        var token = cookies.accessToken(request);
         return token.isPresent() ? verifier.check(token.get()) : Refusal.INVALID;
+    }
+
+    /**
+     * Whether both cookies come from one sign-in. An answer to an earlier request can arrive after a sign-out, and set a
+     * fresh access cookie again: that one alone, or next to the refresh cookie of whoever signed in since, is nobody.
+     */
+    boolean paired(HttpServletRequest request, SignedIn person) {
+        return cookies.refreshToken(request, person.sid()).isPresent();
     }
 
     /**
@@ -35,7 +43,7 @@ public final class Sessions {
      */
     Optional<Account> refresh(HttpServletRequest request, HttpServletResponse response, SignedIn old, Cognito.Calls calls)
             throws KeysUnavailable {
-        var refreshToken = cookies.token(request, SessionCookies.REFRESH);
+        var refreshToken = cookies.refreshToken(request, old.sid());
         if (refreshToken.isEmpty()) {
             return Optional.empty();
         }
@@ -63,7 +71,7 @@ public final class Sessions {
         return checked;
     }
 
-    /** The refresh cookie must be of the same sign-in as the access cookie. */
+    /** Cognito's answer must be about the same person and the same sign-in. */
     private static boolean samePerson(SignedIn old, SignedIn renewed) {
         return old.sid().equals(renewed.sid()) && old.account().sub().equals(renewed.account().sub())
                 && old.account().username().equals(renewed.account().username());

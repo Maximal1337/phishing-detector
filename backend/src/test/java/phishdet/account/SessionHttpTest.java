@@ -224,6 +224,29 @@ class SessionHttpTest {
                 FakeCognito.error(InvalidPasswordException.builder(), "eyJ anna@acme", InvalidPasswordException.class));
         assertError(send("POST", "/api/session", null, Map.of("name", "anna@acme", "password", PASSWORD, "new_password", OWN)),
                 400, "the sign-in service refused this password; choose another");
+
+        // No answer in time: Cognito may have taken it all the same, and then the temporary one is a wrong password.
+        cognito.on("AdminRespondToAuthChallenge", ApiCallTimeoutException.create(2_000));
+        var unknown = send("POST", "/api/session", null, Map.of("name", "anna@acme", "password", PASSWORD, "new_password", OWN));
+        assertError(unknown, 503, "your new password may already be set; sign in with it, or else with the temporary one");
+        assertCookiesKept(unknown);
+    }
+
+    /** 429, not 503: a stranger can cause it, and answers above 499 raise the alarm that rolls a deployment back. */
+    @Test
+    void aSignInThatCognitoThrottlesIs429() {
+        var throttled = FakeCognito.error(TooManyRequestsException.builder(), "x", TooManyRequestsException.class);
+        cognito.on("AdminInitiateAuth", throttled);
+        assertTooBusy(signIn("anna@acme", PASSWORD));
+        cognito.on("AdminInitiateAuth", challenge().answer());
+        cognito.on("AdminRespondToAuthChallenge", throttled);
+        assertTooBusy(send("POST", "/api/session", null, Map.of("name", "anna@acme", "password", PASSWORD, "new_password", OWN)));
+    }
+
+    private static void assertTooBusy(Response response) {
+        assertError(response, 429, BUSY);
+        assertThat(response.header("Retry-After")).isEqualTo("2");
+        assertCookiesKept(response);
     }
 
     static Stream<Arguments> refusals() {
@@ -317,7 +340,7 @@ class SessionHttpTest {
         var large = accessTokenOf(2_400, 0);
         var odd = accessTokenOf(2_400, 2);
         var refused = List.of(signInWith(small, "r".repeat(2_973)), signInWith(accessTokenOf(4_100, 0), "r"),
-                signInWith(odd, refreshTokenFor(odd, SessionCookies.MAX_BOTH + 1)));
+                signInWith(odd, refreshTokenFor(odd, 6_001)));
         for (var response : refused) {
             assertError(response, 503, UNAVAILABLE);
             assertCookiesKept(response);
@@ -325,14 +348,23 @@ class SessionHttpTest {
         assertThat(log.events("idp_unavailable")).hasSize(3).allSatisfy(e -> assertThat(e).containsEntry("reason", "token_unusable"));
 
         assertThat(signInWith(small, "r".repeat(2_972)).status()).as("a cookie of 4,000 characters").isEqualTo(200);
-        var largest = signInWith(large, refreshTokenFor(large, SessionCookies.MAX_BOTH));
+        var largest = signInWith(large, refreshTokenFor(large, 6_000));
         assertThat(largest.status()).isEqualTo(200);
         var cookies = largest.all("Set-Cookie").stream().map(c -> c.substring(0, c.indexOf(';'))).toList();
-        assertThat(cookies.stream().mapToInt(c -> c.length() - c.indexOf('=') - 1).sum()).isEqualTo(SessionCookies.MAX_BOTH);
+        assertThat(cookies.stream().mapToInt(c -> c.length() - c.indexOf('=') - 1).sum()).isEqualTo(6_000);
         // Tomcat takes both at their largest next to 1,500 bytes of other headers.
         var answer = new Http(port, "").send("GET", "/api/session", null,
                 Map.of("Cookie", String.join("; ", cookies), "X-Padding", "p".repeat(1_500)));
         assertThat(answer.status()).isEqualTo(200);
+
+        // The same limits hold after a refresh, whose token may have grown.
+        var old = FakeSignIn.claims("anna@acme", Role.ANALYST, Duration.ofSeconds(301)).build();
+        var grown = FakeSignIn.claims("anna@acme", Role.ANALYST, Duration.ZERO).subject(old.getSubject()).claim("sid", old.getClaim("sid"))
+                .claim("padding", "p".repeat(3_000)).build();
+        cognito.on("AdminInitiateAuth", FakeCognito.tokens(FakeSignIn.MINT.sign(grown), null));
+        var refreshed = get("/api/session", FakeSignIn.cookie(FakeSignIn.MINT.sign(old), "refresh"));
+        assertError(refreshed, 503, UNAVAILABLE);
+        assertCookiesKept(refreshed);
     }
 
     /** The characters of a cookie's value: 12 bytes of nonce, the token, 16 of tag, in base64url without padding. */
@@ -390,6 +422,12 @@ class SessionHttpTest {
         var chunked = new RawHttp(port).send("POST", "/api/session", typed, Body.of((largest + " ").getBytes(StandardCharsets.UTF_8)),
                 Framing.CHUNKED);
         assertThat(chunked.status()).as("without a length").isEqualTo(413);
+
+        // Refused after the first 4,097 bytes: a stranger can't make the API hold what the Content-Length promises.
+        var raw = new RawHttp(port);
+        var promised = "POST /api/session HTTP/1.1\r\n" + raw.host() + "\r\nContent-Type: application/json\r\n"
+                + "Content-Length: 100000000\r\n\r\n" + largest + " ";
+        assertThat(raw.sendBytes(promised.getBytes(StandardCharsets.UTF_8), false).status()).isEqualTo(413);
     }
 
     @Test
@@ -416,21 +454,21 @@ class SessionHttpTest {
 
     @Test
     void aCookieThatIsNotOursCountsAsNoneAndIsCleared() {
-        var token = FakeSignIn.token(c -> { });
+        var sid = TokenMint.newSid();
+        var token = FakeSignIn.token(c -> c.claim("sid", sid));
         assertThat(FakeSignIn.COOKIES.encrypt(SessionCookies.ACCESS, token)).isNotEqualTo(FakeSignIn.COOKIES.encrypt(SessionCookies.ACCESS, token));
         var good = FakeSignIn.COOKIES.encrypt(SessionCookies.ACCESS, token);
-        assertThat(get("/api/session", SessionCookies.ACCESS + "=" + good).status()).isEqualTo(200);
+        assertThat(get("/api/session", SessionCookies.ACCESS + "=" + good + "; " + FakeSignIn.refreshCookie("refresh", sid)).status()).isEqualTo(200);
         var bytes = Base64.getUrlDecoder().decode(good);
         var bad = new ArrayList<>(List.of("", "x", "%%%", token, new SessionCookies(FakeSignIn.randomKey()).encrypt(SessionCookies.ACCESS, token),
-                FakeSignIn.COOKIES.encrypt(SessionCookies.REFRESH, token), good + "A".repeat(4_001 - good.length())));
+                FakeSignIn.COOKIES.encrypt(SessionCookies.REFRESH + sid, token), good + "A".repeat(4_001 - good.length())));
         for (int i : new int[] {0, 11, 12, bytes.length / 2, bytes.length - 1}) {
             var changed = bytes.clone();
             changed[i] ^= 1;
             bad.add(Base64.getUrlEncoder().withoutPadding().encodeToString(changed));
         }
         for (var value : bad) {
-            var response = get("/api/session", SessionCookies.ACCESS + "=" + value + "; " + SessionCookies.REFRESH + "="
-                    + FakeSignIn.COOKIES.encrypt(SessionCookies.REFRESH, "refresh"));
+            var response = get("/api/session", SessionCookies.ACCESS + "=" + value + "; " + FakeSignIn.refreshCookie("refresh", sid));
             assertError(response, 401, "authentication required");
             assertCleared(response);
         }
@@ -456,6 +494,29 @@ class SessionHttpTest {
             assertCleared(response);
         }
         assertThat(cognito.calls).isEmpty();
+    }
+
+    /**
+     * A scan refreshed the token on its way and answers after the sign-out: the browser then holds a fresh access cookie
+     * again, alone or next to the refresh cookie of whoever has signed in since.
+     */
+    @Test
+    void anAnswerThatComesAfterTheSignOutSignsNobodyIn() {
+        var late = FakeSignIn.token(c -> { });
+        var ben = FakeSignIn.claims("ben@globex", Role.EMPLOYEE, Duration.ZERO).build();
+        for (var age : List.of(Duration.ZERO, Duration.ofSeconds(301))) {
+            var annas = FakeSignIn.claims("anna@acme", Role.ANALYST, age).build();
+            var alone = FakeSignIn.cookie(FakeSignIn.MINT.sign(annas), null);
+            for (var cookies : List.of(alone, alone + "; " + FakeSignIn.refreshCookie("bens-refresh", ben.getClaim("sid").toString()))) {
+                for (var response : List.of(get("/api/session", cookies), get("/api/history", cookies),
+                        send("POST", "/api/scan", cookies, null))) {
+                    assertError(response, 401, "authentication required");
+                    assertCleared(response);
+                }
+            }
+        }
+        assertThat(cognito.calls).as("nobody's refresh token is used").isEmpty();
+        assertThat(get("/api/session", FakeSignIn.cookie(late, "refresh")).status()).as("a pair").isEqualTo(200);
     }
 
     // --- the refresh ---
@@ -593,8 +654,10 @@ class SessionHttpTest {
         assertThat(log.lines().toString()).doesNotContain(claims.getStringClaim("sid"));
     }
 
-    private static void assertNotEnded(Response response) {
-        assertError(response, 503, SessionController.SESSION_NOT_ENDED);
+    private void assertNotEnded(Response response) {
+        assertError(response, 503, "this browser is signed out, but the sign-in service could not end its session;"
+                + " it ends by itself within 8 hours, or at once when you change your password");
+        assertThat(line(response)).containsEntry("session", "not_ended");
         assertThat(response.header("Retry-After")).as("the cookies are gone: nothing to try again").isNull();
         assertCleared(response);
     }
@@ -654,10 +717,18 @@ class SessionHttpTest {
         cognito.reset();
         cognito.on("AdminSetUserPassword", FakeCognito.error(InvalidPasswordException.builder(), "x", InvalidPasswordException.class));
         assertError(changePassword(cookie, PASSWORD, OWN), 400, "the sign-in service refused this password; choose another");
+        // No answer in time: Cognito may have changed it all the same, so everybody is signed out here too.
         cognito.on("AdminSetUserPassword", ApiCallTimeoutException.create(2_000));
-        var unchanged = changePassword(cookie, PASSWORD, OWN);
-        assertError(unchanged, 503, "the password was not changed; sign in again");
-        assertCleared(unchanged);
+        for (boolean signOutFails : List.of(false, true)) {
+            cognito.calls.clear();
+            cognito.on("AdminUserGlobalSignOut", request -> signOutFails && cognito.operations().contains("AdminSetUserPassword")
+                    ? ApiCallTimeoutException.create(2_000) : AdminUserGlobalSignOutResponse.builder().build());
+            var unknown = changePassword(cookie, PASSWORD, OWN);
+            assertError(unknown, 503, "the password may have been changed; sign in with the new one, or else with the old one");
+            assertCleared(unknown);
+            assertThat(cognito.operations()).containsExactly("AdminInitiateAuth", "AdminUserGlobalSignOut", "AdminSetUserPassword",
+                    "AdminUserGlobalSignOut");
+        }
 
         cognito.reset();
         cognito.on("AdminUserGlobalSignOut", request -> cognito.operations().contains("AdminSetUserPassword")
@@ -687,8 +758,7 @@ class SessionHttpTest {
                 long started = System.nanoTime();
                 var third = signIn("anna@acme", PASSWORD);
                 assertThat(Duration.ofNanos(System.nanoTime() - started)).as("without waiting").isLessThan(Duration.ofSeconds(1));
-                assertError(third, 503, BUSY);
-                assertThat(third.header("Retry-After")).isEqualTo("2");
+                assertTooBusy(third);
                 assertThat(get("/api/session", FakeSignIn.cookie(FakeSignIn.MINT.sign(old), "refresh")).status()).as("a refresh").isEqualTo(200);
                 assertThat(signOut(FakeSignIn.cookie(FakeSignIn.MINT.sign(old), null)).status()).as("a sign-out").isEqualTo(200);
                 release.countDown();
@@ -726,7 +796,26 @@ class SessionHttpTest {
         signIn("anna@acme", PASSWORD); // the clock moves on, then stands still
         FakeSignIn.TIME_STANDS_STILL.set(true);
         var answers = Stream.generate(() -> signIn("anna@acme", PASSWORD).status()).limit(6).toList();
-        assertThat(answers).containsExactly(401, 401, 401, 401, 503, 503); // the first one counts too
+        assertThat(answers).containsExactly(401, 401, 401, 401, 429, 429); // the first one counts too
+    }
+
+    @Test
+    void aSignOutWhileFourRefreshesHangSaysThatTheSessionLivesOn() throws Exception {
+        var release = new CountDownLatch(1);
+        cognito.on("AdminInitiateAuth", request -> {
+            await(release);
+            return FakeCognito.notAuthorized("x");
+        });
+        try (var threads = Executors.newCachedThreadPool()) {
+            try {
+                var stale = FakeSignIn.cookie(staleToken(), "refresh");
+                holdTwo(threads, () -> get("/api/version", stale));
+                holdTwo(threads, () -> get("/api/version", stale));
+                assertNotEnded(signOut(FakeSignIn.cookieOf("ben@acme", Role.EMPLOYEE)));
+            } finally {
+                release.countDown();
+            }
+        }
     }
 
     @Test

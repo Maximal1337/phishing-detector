@@ -125,6 +125,22 @@ class RightsHttpTest {
         }
     }
 
+    /** A header that leaves no room for JSON must not turn an answer into a 500 after the work is done. */
+    @Test
+    void noEndpointMindsTheAcceptHeader() {
+        var cookie = FakeSignIn.cookieOf("anna@acme", Role.ADMIN);
+        for (var accept : List.of("text/html", "image/png", "nonsense")) {
+            for (var endpoint : ENDPOINTS.keySet()) {
+                var parts = endpoint.split(" ");
+                var headers = Map.of("Cookie", cookie, "Accept", accept);
+                var path = parts[1].replace("{id}", UUID.randomUUID().toString());
+                var response = new Http(port, "").send(parts[0], path, null, headers);
+                assertThat(response.status()).as(endpoint + " for " + accept + ": " + response.text())
+                        .isEqualTo(status(endpoint, cookie)).isNotEqualTo(500);
+            }
+        }
+    }
+
     @Test
     void aPathThatDoesNotExistSaysNothingToAStranger() {
         for (var path : List.of("/api/nothing", "/api/users/x/y", "/api")) {

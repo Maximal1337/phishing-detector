@@ -267,7 +267,7 @@ class UserHttpTest {
 
         cognito.calls.clear();
         assertThat(change(ben, "role", "analyst").status()).as("the same role again").isEqualTo(200);
-        assertThat(changes()).isEmpty();
+        assertThat(changes()).as("the call before may have broken off at the sign-out").containsExactly("AdminUserGlobalSignOut");
     }
 
     @Test

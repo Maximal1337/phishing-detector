@@ -2,11 +2,8 @@ package phishdet.cache;
 
 /**
  * The result cache (Valkey, or none). Values are JSON text; keys and values are UTF-8 on the
- * wire, so a Unicode sender domain gives the same key bytes redis-py writes. Two kinds of keys:
- * <pre>
- * static:&lt;rules version&gt;:&lt;sha256&gt;  the email's own analysis (no history, no score), 1 hour
- * flag:&lt;rules version&gt;:&lt;domain&gt;    a positive reputation mark: SHA-256s of emails that flagged the domain, 7 days
- * </pre>
+ * wire. One kind of key, {@code static:<organisation>:<rules version>:<sha256>}: the email's own analysis (no history,
+ * no score), for 1 hour.
  * There is no {@code @Cacheable}: annotations can't express "skip during an outage" or "an unreadable entry is a miss".
  */
 public interface Cache extends AutoCloseable {

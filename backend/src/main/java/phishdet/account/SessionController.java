@@ -19,6 +19,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import phishdet.account.Cognito.NewPasswordRequired;
 import phishdet.account.Cognito.Tokens;
 import phishdet.account.IdpException.BadPassword;
+import phishdet.account.IdpException.IdpBusy;
+import phishdet.account.IdpException.IdpUnavailable;
 import phishdet.account.IdpException.Refused;
 import phishdet.account.IdpException.SessionGone;
 import phishdet.account.TokenVerifier.Checked;
@@ -31,7 +33,7 @@ import phishdet.web.Requests;
 /**
  * Signing in and out, who am I, and the own password. The password goes to Cognito and nowhere else; the browser gets
  * the encrypted cookies and never a token. Busy and unreachable answers of Cognito are ApiErrors' 503s, unless a method
- * says more.
+ * says more. No answer in time doesn't mean that nothing happened: a change of a password then says what may hold.
  */
 @RestController
 @Profile("!migrate & !first-admin")
@@ -41,6 +43,10 @@ public class SessionController {
     static final String REFUSED = "wrong name or password; after 5 wrong passwords an account is locked for up to 15 minutes";
     static final String NO_ROLE = "this account has no role; ask an admin of your organisation";
     static final String PASSWORD_REFUSED = "the sign-in service refused this password; choose another";
+    static final String FIRST_PASSWORD_UNKNOWN = "your new password may already be set; sign in with it, or else with the"
+            + " temporary one";
+    static final String PASSWORD_UNKNOWN = "the password may have been changed; sign in with the new one, or else with the old"
+            + " one";
     static final String SESSION_NOT_ENDED = "this browser is signed out, but the sign-in service could not end its session;"
             + " it ends by itself within 8 hours, or at once when you change your password";
 
@@ -83,9 +89,16 @@ public class SessionController {
                 case NewPasswordRequired _ when newPassword.isEmpty() -> {
                     return ResponseEntity.ok(Map.of("new_password_required", true));
                 }
-                case NewPasswordRequired challenge ->
-                    tokens = calls.chooseFirstPassword(username, challenge, newPassword.get());
+                case NewPasswordRequired challenge -> {
+                    try {
+                        tokens = calls.chooseFirstPassword(username, challenge, newPassword.get());
+                    } catch (IdpUnavailable unknown) {
+                        return ApiErrors.body(HttpStatus.SERVICE_UNAVAILABLE, FIRST_PASSWORD_UNKNOWN);
+                    }
+                }
             }
+        } catch (IdpBusy busy) { // not a 5xx: a stranger can cause it, and those raise the alarm that rolls a deployment back
+            return ApiErrors.signInBusy(HttpStatus.TOO_MANY_REQUESTS);
         } catch (Refused refused) {
             return refused(request, refused.reason());
         } catch (BadPassword refused) {
@@ -99,7 +112,7 @@ public class SessionController {
         if (!(checked instanceof SignedIn signedIn)) { // the settings and the pool don't fit together
             throw SessionCookies.unusableToken(Requests.requestId(request));
         }
-        cookies.set(request, response, tokens);
+        cookies.set(request, response, tokens, signedIn.sid());
         var account = signedIn.account();
         Requests.signedIn(request, account.org(), account.sub());
         return ResponseEntity.ok(Map.of("user", account.json()));
@@ -130,7 +143,8 @@ public class SessionController {
                 Requests.signedIn(request, person.org(), person.sub());
                 session = endSession(person, signedIn.sid(), Requests.requestId(request));
             }
-        } catch (IdpException | KeysUnavailable failed) { // logged already
+        } catch (IdpException | KeysUnavailable failed) { // Cognito's failures have a line of their own, a full budget has none
+            Requests.logFields(request, Map.of("session", "not_ended"));
             return ApiErrors.body(HttpStatus.SERVICE_UNAVAILABLE, SESSION_NOT_ENDED);
         }
         Requests.logFields(request, Map.of("session", session));
@@ -148,7 +162,8 @@ public class SessionController {
 
     /**
      * Changes the own password and signs the person out everywhere. The current password is checked with a sign-in,
-     * whose tokens are dropped: a stolen cookie alone can't change it, and gets one guess.
+     * whose tokens are dropped: a stolen cookie alone can't change it. It can guess until it is stale, and Cognito locks the
+     * name after five wrong ones.
      */
     @PutMapping("/api/session/password")
     ResponseEntity<?> changePassword(@AuthenticationPrincipal Account person, HttpServletRequest request,
@@ -173,11 +188,7 @@ public class SessionController {
                             "too many wrong passwords for this name; try again in up to 15 minutes");
                 }
                 cookies.clear(response);
-                try {
-                    calls.signOutEverywhere(username);
-                } catch (IdpException notSignedOut) {
-                    // Logged already. The answer stays the same: the password was wrong and the cookies are gone.
-                }
+                trySignOutEverywhere(calls, username);
                 return ApiErrors.body(HttpStatus.UNAUTHORIZED, "the current password is wrong, sign in again");
             }
             calls.signOutEverywhere(username); // before the change: if this fails, nothing has changed yet
@@ -185,9 +196,10 @@ public class SessionController {
                 calls.setPassword(username, chosen, true);
             } catch (BadPassword refused) {
                 return ApiErrors.body(HttpStatus.BAD_REQUEST, PASSWORD_REFUSED);
-            } catch (IdpException failed) {
+            } catch (IdpException unknown) {
                 cookies.clear(response);
-                return ApiErrors.body(HttpStatus.SERVICE_UNAVAILABLE, "the password was not changed; sign in again");
+                trySignOutEverywhere(calls, username); // as after a change that worked
+                return ApiErrors.body(HttpStatus.SERVICE_UNAVAILABLE, PASSWORD_UNKNOWN);
             }
             cookies.clear(response);
             try {
@@ -197,5 +209,14 @@ public class SessionController {
             }
         }
         return ResponseEntity.ok(Map.of("status", "password changed"));
+    }
+
+    /** Where the answer is the same whether it works or not; Cognito has logged why it didn't. */
+    private static void trySignOutEverywhere(Cognito.Calls calls, String username) {
+        try {
+            calls.signOutEverywhere(username);
+        } catch (IdpException notSignedOut) {
+            // nothing more to do
+        }
     }
 }

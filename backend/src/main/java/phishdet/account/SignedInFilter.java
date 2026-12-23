@@ -63,16 +63,14 @@ public final class SignedInFilter extends OncePerRequestFilter {
     }
 
     private Optional<Account> person(HttpServletRequest request, HttpServletResponse response) throws KeysUnavailable {
-        if (sessions.current(request) instanceof SignedIn person) {
+        if (sessions.current(request) instanceof SignedIn person && sessions.paired(request, person)) {
             if (person.fresh()) {
                 return Optional.of(person.account());
             }
-            if (cookies.sent(request, SessionCookies.REFRESH)) {
-                try (var calls = cognito.forSignedIn(Requests.requestId(request))) {
-                    var refreshed = sessions.refresh(request, response, person, calls);
-                    if (refreshed.isPresent()) {
-                        return refreshed;
-                    }
+            try (var calls = cognito.forSignedIn(Requests.requestId(request))) {
+                var refreshed = sessions.refresh(request, response, person, calls);
+                if (refreshed.isPresent()) {
+                    return refreshed;
                 }
             }
         }

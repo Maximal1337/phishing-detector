@@ -134,11 +134,11 @@ public class UserController {
         });
     }
 
-    /** Adds the new role before it takes the others away: a call that breaks off leaves two roles, and two give no access. */
+    /**
+     * Adds the new role before it takes the others away: a call that breaks off leaves two roles, and two give no access.
+     * The sessions end also when the person has the role already: the call before may have broken off just there.
+     */
     private static void setRole(Cognito.Calls calls, String username, Person person, Role role, String org) {
-        if (person.role() == role) { // also after a call that broke off at the sign-out: a refresh brings the new role
-            return;
-        }
         if (!person.roles().contains(role)) {
             calls.addToGroup(username, Names.group(org, role));
         }

@@ -57,16 +57,25 @@ public final class SessionCookies {
         return WebUtils.getCookie(request, name) != null;
     }
 
-    /** The token in a cookie; empty without the cookie, and when we didn't write this value under this name. */
-    public Optional<String> token(HttpServletRequest request, String name) {
+    /** Empty without the cookie, and for a value we didn't write as an access token. */
+    public Optional<String> accessToken(HttpServletRequest request) {
+        return token(request, ACCESS, ACCESS);
+    }
+
+    /** Empty also for the refresh cookie of another sign-in: it opens only with the {@code sid} it was written for. */
+    public Optional<String> refreshToken(HttpServletRequest request, String sid) {
+        return token(request, REFRESH, REFRESH + sid);
+    }
+
+    private Optional<String> token(HttpServletRequest request, String name, String context) {
         var cookie = WebUtils.getCookie(request, name);
-        return cookie == null || cookie.getValue().length() > MAX_VALUE ? Optional.empty() : decrypt(name, cookie.getValue());
+        return cookie == null || cookie.getValue().length() > MAX_VALUE ? Optional.empty() : decrypt(context, cookie.getValue());
     }
 
     /** Both cookies of a new sign-in, or neither: 503 when they are larger than a browser or Tomcat takes. */
-    public void set(HttpServletRequest request, HttpServletResponse response, Cognito.Tokens tokens) {
+    public void set(HttpServletRequest request, HttpServletResponse response, Cognito.Tokens tokens, String sid) {
         var access = encrypt(ACCESS, tokens.access());
-        var refresh = encrypt(REFRESH, tokens.refresh());
+        var refresh = encrypt(REFRESH + sid, tokens.refresh());
         checkSizes(request, access, refresh);
         add(response, ACCESS, access, "; Path=/");
         add(response, REFRESH, refresh, "; Path=/");
@@ -102,12 +111,15 @@ public final class SessionCookies {
         return new IdpUnavailable();
     }
 
-    /** base64url(nonce, ciphertext with its tag). The cookie's name is authenticated too, so the two can't be swapped. */
-    String encrypt(String name, String token) {
+    /**
+     * base64url(nonce, ciphertext with its tag). {@code context} is authenticated too: the cookie's name, so the two can't
+     * be swapped, and for the refresh cookie also the session's id.
+     */
+    String encrypt(String context, String token) {
         var nonce = new byte[NONCE_BYTES];
         random.nextBytes(nonce);
         try {
-            var sealed = cipher(Cipher.ENCRYPT_MODE, name, nonce).doFinal(token.getBytes(StandardCharsets.UTF_8));
+            var sealed = cipher(Cipher.ENCRYPT_MODE, context, nonce).doFinal(token.getBytes(StandardCharsets.UTF_8));
             return Base64.getUrlEncoder().withoutPadding()
                     .encodeToString(ByteBuffer.allocate(nonce.length + sealed.length).put(nonce).put(sealed).array());
         } catch (GeneralSecurityException impossible) {
@@ -115,24 +127,24 @@ public final class SessionCookies {
         }
     }
 
-    private Optional<String> decrypt(String name, String value) {
+    private Optional<String> decrypt(String context, String value) {
         try {
             var bytes = Base64.getUrlDecoder().decode(value);
             if (bytes.length < NONCE_BYTES) {
                 return Optional.empty();
             }
             var nonce = java.util.Arrays.copyOf(bytes, NONCE_BYTES);
-            return Optional.of(new String(cipher(Cipher.DECRYPT_MODE, name, nonce)
+            return Optional.of(new String(cipher(Cipher.DECRYPT_MODE, context, nonce)
                     .doFinal(bytes, NONCE_BYTES, bytes.length - NONCE_BYTES), StandardCharsets.UTF_8));
         } catch (IllegalArgumentException | GeneralSecurityException notOurs) { // not base64url, another key, changed, swapped
             return Optional.empty();
         }
     }
 
-    private Cipher cipher(int mode, String name, byte[] nonce) throws GeneralSecurityException {
+    private Cipher cipher(int mode, String context, byte[] nonce) throws GeneralSecurityException {
         var cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(mode, key, new GCMParameterSpec(TAG_BITS, nonce));
-        cipher.updateAAD(name.getBytes(StandardCharsets.UTF_8));
+        cipher.updateAAD(context.getBytes(StandardCharsets.UTF_8));
         return cipher;
     }
 }

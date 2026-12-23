@@ -264,7 +264,7 @@ def test_cognito_down_leaves_who_is_signed_in_alone():
 
     with Health():
         guesses = together(20, lambda n: try_to_sign_in(f"a wrong password {n}", patient=False))
-        assert {response.status for response in guesses} == {503}
+        assert {response.status for response in guesses} == {429, 503}  # two reach for Cognito, the others find no place
         time.sleep(max(0, signed_in_at + STALE + 4 - time.time()))
         stale = together(20, lambda n: request("GET", "/api/version", browser=browser.copy(), patient=False))
     assert {(response.status, len(response.set_cookies)) for response in stale} == {(503, 0)}
@@ -328,7 +328,7 @@ def test_a_flood_of_sign_ins_stops_nobody_who_is_signed_in():
             time.sleep(1)
     guessed = sum((g.result() for g in guesses), Counter())
     print(f"{sum(guessed.values())} guesses {dict(guessed)}; {len(scans)} scans {dict(Counter(scans))}, {refreshes} refreshes")
-    assert set(scans) == {200} and refreshes and set(guessed) == {401, 503}
+    assert set(scans) == {200} and refreshes and set(guessed) == {401, 429}
 
 
 @only("slow_input")

@@ -42,6 +42,17 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# --- a cookie the server can't read ------------------------------------------------------------------------------------
+
+
+def test_a_cookie_header_that_cannot_be_read_is_nobodys():
+    """Tomcat writes the first one after its start to its log, value and all, unless it is told not to. So this test comes
+    first, with cookies that hold somebody's session, and check_logs.py looks for them."""
+    joined = default_browser().header().replace("; ", ", ")
+    response = request("GET", "/api/version", headers={"Cookie": joined}, browser=None)
+    assert (response.status, response.json()) == (401, UNAUTHORIZED)
+
+
 # --- health --------------------------------------------------------------------------------------------------------
 
 

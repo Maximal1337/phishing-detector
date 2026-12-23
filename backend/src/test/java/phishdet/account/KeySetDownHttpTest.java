@@ -55,7 +55,7 @@ class KeySetDownHttpTest {
             }
             var signedOut = http.send("DELETE", "/api/session", null, Map.of("Cookie", FakeSignIn.cookieOf("anna@acme", Role.ANALYST)));
             assertThat(signedOut.status()).isEqualTo(503);
-            assertThat(signedOut.json().path("error").asString()).isEqualTo(SessionController.SESSION_NOT_ENDED);
+            assertThat(signedOut.json().path("error").asString()).startsWith("this browser is signed out, but");
             assertThat(signedOut.header("Retry-After")).isNull();
             assertThat(signedOut.all("Set-Cookie")).hasSize(2).allSatisfy(c -> assertThat(c).contains("=; Path=/; Max-Age=0"));
             assertThat(log.events("jwks_unavailable")).as("one line for each fetch, not for each request").hasSize(2);

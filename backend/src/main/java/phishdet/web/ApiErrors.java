@@ -68,12 +68,17 @@ public class ApiErrors {
 
     @ExceptionHandler(IdpBusy.class)
     ResponseEntity<Map<String, String>> signInBusy() {
-        return retryLater(2, "sign-in is busy, try again in a few seconds");
+        return signInBusy(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    /** Only a throttling by Cognito has a log line; our own limits don't, or a flood would fill the log. */
+    public static ResponseEntity<Map<String, String>> signInBusy(HttpStatus status) {
+        return retryLater(status, 2, "sign-in is busy, try again in a few seconds");
     }
 
     /**
-     * Cognito, or its keys, can't be used now. Cognito and CognitoKeys have logged why. A refusal that no controller
-     * answers itself lands here too: it is never the caller's own password.
+     * Cognito, or its keys, can't be used now. The log says why, but not once for every request: CognitoKeys writes a line
+     * for each fetch. A refusal that no controller answers itself lands here too: it is never the caller's own password.
      */
     @ExceptionHandler(IdpException.class)
     ResponseEntity<Map<String, String>> signInUnavailable() {
@@ -82,7 +87,7 @@ public class ApiErrors {
 
     @ExceptionHandler(KeysUnavailable.class)
     ResponseEntity<Map<String, String>> keysUnavailable(KeysUnavailable error) {
-        return error.fetchesUsedUp() ? retryLater(30, SIGN_IN_UNAVAILABLE) : signInUnavailable();
+        return error.fetchesUsedUp() ? retryLater(HttpStatus.SERVICE_UNAVAILABLE, 30, SIGN_IN_UNAVAILABLE) : signInUnavailable();
     }
 
     @ExceptionHandler(DetectorException.Unavailable.class)
@@ -110,8 +115,8 @@ public class ApiErrors {
         return body(HttpStatus.INTERNAL_SERVER_ERROR, "internal server error");
     }
 
-    private static ResponseEntity<Map<String, String>> retryLater(int seconds, String message) {
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
+    private static ResponseEntity<Map<String, String>> retryLater(HttpStatus status, int seconds, String message) {
+        return ResponseEntity.status(status).header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
                 .contentType(MediaType.APPLICATION_JSON).body(Map.of("error", message));
     }
 

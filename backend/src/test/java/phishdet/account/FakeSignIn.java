@@ -1,6 +1,7 @@
 package phishdet.account;
 
 import java.security.SecureRandom;
+import java.text.ParseException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
@@ -16,6 +17,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 
 import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 
 import phishdet.history.ScanStore;
 import phishdet.testing.FakeCognito;
@@ -83,11 +85,23 @@ public class FakeSignIn {
         return MINT.sign(claims.build());
     }
 
-    /** The Cookie header of a browser that holds these tokens; a null one is left out. */
+    /** The Cookie header of a browser that holds these tokens of one sign-in; a null one is left out. */
     static String cookie(String access, String refresh) {
         return (access == null ? "" : SessionCookies.ACCESS + "=" + COOKIES.encrypt(SessionCookies.ACCESS, access))
                 + (access == null || refresh == null ? "" : "; ")
-                + (refresh == null ? "" : SessionCookies.REFRESH + "=" + COOKIES.encrypt(SessionCookies.REFRESH, refresh));
+                + (refresh == null ? "" : refreshCookie(refresh, access == null ? "no session" : sid(access)));
+    }
+
+    static String refreshCookie(String refresh, String sid) {
+        return SessionCookies.REFRESH + "=" + COOKIES.encrypt(SessionCookies.REFRESH + sid, refresh);
+    }
+
+    private static String sid(String access) {
+        try {
+            return SignedJWT.parse(access).getJWTClaimsSet().getStringClaim("sid");
+        } catch (ParseException impossible) {
+            throw new IllegalArgumentException(impossible);
+        }
     }
 
     /** The Cookie header of a person who has just signed in. */
