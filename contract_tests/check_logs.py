@@ -5,8 +5,7 @@
   passwords, and every person's login, password and cookie (accounts.json and secrets.txt, see conftest.py);
 - failure events carry only the error class and the request id (plus ts, level, operation and reason);
 - with --phase, the log holds at least the lines that phase writes, so a log that missed a phase fails instead of
-  passing quietly; with --events, it holds every (event, request id) a fault phase recorded; with --absent, it holds
-  none of these events.
+  passing quietly; with --events, it holds every (event, request id) a fault phase recorded.
 
     docker compose ... logs --no-log-prefix api \
         | docker compose ... run -T runner python contract_tests/check_logs.py api
@@ -75,8 +74,7 @@ def matches(record: dict, wanted: dict) -> bool:
     return all(value in str(record.get(key, "")) if key == "message" else record.get(key) == value for key, value in wanted.items())
 
 
-def check(lines, name: str, phase: str | None = None, events_file: str | None = None,
-          absent: tuple[str, ...] = ()) -> bool:
+def check(lines, name: str, phase: str | None = None, events_file: str | None = None) -> bool:
     """Prints what the log holds and its problems; True if it has none."""
     forbidden = (*FORBIDDEN, *secrets())
     events, statuses, records, problems = Counter(), Counter(), [], []
@@ -118,9 +116,6 @@ def check(lines, name: str, phase: str | None = None, events_file: str | None = 
         problems += [f"missing: {w}" for w in missing]
         if missing:  # what gunicorn says of a worker that died in another way
             problems += [f"there is: {r['message']}" for r in records if r["event"] == "gunicorn" and r.get("level") in ("error", "critical")]
-    for event in absent:
-        if events[event]:
-            problems.append(f"{events[event]} {event} lines, expected none")
     if not events:
         problems.append("no log lines")
     for problem in problems:
@@ -133,11 +128,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("name", nargs="?", default="service", help="the service and phase, for the output")
     parser.add_argument("--phase", choices=sorted(PHASES), help="require at least the lines this phase writes")
     parser.add_argument("--events", help="a JSON file of the lines a fault phase requires (test_faults.py writes it)")
-    parser.add_argument("--absent", action="append", default=[], help="an event that must not appear")
     parser.add_argument("--saved", help="check every <order>.<service>.<phase>.log in this directory instead of stdin")
     args = parser.parse_args(argv[1:])
     if not args.saved:
-        return 0 if check(sys.stdin, args.name, args.phase, args.events, tuple(args.absent)) else 1
+        return 0 if check(sys.stdin, args.name, args.phase, args.events) else 1
     files = sorted(Path(args.saved).glob("*.log"))
     failed = []
     for file in files:

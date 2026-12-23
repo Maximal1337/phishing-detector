@@ -287,11 +287,11 @@ The API. `/healthz`, the pages and `POST /api/session` are open; every other `/a
 
 With `curl`, sign in once, then send the cookies along (the password goes in through standard input, so it is in no
 command line; the file `cookies.txt` is as good as your sign-in for up to 8 hours). The first command is for an account
-that has its own password already:
+that has its own password already, and runs in the Python environment above:
 
 ```bash
 read -rsp "Password: " PASSWORD
-PASSWORD=$PASSWORD python3 -c 'import json, os; print(json.dumps({"name": "admin@local", "password": os.environ["PASSWORD"]}))' \
+PASSWORD=$PASSWORD python -c 'import json, os; print(json.dumps({"name": "admin@local", "password": os.environ["PASSWORD"]}))' \
   | curl -s -c cookies.txt -H "Content-Type: application/json" --data-binary @- http://127.0.0.1:8000/api/session
 curl -s -b cookies.txt -F "email=@samples/phishing_spoofed_bank.eml" http://127.0.0.1:8000/api/scan
 curl -s -b cookies.txt -X DELETE http://127.0.0.1:8000/api/session; rm cookies.txt; unset PASSWORD
@@ -334,6 +334,8 @@ Where it differs from Cognito, and what covers the difference:
 | Reads the roles again at a renewal | Only implied | Every new role ends with a sign-out everywhere. |
 | Our sessions have no limit, and their error codes are a guess | 20 per person; the oldest unused one ends | Unit tests with every documented code. |
 | Public keys over http | https, through the endpoint | The same code with another address. |
+| Has no `RevokeToken`, no `GetTokensFromRefreshToken` and no rotation of refresh tokens | Has all three | The API uses none of them; an assertion in `infra/` keeps rotation off. |
+| Writes the issuer in one form | Has two forms | The issuer is a setting from Terraform's output; which form the tokens hold is on the list for a real pool. |
 
 [docs/aws_target.md](docs/aws_target.md) lists what has to be tried on a real pool.
 
@@ -505,7 +507,8 @@ file or the runner's tools.
   cookies, encrypted with `COOKIE_KEY` (AES-256-GCM), `HttpOnly`, `Secure` and `SameSite=Strict`, so no script can read
   them and they work only through this API. The access token is checked on every call (signature, issuer, client,
   expiry, name and role) and renewed after 5 minutes, which is when a change made in Cognito takes effect; after 8 hours
-  one signs in again. A new `COOKIE_KEY` signs everybody out. Why this way: Cognito's own page would need a domain and a
+  one signs in again. A new `COOKIE_KEY` signs everybody out. There is no list of ended sessions: every call would have to
+  ask a shared store, and the up to 5 minutes are the price of not having one. Why this way: Cognito's own page would need a domain and a
   way out to the internet; the paid tier Essentials is free at this size and lets one browser sign out alone; and the
   one-shot job `first-admin` turns its session tracking on, because the Terraform provider can't.
 - **Passwords** have 15 to 64 characters of any kind, with no space at either end. A temporary one works for 7 days and must be
@@ -612,19 +615,28 @@ only in part. All this was the same in the submitted version.
 **4. What the sign-in still allows.**
 
 - Somebody who knows a name can keep its owner from signing in with wrong passwords, 15 minutes at a time and again after
-  each lock. Who is signed in already works on until the next renewal. For an organisation the way out is a new first
-  admin whose name nobody can guess; the real end is a second factor.
+  each lock. Who is signed in already works on at least until the next renewal; whether Cognito renews during a lock has
+  not been tried. For an organisation the way out is a new first admin whose name nobody can guess; the real end is a
+  second factor.
 - Two connections that send wrong passwords without a pause keep the sign-in busy (429) for everybody else. The limit per
   address at the edge (`infra/service/waf.tf`) counts each IPv6 address alone, so a host with a block of them passes it.
+- A browser that is left open stays signed in for up to 8 hours; there is no shorter limit for an idle one.
+- After a sign-out that was answered 503 this browser can't try again: its cookies are gone already.
 - A disabled person works on for up to 5 minutes, also in a copy of the cookies made earlier. After a sign-out such a copy
   works for up to 5 minutes; after one that was answered 503, or without any sign-out, for up to 8 hours. A new password,
   a new role, a reset or a disable ends it sooner.
 - Somebody with a real sign-in, even one who was disabled within the last 8 hours, can send stale cookies without a pause
-  and take the 4 places for renewals. Others whose 5 minutes are over then see "busy".
+  and take the 4 places for renewals. Others whose 5 minutes are over then see "busy". In the same way an admin of any
+  organisation can take both places that an instance has for work on accounts.
 - A person has at most 20 sessions; the 21st sign-in ends the one used least recently. `load_test.py` signs in once per
   thread, so run it as a person who is signed in nowhere else.
 - Every app in the same AWS account and region shares Cognito's quotas, and those for account changes can't be raised:
-  two admins of large organisations at once may see "busy".
+  two admins of large organisations at once may see "busy". One person with several accounts can use them up on purpose,
+  and so delay disables and password changes in every organisation.
+- Two admins who take the role from each other, or disable each other, in the same moment both succeed. The way back is
+  `first-admin` with a new name.
+- The page lists at most 1,000 analysts and employees of an organisation. Whoever is beyond that can be changed only in
+  Cognito itself.
 - A taken-over API can act on every organisation's people and read every organisation's scans.
 - The tabs of a browser share the cookies, so they load anew when somebody signs in or out in one of them. A mail that was
   pasted in another tab but not checked yet is lost.

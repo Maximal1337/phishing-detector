@@ -1,10 +1,10 @@
-"""backend/src/test/resources/phishdet/web/multipart/werkzeug-cases.json holds what Werkzeug 3.1.9 (main's lock) does
-with each multipart case, and the Java form parser is tested against it. scripts/make_multipart_cases.py writes it.
+"""backend/src/test/resources/phishdet/web/multipart/werkzeug-cases.json holds what Werkzeug 3.1.9 does with
+each multipart case, and the Java form parser is tested against it. scripts/make_multipart_cases.py writes it.
 This test runs the generator again in memory and fails if the committed file differs, so the file can't drift from
 the real Werkzeug or from the generator.
 
 It needs the case file and Werkzeug: CI's tests job and a host checkout have both, and the test runner image copies
-the case file in and installs main's lock. A missing file fails; nothing here is skipped."""
+the case file in and installs detector_service/requirements.lock. A missing file fails; nothing here is skipped."""
 
 from __future__ import annotations
 

@@ -7,7 +7,7 @@ licence. The API image carries a copy of this file next to the jar, at `/app/THI
 ## Werkzeug 3.1.9 (BSD-3-Clause)
 
 The Java API reads multipart forms with a port of Werkzeug's own form parser, so that it treats every upload exactly
-as the Flask app does. Source: Werkzeug 3.1.9, https://github.com/pallets/werkzeug, by Pallets.
+as the submitted version, a Flask app, did. Source: Werkzeug 3.1.9, https://github.com/pallets/werkzeug, by Pallets.
 
 Ported to Java, each file with the notice below and the Werkzeug file and lines it follows:
 

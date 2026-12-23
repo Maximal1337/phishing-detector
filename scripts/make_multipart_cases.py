@@ -1,17 +1,17 @@
 """Write the multipart cases that the Java form parser is tested against, from the real Werkzeug 3.1.9.
 
-The Flask app reads multipart/form-data with Werkzeug. The Java API ports Werkzeug's parser, so that every
-byte-level case gives the same fields, files, "invalid form" or "too large". This script runs each case through
-Werkzeug the way gunicorn feeds the Flask app, once with a body that has readinto (BytesIO) and once with one
+The submitted version, a Flask app, read multipart/form-data with Werkzeug. The Java API ports Werkzeug's parser, so
+that every byte-level case gives the same fields, files, "invalid form" or "too large". This script runs each case
+through Werkzeug the way gunicorn fed the Flask app, once with a body that has readinto (BytesIO) and once with one
 that has only read(n) (as gunicorn's Body), stops if the two differ, and writes what Werkzeug gave to
 backend/src/test/resources/phishdet/web/multipart/werkzeug-cases.json. Only this script writes that file;
 tests/test_multipart_cases.py runs it again in memory and fails if the committed file differs.
 
-    python scripts/make_multipart_cases.py                 write the case file (needs Werkzeug 3.1.9, main's lock)
+    python scripts/make_multipart_cases.py                 write the case file (needs Werkzeug 3.1.9)
     python scripts/make_multipart_cases.py --output PATH   write it to PATH instead
 
-The test runner image has main's packages. Run it there with the repository read-only and a folder of yours
-for the output, then copy the file into place:
+The test runner image has it, from detector_service/requirements.lock. Run it there with the repository read-only and
+a folder of yours for the output, then copy the file into place:
 
     docker run --rm --network none --read-only --tmpfs /tmp:rw,exec --cap-drop ALL \
         --security-opt no-new-privileges --user 10001 -v "$PWD:/repo:ro" -v "$OUT:/out" \
@@ -27,8 +27,8 @@ The file holds "werkzeug" (the version), "limits" (the limits every case runs wi
     Werkzeug's MultiDict order: names in order of first appearance, and each name's values in arrival order.
     A name may be null. A value is a string: for a field the text Werkzeug decoded, for a file base64. When it
     is longer than 4096 bytes it is a list of body pieces instead (for a field: of its UTF-8 bytes).
-  - invalid: "error", the text of the ValueError that Werkzeug raised. The Flask app's form parser is silent, so
-    there the request has no form at all.
+  - invalid: "error", the text of the ValueError that Werkzeug raised. The Flask app's form parser was silent, so
+    there the request had no form at all.
   - too_large: "reason", where Werkzeug raised RequestEntityTooLarge (413): "content_length" (the Content-Length
     is over the limit), "body" (a read after 1,048,576 bytes), "buffer" (the decoder's buffer would go over
     500,000 bytes), "field" (a field part's data is over 500,000 bytes; "field" is its name) or "parts" (more than
@@ -62,8 +62,8 @@ ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "backend" / "src" / "test" / "resources" / "phishdet" / "web" / "multipart" / "werkzeug-cases.json"
 
 WERKZEUG = "3.1.9"  # detector_service/requirements.lock: the Java port follows this version's source
-MAX_CONTENT_LENGTH = 1_048_576  # the Flask app's MAX_CONTENT_LENGTH: 1 MiB
-MAX_FORM_MEMORY_SIZE = 500_000  # Flask's default, which the Flask app keeps
+MAX_CONTENT_LENGTH = 1_048_576  # 1 MiB, as in the Flask app
+MAX_FORM_MEMORY_SIZE = 500_000  # Flask's default, which the Flask app kept
 MAX_FORM_PARTS = 10  # the Java limit, to compare the counting (Werkzeug's default is 1,000)
 BUFFER_SIZE = 64 * 1024  # MultiPartParser reads the body in pieces of this size
 LIMITS = {
