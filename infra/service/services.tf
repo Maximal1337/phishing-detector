@@ -29,9 +29,10 @@ resource "aws_ecs_service" "api" {
   launch_type            = "FARGATE"
   platform_version       = "1.4.0"
   desired_count          = 0
-  enable_execute_command = false # a shell in a running task would need a writable disk and a task role
+  enable_execute_command = false # a shell in a running task would need a writable disk and more rights
 
-  # A guess: the start was not measured at half a vCPU. Too long only delays stopping a task that never gets healthy.
+  # The api was healthy 28 to 67 s after its start with half a CPU (local runs). Too long only delays stopping a task
+  # that never gets healthy.
   health_check_grace_period_seconds = 120
 
   deployment_minimum_healthy_percent = 100

@@ -46,8 +46,9 @@ ENV APP_VERSION=${APP_VERSION}
 USER 10001
 EXPOSE 8000
 # The probe needs no tool: bash opens the socket itself, and only {"status":"ok"} counts as healthy. Every 10 s,
-# unhealthy after 3 failures in a row; the first 40 s are the JVM's start-up.
-HEALTHCHECK --interval=10s --timeout=3s --start-period=40s --retries=3 \
+# unhealthy after 3 failures in a row; the first 90 s are the JVM's start-up (28 to 67 s on half a CPU). The same time
+# stands in infra/service/tasks.tf, because ECS ignores this line.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=90s --retries=3 \
     CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000 && printf 'GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"ok\"' <&3"]
 # JVM options on the command line, not in JAVA_TOOL_OPTIONS: that variable makes the JVM print a plain-text line on
 # start, and every line of this service must be JSON. Heap: 75 % of the container's memory limit (the default is 25 %).

@@ -47,9 +47,11 @@ override_data {
     outputs = {
       vpc_id             = "vpc-1"
       app_subnet_ids     = ["subnet-a", "subnet-b", "subnet-c"]
-      security_group_ids = { api = "sg-api", migrate = "sg-migrate", detector = "sg-detector" }
-      endpoint_ids       = { "ecr.api" = "vpce-ecr-api", "ecr.dkr" = "vpce-ecr-dkr", logs = "vpce-logs", secretsmanager = "vpce-secrets" }
-      private_zone       = "triage.internal"
+      security_group_ids = { api = "sg-api", migrate = "sg-migrate", first_admin = "sg-first-admin", detector = "sg-detector" }
+      endpoint_ids = {
+        "ecr.api" = "vpce-ecr-api", "ecr.dkr" = "vpce-ecr-dkr", logs = "vpce-logs", secretsmanager = "vpce-secrets", cognito-idp = "vpce-cognito"
+      }
+      private_zone = "triage.internal"
       kms_key_arns = {
         data = "arn:aws:kms:eu-north-1:111122223333:key/data"
         logs = "arn:aws:kms:eu-north-1:111122223333:key/logs"
@@ -60,10 +62,18 @@ override_data {
         detector = "arn:aws:ecr:eu-north-1:111122223333:repository/triage/detector"
       }
       secret_arns = {
-        db_app     = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:db-app"
-        cache_url  = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:cache-url"
-        basic_auth = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:basic-auth"
-        db_owner   = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:db-owner"
+        db_app      = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:db-app"
+        cache_url   = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:cache-url"
+        first_admin = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:first-admin"
+        cookie_key  = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:cookie-key"
+        db_owner    = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:db-owner"
+      }
+      cognito = {
+        user_pool_id  = "eu-north-1_test"
+        user_pool_arn = "arn:aws:cognito-idp:eu-north-1:111122223333:userpool/eu-north-1_test"
+        client_id     = "client-test"
+        issuer        = "https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_test"
+        jwks_url      = "https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_test/.well-known/jwks.json"
       }
       db                = { identifier = "triage-db", host = "db.example", port = 5432, name = "phishdet" }
       cache_cluster_ids = ["triage-cache-001", "triage-cache-002"]
@@ -89,8 +99,8 @@ run "every_container_is_locked_down" {
   command = plan
 
   assert {
-    condition     = toset(keys(local.containers)) == toset(["api", "detector", "migrate"])
-    error_message = "Three tasks."
+    condition     = toset(keys(local.containers)) == toset(["api", "detector", "migrate", "first-admin"])
+    error_message = "Four tasks."
   }
 
   assert {
@@ -100,21 +110,149 @@ run "every_container_is_locked_down" {
       container.linuxParameters.tmpfs[0].containerPath == "/tmp" && container.linuxParameters.tmpfs[0].size == 64 &&
       container.stopTimeout == 30
     ])
-    error_message = "Read-only disk, a 64 MiB /tmp in memory, user 10001, no capabilities, 30 s to stop: in all three."
+    error_message = "Read-only disk, a 64 MiB /tmp in memory, user 10001, no capabilities, 30 s to stop: in all four."
   }
 
   assert {
     condition = (
       endswith(local.containers.api.image, "api@sha256:${join("", [for i in range(64) : "a"])}") &&
       endswith(local.containers.detector.image, "detector@sha256:${join("", [for i in range(64) : "b"])}") &&
-      local.containers.migrate.image == local.containers.api.image
+      local.containers.migrate.image == local.containers.api.image &&
+      local.containers.first-admin.image == local.containers.api.image
     )
-    error_message = "Images are named by digest, and migrate runs the api image."
+    error_message = "Images are named by digest, and the two one-off tasks run the api image."
   }
 
   assert {
-    condition     = alltrue([for task in aws_ecs_task_definition.main : task.task_role_arn == null && task.skip_destroy])
-    error_message = "No task may have AWS rights of its own, and old revisions stay for a rollback."
+    condition     = alltrue([for task in aws_ecs_task_definition.main : task.skip_destroy])
+    error_message = "Old revisions stay for a rollback."
+  }
+}
+
+run "two_tasks_may_call_cognito" {
+  command = plan
+
+  override_resource {
+    target          = aws_iam_role.task["api"]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::111122223333:role/triage-api-task" }
+  }
+
+  override_resource {
+    target          = aws_iam_role.task["first-admin"]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::111122223333:role/triage-first-admin-task" }
+  }
+
+  assert {
+    condition = { for name, task in aws_ecs_task_definition.main : name => task.task_role_arn } == {
+      api         = "arn:aws:iam::111122223333:role/triage-api-task"
+      first-admin = "arn:aws:iam::111122223333:role/triage-first-admin-task"
+      detector    = null
+      migrate     = null
+    }
+    error_message = "The detector reads hostile mail and migrate owns the database: neither may have AWS rights of its own."
+  }
+
+  # Written out, so that a new right has to be added here too.
+  assert {
+    condition = { for name, policy in local.task_policies : name => toset(flatten(policy.Statement[*].Action)) } == {
+      api = toset([
+        "cognito-idp:AdminInitiateAuth", "cognito-idp:AdminRespondToAuthChallenge", "cognito-idp:AdminUserGlobalSignOut",
+        "cognito-idp:AdminRevokeUserSession", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminCreateUser",
+        "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminListGroupsForUser",
+        "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:ListUsersInGroup",
+      ])
+      first-admin = toset([
+        "cognito-idp:SetUserPoolSessionConfiguration", "cognito-idp:CreateGroup", "cognito-idp:AdminCreateUser",
+        "cognito-idp:AdminListGroupsForUser", "cognito-idp:AdminAddUserToGroup",
+      ])
+    }
+    error_message = "Exactly the calls each of the two makes."
+  }
+
+  assert {
+    condition = alltrue([
+      for statement in flatten([for policy in local.task_policies : policy.Statement]) :
+      statement.Resource == ["arn:aws:cognito-idp:eu-north-1:111122223333:userpool/eu-north-1_test"] &&
+      statement.Condition == { StringEquals = { "aws:SourceVpce" = ["vpce-cognito"] } }
+    ])
+    error_message = "On our pool only, and only through our endpoint."
+  }
+
+  assert {
+    condition = alltrue([
+      for name, policy in aws_iam_role_policy.task : jsondecode(policy.policy) == jsondecode(jsonencode(local.task_policies[name]))
+    ])
+    error_message = "Each role gets its own list."
+  }
+
+  assert {
+    condition = alltrue([
+      for role in aws_iam_role.task :
+      role.permissions_boundary == "arn:aws:iam::111122223333:policy/triage-boundary" &&
+      jsondecode(role.assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceAccount"] == "111122223333"
+    ])
+    error_message = "Every role carries the account's permissions boundary, and only tasks of this account get these two."
+  }
+}
+
+run "no_task_signs_in_at_a_stand_in" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for name in flatten([for container in local.containers : concat(container.environment[*].name, container.secrets[*].name)]) :
+      !can(regex("^(COGNITO_ENDPOINT|AWS_ENDPOINT_URL|BASIC_AUTH_)", name))
+    ])
+    error_message = "These settings send sign-ins somewhere else than to Cognito, or belong to the shared password that is gone."
+  }
+
+  assert {
+    condition = alltrue([
+      for name in ["api", "first-admin"] :
+      startswith(local.tasks[name].environment.COGNITO_JWKS_URL, "https://cognito-idp.${var.region}.amazonaws.com/")
+    ])
+    error_message = "The keys that every sign-in is checked with must come from Cognito itself."
+  }
+}
+
+run "the_first_admin_command" {
+  command = plan
+
+  override_resource {
+    target          = aws_ecs_task_definition.main["first-admin"]
+    override_during = plan
+    values          = { arn = "arn:aws:ecs:eu-north-1:111122223333:task-definition/triage-first-admin:1" }
+  }
+
+  override_resource {
+    target          = aws_ecs_task_definition.main["migrate"]
+    override_during = plan
+    values          = { arn = "arn:aws:ecs:eu-north-1:111122223333:task-definition/triage-migrate:1" }
+  }
+
+  assert {
+    condition = (
+      strcontains(local.run_once.first-admin, "task-definition/triage-first-admin:1 ") && strcontains(local.run_once.first-admin, "securityGroups=[sg-first-admin]") &&
+      strcontains(local.run_once.migrate, "task-definition/triage-migrate:1 ") && strcontains(local.run_once.migrate, "securityGroups=[sg-migrate]")
+    )
+    error_message = "Each one-off task runs with its own definition, in its own security group."
+  }
+
+  assert {
+    condition = jsondecode(regex("--overrides '(.*)'", output.release_commands.first_admin)[0]) == {
+      containerOverrides = [{
+        name        = local.containers.first-admin.name
+        environment = [{ name = "ORG_NAME", value = "<organisation>" }, { name = "ORG_ADMIN", value = "<login>" }]
+      }]
+    }
+    error_message = "ECS refuses an override that names no container of the task."
+  }
+
+  assert {
+    condition     = !can(local.tasks.first-admin.environment.ORG_NAME) && !can(local.tasks.first-admin.environment.ORG_ADMIN)
+    error_message = "A name that stands in the repository could be locked by anybody."
   }
 }
 
@@ -123,15 +261,23 @@ run "health_checks_where_there_is_a_server" {
 
   assert {
     condition = (
-      strcontains(local.containers.api.healthCheck.command[3], "/dev/tcp/127.0.0.1/8000") && local.containers.api.healthCheck.startPeriod == 40 &&
+      strcontains(local.containers.api.healthCheck.command[3], "/dev/tcp/127.0.0.1/8000") && local.containers.api.healthCheck.startPeriod == 90 &&
       strcontains(local.containers.detector.healthCheck.command[3], "127.0.0.1:8080/healthz") && local.containers.detector.healthCheck.startPeriod == 10
     )
     error_message = "ECS ignores the images' own checks, so the api and the detector need theirs here."
   }
 
   assert {
-    condition     = !can(local.containers.migrate.healthCheck) && !can(local.containers.migrate.portMappings) && local.containers.migrate.command == ["--spring.profiles.active=migrate"]
-    error_message = "migrate has no server; its result is the exit code."
+    condition     = strcontains(file("../../backend/Dockerfile"), "--start-period=${local.containers.api.healthCheck.startPeriod}s")
+    error_message = "The api gets the same time to start here and in backend/Dockerfile."
+  }
+
+  assert {
+    condition = alltrue([
+      for name in ["migrate", "first-admin"] :
+      !can(local.containers[name].healthCheck) && !can(local.containers[name].portMappings) && local.containers[name].command == ["--spring.profiles.active=${name}"]
+    ])
+    error_message = "The two one-off tasks have no server; their result is the exit code."
   }
 }
 
@@ -142,16 +288,21 @@ run "settings_the_app_reads" {
     condition = local.tasks.api.environment == {
       DB_HOST = "db.example", DB_PORT = "5432", DB_NAME = "phishdet", DB_SSLMODE = "verify-full", DB_SSLROOTCERT = "/app/rds-ca.pem"
       DB_USER = "phishdet_app", DETECTOR_URL = "http://detector.triage.internal:8080"
+
+      COGNITO_REGION       = "eu-north-1"
+      COGNITO_USER_POOL_ID = "eu-north-1_test"
+      COGNITO_CLIENT_ID    = "client-test"
+      COGNITO_ISSUER       = "https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_test"
+      COGNITO_JWKS_URL     = "https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_test/.well-known/jwks.json"
     }
     error_message = "Plain settings of the api."
   }
 
   assert {
     condition = { for secret in local.containers.api.secrets : secret.name => secret.valueFrom } == {
-      DB_PASSWORD         = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:db-app"
-      CACHE_URL           = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:cache-url"
-      BASIC_AUTH_USER     = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:basic-auth:username::"
-      BASIC_AUTH_PASSWORD = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:basic-auth:password::"
+      DB_PASSWORD = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:db-app"
+      CACHE_URL   = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:cache-url"
+      COOKIE_KEY  = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:cookie-key"
     }
     error_message = "Secrets of the api."
   }
@@ -163,6 +314,13 @@ run "settings_the_app_reads" {
       APP_DB_PASSWORD       = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:db-app"
     }
     error_message = "Secrets of migrate."
+  }
+
+  assert {
+    condition = { for secret in local.containers.first-admin.secrets : secret.name => secret.valueFrom } == {
+      ORG_ADMIN_PASSWORD = "arn:aws:secretsmanager:eu-north-1:111122223333:secret:first-admin"
+    }
+    error_message = "Secrets of first-admin."
   }
 
   assert {
@@ -182,9 +340,10 @@ run "each_role_reads_only_its_own_secrets" {
       api = toset([
         "arn:aws:secretsmanager:eu-north-1:111122223333:secret:db-app",
         "arn:aws:secretsmanager:eu-north-1:111122223333:secret:cache-url",
-        "arn:aws:secretsmanager:eu-north-1:111122223333:secret:basic-auth",
+        "arn:aws:secretsmanager:eu-north-1:111122223333:secret:cookie-key",
       ])
-      detector = toset([])
+      first-admin = toset(["arn:aws:secretsmanager:eu-north-1:111122223333:secret:first-admin"])
+      detector    = toset([])
       migrate = toset([
         "arn:aws:secretsmanager:eu-north-1:111122223333:secret:db-owner",
         "arn:aws:secretsmanager:eu-north-1:111122223333:secret:db-app",
@@ -195,7 +354,7 @@ run "each_role_reads_only_its_own_secrets" {
 
   assert {
     condition = alltrue([
-      for name in ["api", "migrate"] : one([
+      for name in ["api", "migrate", "first-admin"] : one([
         for statement in local.execution_policies[name].Statement : statement if contains(statement.Action, "kms:Decrypt")
         ]) == {
         Sid       = "DecryptOwnSecrets"
@@ -224,7 +383,7 @@ run "each_role_reads_only_its_own_secrets" {
 
   assert {
     condition = alltrue([
-      for name in ["api", "migrate"] : one([
+      for name in ["api", "migrate", "first-admin"] : one([
         for statement in local.execution_policies[name].Statement : statement.Condition.StringEquals["aws:SourceVpce"] if contains(statement.Action, "secretsmanager:GetSecretValue")
       ]) == ["vpce-secrets"]
     ])
@@ -368,7 +527,7 @@ run "the_site_answers_on_its_own_name" {
   }
 }
 
-run "cloudfront_passes_the_password_on_and_keeps_nothing" {
+run "cloudfront_passes_the_cookies_on_and_keeps_nothing" {
   command = plan
 
   assert {
@@ -380,7 +539,20 @@ run "cloudfront_passes_the_password_on_and_keeps_nothing" {
         behavior.origin_request_policy_id == aws_cloudfront_origin_request_policy.all_headers.id
       ])
     )
-    error_message = "Otherwise CloudFront drops Authorization and no one can sign in."
+    error_message = "Every header goes on, on every path."
+  }
+
+  assert {
+    condition = (
+      aws_cloudfront_origin_request_policy.all_headers.cookies_config[0].cookie_behavior == "whitelist" &&
+      one(aws_cloudfront_origin_request_policy.all_headers.cookies_config[0].cookies).items == toset(["__Host-Http-access", "__Host-Http-refresh"])
+    )
+    error_message = "Without the two cookies nobody stays signed in; any other cookie is none of the api's business."
+  }
+
+  assert {
+    condition     = length(aws_cloudfront_distribution.main.logging_config) == 0
+    error_message = "This block is where cookies could be switched on for CloudFront's log."
   }
 
   assert {
@@ -448,9 +620,33 @@ run "the_rate_limit_covers_every_path" {
       length(rule.action[0].block) == 1 &&
       rule.statement[0].rate_based_statement[0].aggregate_key_type == "IP" &&
       length(rule.statement[0].rate_based_statement[0].scope_down_statement) == 0
-      if length(rule.statement[0].rate_based_statement) == 1
+      if rule.name == "requests-per-address"
     ])
     error_message = "One limit per address, with no narrowing to some paths."
+  }
+
+  assert {
+    condition = one([
+      for rule in aws_wafv2_web_acl.main.rule :
+      length(rule.action[0].block) == 1 && rule.priority < 10 &&
+      rule.statement[0].rate_based_statement[0].aggregate_key_type == "IP" &&
+      rule.statement[0].rate_based_statement[0].limit == 100 &&
+      rule.statement[0].rate_based_statement[0].evaluation_window_sec == 300
+      if rule.name == "sign-ins-per-address"
+    ])
+    error_message = "100 sign-ins from one address in 5 minutes, and no more."
+  }
+
+  assert {
+    condition = toset(flatten([
+      for rule in aws_wafv2_web_acl.main.rule : [
+        for part in rule.statement[0].rate_based_statement[0].scope_down_statement[0].and_statement[0].statement : [
+          for match in part.byte_match_statement :
+          "${length(match.field_to_match[0].method) == 1 ? "method" : length(match.field_to_match[0].uri_path) == 1 ? "path" : "?"} ${match.positional_constraint} ${match.search_string} ${one(match.text_transformation).type}"
+        ]
+      ] if rule.name == "sign-ins-per-address"
+    ])) == toset(["method EXACTLY POST NONE", "path EXACTLY /api/session URL_DECODE"])
+    error_message = "It counts POST /api/session, also when a letter of the path is written as a percent code."
   }
 
   assert {
@@ -459,7 +655,7 @@ run "the_rate_limit_covers_every_path" {
   }
 }
 
-run "firewall_logs_hide_mail_and_password" {
+run "firewall_logs_hide_mail_and_sign_ins" {
   command = plan
 
   assert {
@@ -467,20 +663,20 @@ run "firewall_logs_hide_mail_and_password" {
       for protection in aws_wafv2_web_acl.main.data_protection_config[0].data_protection :
       protection.field[0].field_type => protection.action
     } == { BODY = "SUBSTITUTION", SINGLE_HEADER = "SUBSTITUTION" }
-    error_message = "Neither the mail nor the password may reach the firewall's log."
+    error_message = "Neither a mail nor a password nor a cookie may reach the firewall's log."
   }
 
   assert {
-    condition = one([
+    condition = toset(one([
       for protection in aws_wafv2_web_acl.main.data_protection_config[0].data_protection :
       protection.field[0].field_keys if protection.field[0].field_type == "SINGLE_HEADER"
-    ]) == tolist(["authorization"])
-    error_message = "The protected header must be the one that carries the password."
+    ])) == toset(["authorization", "cookie"])
+    error_message = "The protected headers must be the ones that can carry a sign-in."
   }
 
   assert {
-    condition     = aws_wafv2_web_acl_logging_configuration.main.redacted_fields[0].single_header[0].name == "authorization"
-    error_message = "The log's own setting hides the same header."
+    condition     = toset([for field in aws_wafv2_web_acl_logging_configuration.main.redacted_fields : field.single_header[0].name]) == toset(["authorization", "cookie"])
+    error_message = "The log's own setting hides the same headers."
   }
 }
 
@@ -525,8 +721,17 @@ run "failures_in_the_log_become_metrics" {
   }
 
   assert {
-    condition     = aws_cloudwatch_log_metric_filter.api["SignInFailures"].pattern == "{ ($.event = \"request\") && ($.status = 401) }"
-    error_message = "Refused sign-ins are counted from the request line."
+    condition     = aws_cloudwatch_log_metric_filter.api["SignInFailures"].pattern == "{ ($.event = \"request\") && ($.method = \"POST\") && ($.path = \"/api/session\") && ($.status = 401) }"
+    error_message = "Refused sign-ins are counted from the request line, and nothing else that gets a 401."
+  }
+
+  assert {
+    condition = (
+      toset(local.log_metrics.SignInServiceErrors) == toset(["idp_unavailable", "jwks_unavailable", "session_tracking_off"]) &&
+      aws_cloudwatch_metric_alarm.main["sign_in_service_errors"].metric_name == "SignInServiceErrors" &&
+      aws_cloudwatch_metric_alarm.main["sign_in_service_errors"].threshold == 3 && aws_cloudwatch_metric_alarm.main["sign_in_service_errors"].period == 300
+    )
+    error_message = "The three ways in which nobody can sign in ring."
   }
 
   assert {

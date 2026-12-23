@@ -1,5 +1,5 @@
-# The public side: TLS for the site's own name, the firewall (waf.tf), and no caching at all. The app answers with
-# no-store, and the page's files need the password too, so nothing may be kept at the edge.
+# The public side: TLS for the site's own name, the firewall (waf.tf), and no caching at all: what the api answers belongs
+# to one person, and the page's own files are small.
 
 # A private path from CloudFront into the VPC: the load balancer needs no public address.
 resource "aws_cloudfront_vpc_origin" "alb" {
@@ -21,8 +21,9 @@ data "aws_cloudfront_cache_policy" "disabled" {
   name = "Managed-CachingDisabled"
 }
 
-# Every viewer header goes on to the app. Without Authorization no one could sign in; Host is what the load balancer's
-# certificate is checked against. The added header carries the visitor's address; the app doesn't use it today.
+# Every viewer header goes on to the app: Host is what the load balancer's certificate is checked against, and the app
+# refuses a request that another site's page sends by its Sec-Fetch-Site and Origin headers. The added header carries the
+# visitor's address; the app doesn't use it today.
 resource "aws_cloudfront_origin_request_policy" "all_headers" {
   name = "${var.name_prefix}-all-headers-and-viewer-address"
 
@@ -38,9 +39,14 @@ resource "aws_cloudfront_origin_request_policy" "all_headers" {
     query_string_behavior = "all"
   }
 
-  # The app sets no cookies.
+  # The two sign-in cookies, encrypted by the api, and no other. Without this CloudFront would also drop the api's
+  # Set-Cookie. Not tried: whether it takes names with this prefix.
   cookies_config {
-    cookie_behavior = "none"
+    cookie_behavior = "whitelist"
+
+    cookies {
+      items = ["__Host-Http-access", "__Host-Http-refresh"]
+    }
   }
 }
 
@@ -62,7 +68,7 @@ resource "aws_cloudfront_response_headers_policy" "hsts" {
 resource "aws_cloudfront_distribution" "main" {
   #checkov:skip=CKV_AWS_86:Logged through the newer log delivery in log_buckets.tf, which this check doesn't know.
   #checkov:skip=CKV_AWS_310:One origin: the load balancer already spans three zones, and a second Region is out of scope.
-  #checkov:skip=CKV_AWS_374:Analysts may work from anywhere; access needs the password.
+  #checkov:skip=CKV_AWS_374:People may work from anywhere; every call needs a sign-in.
   #checkov:skip=CKV2_AWS_47:The Log4j rules are on; only the one that reads the body counts instead of blocking (waf.tf).
   #checkov:skip=CKV_AWS_305:The app serves its own root path.
   enabled         = true

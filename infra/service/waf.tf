@@ -33,7 +33,7 @@ resource "aws_wafv2_web_acl" "main" {
     allow {}
   }
 
-  # On every path, because every path but /healthz checks the one shared password. Not tuned on real traffic.
+  # On every path: the pages answer anybody, and a signed-in person's scans cost the most. Not tuned on real traffic.
   rule {
     name     = "requests-per-address"
     priority = 0
@@ -53,6 +53,67 @@ resource "aws_wafv2_web_acl" "main" {
     visibility_config {
       cloudwatch_metrics_enabled = true
       metric_name                = "requests-per-address"
+      sampled_requests_enabled   = false
+    }
+  }
+
+  # Guessing passwords. Cognito locks a name after five wrong ones; this stops trying many names from one address. The
+  # path is decoded first, because the api also answers /api/%73ession.
+  rule {
+    name     = "sign-ins-per-address"
+    priority = 1
+
+    action {
+      block {}
+    }
+
+    statement {
+      rate_based_statement {
+        aggregate_key_type    = "IP"
+        limit                 = 100
+        evaluation_window_sec = 300
+
+        scope_down_statement {
+          and_statement {
+            statement {
+              byte_match_statement {
+                search_string         = "POST"
+                positional_constraint = "EXACTLY"
+
+                field_to_match {
+                  method {}
+                }
+
+                text_transformation {
+                  priority = 0
+                  type     = "NONE"
+                }
+              }
+            }
+
+            statement {
+              byte_match_statement {
+                search_string         = "/api/session"
+                positional_constraint = "EXACTLY"
+
+                field_to_match {
+                  uri_path {}
+                }
+
+                text_transformation {
+                  priority = 0
+                  type     = "URL_DECODE"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "sign-ins-per-address"
       sampled_requests_enabled   = false
     }
   }
@@ -95,7 +156,8 @@ resource "aws_wafv2_web_acl" "main" {
     }
   }
 
-  # A rule that counts still logs what it matched: pieces of somebody's mail, and the password header.
+  # A rule that counts still logs what it matched: pieces of somebody's mail or password (both travel in the body), and
+  # the headers that can carry a sign-in.
   data_protection_config {
     data_protection {
       action = "SUBSTITUTION"
@@ -110,7 +172,7 @@ resource "aws_wafv2_web_acl" "main" {
 
       field {
         field_type = "SINGLE_HEADER"
-        field_keys = ["authorization"]
+        field_keys = ["authorization", "cookie"]
       }
     }
   }
@@ -132,6 +194,12 @@ resource "aws_wafv2_web_acl_logging_configuration" "main" {
   redacted_fields {
     single_header {
       name = "authorization"
+    }
+  }
+
+  redacted_fields {
+    single_header {
+      name = "cookie"
     }
   }
 

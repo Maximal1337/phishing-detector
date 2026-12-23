@@ -1,5 +1,6 @@
 # The most that a role made by platform or service can ever do, whatever its own policy says: pull this stack's images,
-# read its secrets, write its logs. Without it, the right to create roles would be the right to create an administrator.
+# read its secrets, write its logs, look after its people. Without it, the right to create roles would be the right to
+# create an administrator.
 
 locals {
   boundary_policy = {
@@ -40,6 +41,20 @@ locals {
         Condition = {
           StringEquals = { "kms:ViaService" = ["secretsmanager.${var.region}.amazonaws.com", "logs.${var.region}.amazonaws.com"] }
         }
+      },
+      {
+        # The calls of the api and of first-admin (the two task roles in infra/service). Which pool, only they say: its id
+        # isn't known here.
+        Sid    = "PeopleOfThisStack"
+        Effect = "Allow"
+        Action = [
+          "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser",
+          "cognito-idp:AdminEnableUser", "cognito-idp:AdminInitiateAuth", "cognito-idp:AdminListGroupsForUser",
+          "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminRespondToAuthChallenge",
+          "cognito-idp:AdminRevokeUserSession", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminUserGlobalSignOut",
+          "cognito-idp:CreateGroup", "cognito-idp:ListUsersInGroup", "cognito-idp:SetUserPoolSessionConfiguration",
+        ]
+        Resource = ["arn:aws:cognito-idp:${var.region}:${local.account_id}:userpool/*"]
       },
     ]
   }

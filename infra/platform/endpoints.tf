@@ -1,4 +1,4 @@
-# The only ways out of the VPC: four AWS APIs and one S3 bucket.
+# The only ways out of the VPC: five AWS APIs and one S3 bucket.
 
 locals {
   interface_endpoints = toset(["ecr.api", "ecr.dkr", "logs", "secretsmanager"])
@@ -15,6 +15,36 @@ locals {
       Resource  = "*"
       Condition = { StringEquals = { "aws:PrincipalAccount" = local.account_id } }
     }]
+  }
+
+  # Cognito's endpoint lets through less: the calls of the api and of first-admin, and only on this stack's pool. With
+  # the open policy above a taken-over task could sign somebody up in the attacker's own pool, and so send data out.
+  cognito_endpoint_policy = {
+    Version = "2012-10-17"
+    Statement = concat([
+      {
+        Sid       = "PeopleOfThisPool"
+        Effect    = "Allow"
+        Principal = "*"
+        Action = [
+          "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser",
+          "cognito-idp:AdminEnableUser", "cognito-idp:AdminInitiateAuth", "cognito-idp:AdminListGroupsForUser",
+          "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminRespondToAuthChallenge",
+          "cognito-idp:AdminRevokeUserSession", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminUserGlobalSignOut",
+          "cognito-idp:CreateGroup", "cognito-idp:ListUsersInGroup", "cognito-idp:SetUserPoolSessionConfiguration",
+        ]
+        Resource  = aws_cognito_user_pool.main.arn
+        Condition = { StringEquals = { "aws:PrincipalAccount" = local.account_id } }
+      },
+      ], [for statement in [
+        {
+          Sid       = "PublicKeysOfThisPool"
+          Effect    = "Allow"
+          Principal = "*"
+          Action    = "cognito-idp:*"
+          Resource  = aws_cognito_user_pool.main.arn
+        },
+    ] : statement if var.cognito_endpoint_allows_anonymous])
   }
 
   # ECR keeps image layers in a bucket that AWS owns. Nothing else in S3 can be read, and nothing can be written.
@@ -43,6 +73,18 @@ resource "aws_vpc_endpoint" "interface" {
   policy              = jsonencode(local.interface_endpoint_policy)
 
   tags = { Name = "${var.name_prefix}-${each.key}" }
+}
+
+resource "aws_vpc_endpoint" "cognito" {
+  vpc_id              = aws_vpc.main.id
+  service_name        = "com.amazonaws.${var.region}.cognito-idp"
+  vpc_endpoint_type   = "Interface"
+  subnet_ids          = aws_subnet.app[*].id
+  security_group_ids  = [aws_security_group.main["cognito"].id]
+  private_dns_enabled = true
+  policy              = jsonencode(local.cognito_endpoint_policy)
+
+  tags = { Name = "${var.name_prefix}-cognito-idp" }
 }
 
 resource "aws_vpc_endpoint" "s3" {

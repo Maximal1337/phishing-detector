@@ -32,6 +32,27 @@ override_resource {
   values          = { arn = "arn:aws:kms:eu-north-1:111122223333:key/logs" }
 }
 
+override_resource {
+  target          = aws_cognito_user_pool.main
+  override_during = plan
+  values = {
+    id  = "eu-north-1_test"
+    arn = "arn:aws:cognito-idp:eu-north-1:111122223333:userpool/eu-north-1_test"
+  }
+}
+
+override_resource {
+  target          = aws_cognito_user_pool_client.api
+  override_during = plan
+  values          = { id = "client-test" }
+}
+
+override_resource {
+  target          = aws_security_group.main["cognito"]
+  override_during = plan
+  values          = { id = "sg-cognito" }
+}
+
 variables {
   allowed_account_ids = ["111122223333"]
   state_bucket        = "triage-tfstate-test"
@@ -87,7 +108,16 @@ run "endpoints_in_every_zone" {
 
   assert {
     condition     = toset(keys(aws_vpc_endpoint.interface)) == toset(["ecr.api", "ecr.dkr", "logs", "secretsmanager"])
-    error_message = "The four interface endpoints the tasks need, and no other."
+    error_message = "The four interface endpoints the tasks need, and no other with the open policy."
+  }
+
+  assert {
+    condition = (
+      aws_vpc_endpoint.cognito.service_name == "com.amazonaws.eu-north-1.cognito-idp" &&
+      aws_vpc_endpoint.cognito.subnet_ids == toset(["subnet-a", "subnet-b", "subnet-c"]) &&
+      aws_vpc_endpoint.cognito.private_dns_enabled
+    )
+    error_message = "Cognito's endpoint: in every zone, and under Cognito's own name."
   }
 
   assert {
@@ -113,21 +143,71 @@ run "endpoints_in_every_zone" {
   }
 }
 
+run "only_our_pool_through_the_cognito_endpoint" {
+  command = plan
+
+  # Written out: what the api and first-admin call.
+  assert {
+    condition = (
+      length(local.cognito_endpoint_policy.Statement) == 1 &&
+      local.cognito_endpoint_policy.Statement[0].Condition == { StringEquals = { "aws:PrincipalAccount" = "111122223333" } } &&
+      toset(local.cognito_endpoint_policy.Statement[0].Action) == toset([
+        "cognito-idp:AdminInitiateAuth", "cognito-idp:AdminRespondToAuthChallenge", "cognito-idp:AdminUserGlobalSignOut",
+        "cognito-idp:AdminRevokeUserSession", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminCreateUser",
+        "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminListGroupsForUser",
+        "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:ListUsersInGroup",
+        "cognito-idp:CreateGroup", "cognito-idp:SetUserPoolSessionConfiguration",
+      ])
+    )
+    error_message = "Only this account's roles, and only the calls the two tasks make."
+  }
+
+  assert {
+    condition = (
+      local.cognito_endpoint_policy.Statement[0].Resource == "arn:aws:cognito-idp:eu-north-1:111122223333:userpool/eu-north-1_test" &&
+      jsondecode(aws_vpc_endpoint.cognito.policy) == local.cognito_endpoint_policy
+    )
+    error_message = "Only this stack's pool: with any other a task could sign somebody up in the attacker's pool."
+  }
+}
+
+run "the_fallback_opens_our_pool_only" {
+  command = plan
+
+  variables {
+    cognito_endpoint_allows_anonymous = true
+  }
+
+  assert {
+    condition = (
+      length(local.cognito_endpoint_policy.Statement) == 2 &&
+      alltrue([for statement in local.cognito_endpoint_policy.Statement : statement.Resource == "arn:aws:cognito-idp:eu-north-1:111122223333:userpool/eu-north-1_test"])
+    )
+    error_message = "Also the statement for requests without credentials must name this stack's pool."
+  }
+}
+
 run "who_may_open_a_connection" {
   command = plan
 
   assert {
     condition = toset([for flow in local.flows : "${flow.from}>${flow.to}:${flow.port}"]) == toset([
-      "api>detector:8080", "api>db:5432", "api>cache:6379", "api>endpoints:443",
+      "api>detector:8080", "api>db:5432", "api>cache:6379", "api>endpoints:443", "api>cognito:443",
       "migrate>db:5432", "migrate>endpoints:443",
+      "first_admin>cognito:443", "first_admin>endpoints:443",
       "detector>endpoints:443",
     ])
     error_message = "The list of allowed connections changed."
   }
 
   assert {
-    condition     = toset(keys(aws_vpc_security_group_egress_rule.s3)) == toset(["api", "migrate", "detector"])
+    condition     = toset(keys(aws_vpc_security_group_egress_rule.s3)) == toset(["api", "migrate", "first_admin", "detector"])
     error_message = "Only the tasks pull image layers from S3."
+  }
+
+  assert {
+    condition     = aws_vpc_endpoint.cognito.security_group_ids == toset(["sg-cognito"])
+    error_message = "In the group of the other endpoints it would be open to the detector and to migrate."
   }
 
   assert {
@@ -138,6 +218,93 @@ run "who_may_open_a_connection" {
       ) : rule.cidr_ipv4 == null && rule.cidr_ipv6 == null
     ])
     error_message = "Rules name a group or a prefix list, never an address range such as 0.0.0.0/0."
+  }
+}
+
+run "nobody_signs_up_and_sessions_can_be_ended" {
+  command = plan
+
+  assert {
+    condition     = aws_cognito_user_pool.main.user_pool_tier == "ESSENTIALS"
+    error_message = "LITE has no session tracking, and without it the api lets nobody in."
+  }
+
+  assert {
+    condition     = aws_cognito_user_pool.main.deletion_protection == "ACTIVE"
+    error_message = "Nobody deletes everybody's account by accident."
+  }
+
+  assert {
+    condition = (
+      aws_cognito_user_pool.main.admin_create_user_config[0].allow_admin_create_user_only &&
+      one(aws_cognito_user_pool.main.account_recovery_setting[0].recovery_mechanism).name == "admin_only"
+    )
+    error_message = "Accounts are made and reset by admins only."
+  }
+
+  assert {
+    condition = (
+      aws_cognito_user_pool.main.password_policy[0].minimum_length == 15 &&
+      aws_cognito_user_pool.main.password_policy[0].temporary_password_validity_days == 7 &&
+      !aws_cognito_user_pool.main.password_policy[0].require_lowercase &&
+      !aws_cognito_user_pool.main.password_policy[0].require_uppercase &&
+      !aws_cognito_user_pool.main.password_policy[0].require_numbers &&
+      !aws_cognito_user_pool.main.password_policy[0].require_symbols
+    )
+    error_message = "At least 15 characters of any kind, as the api says; a temporary password works for 7 days."
+  }
+
+  assert {
+    condition     = !aws_cognito_user_pool.main.username_configuration[0].case_sensitive
+    error_message = "Anna and anna are one person."
+  }
+}
+
+run "tokens_live_for_minutes" {
+  command = plan
+
+  assert {
+    condition = (
+      aws_cognito_user_pool_client.api.access_token_validity == 5 && aws_cognito_user_pool_client.api.token_validity_units[0].access_token == "minutes" &&
+      aws_cognito_user_pool_client.api.id_token_validity == 5 && aws_cognito_user_pool_client.api.token_validity_units[0].id_token == "minutes" &&
+      aws_cognito_user_pool_client.api.refresh_token_validity == 8 && aws_cognito_user_pool_client.api.token_validity_units[0].refresh_token == "hours"
+    )
+    error_message = "A disabled person is out within 5 minutes, and everybody signs in again after 8 hours."
+  }
+
+  assert {
+    condition     = toset(aws_cognito_user_pool_client.api.explicit_auth_flows) == toset(["ALLOW_ADMIN_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"])
+    error_message = "Only the two flows that need the api's own AWS rights; any other could be used from the internet."
+  }
+
+  assert {
+    condition     = aws_cognito_user_pool_client.api.refresh_token_rotation[0].feature == "DISABLED"
+    error_message = "With rotation the second of two requests that refresh at once would sign the person out."
+  }
+
+  assert {
+    condition     = toset(aws_cognito_user_pool_client.api.write_attributes) == toset(["name"])
+    error_message = "A person who can set an address or a phone number could make Cognito write to it."
+  }
+
+  assert {
+    condition     = aws_cognito_user_pool_client.api.enable_token_revocation && aws_cognito_user_pool_client.api.prevent_user_existence_errors == "ENABLED"
+    error_message = "A session can be ended, and an unknown name gets the same answer as a wrong password."
+  }
+}
+
+run "what_the_api_needs_to_know_of_the_pool" {
+  command = plan
+
+  assert {
+    condition = output.cognito == {
+      user_pool_id  = "eu-north-1_test"
+      user_pool_arn = "arn:aws:cognito-idp:eu-north-1:111122223333:userpool/eu-north-1_test"
+      client_id     = "client-test"
+      issuer        = "https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_test"
+      jwks_url      = "https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_test/.well-known/jwks.json"
+    }
+    error_message = "The names of the pool, as infra/service puts them into the tasks."
   }
 }
 
@@ -242,8 +409,9 @@ run "the_database_survives" {
       log_disconnections = "1"
 
       log_min_duration_statement = "500"
+      log_parameter_max_length   = "0"
     }
-    error_message = "TLS only, room for a rollout's connections, sign-ins, sign-outs and slow statements logged."
+    error_message = "TLS only, room for a rollout's connections; sign-ins, sign-outs and slow statements logged, but without the values, which hold logins."
   }
 }
 
@@ -261,8 +429,8 @@ run "valkey_needs_a_password_and_tls" {
   }
 
   assert {
-    condition     = aws_elasticache_user.api.access_string == "on ~static:* ~flag:* -@all +@connection -@dangerous +get +set"
-    error_message = "The api may only read and write its own two key families."
+    condition     = aws_elasticache_user.api.access_string == "on ~static:* -@all +@connection -@dangerous +get +set"
+    error_message = "The api may only read and write its own key family."
   }
 
   assert {
@@ -285,6 +453,35 @@ run "one_number_changes_both_copies_of_the_cache_password" {
       aws_secretsmanager_secret_version.db_app.secret_string_wo_version == 1
     )
     error_message = "The Valkey user and CACHE_URL must get a new password together, and nothing else."
+  }
+}
+
+# A new organisation needs a new temporary password; a new cookie key signs everybody out, so it must not come along.
+run "a_new_first_admin_password_changes_nothing_else" {
+  command = plan
+
+  variables {
+    secret_versions = { first_admin = 2 }
+  }
+
+  assert {
+    condition = (
+      aws_secretsmanager_secret_version.first_admin.secret_string_wo_version == 2 &&
+      aws_secretsmanager_secret_version.cookie_key.secret_string_wo_version == 1 &&
+      aws_secretsmanager_secret_version.db_app.secret_string_wo_version == 1 &&
+      aws_secretsmanager_secret_version.cache_url.secret_string_wo_version == 1
+    )
+    error_message = "One number, one secret."
+  }
+
+  assert {
+    condition     = local.generated_lengths == { db_app = 40, cache = 40, first_admin = 40, cookie_key = 64 }
+    error_message = "The api refuses a COOKIE_KEY shorter than 43 characters."
+  }
+
+  assert {
+    condition     = toset(keys(aws_secretsmanager_secret.main)) == toset(["db_app", "cache_url", "first_admin", "cookie_key"])
+    error_message = "The four secrets the tasks read, next to the owner's password that RDS makes."
   }
 }
 

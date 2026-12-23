@@ -78,10 +78,11 @@ run "the_plan_role_only_reads" {
       "secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "logs:FilterLogEvents", "logs:GetLogEvents", "logs:GetLogRecord",
       "logs:GetQueryResults", "logs:StartLiveTail", "logs:StartQuery", "rds:DownloadCompleteDBLogFile", "rds:DownloadDBLogFilePortion",
       "cloudtrail:LookupEvents", "ssm:GetParameter*",
+      "cognito-idp:AdminGet*", "cognito-idp:AdminList*", "cognito-idp:ListUsers", "cognito-idp:ListUsersInGroup",
       ], flatten([
         for statement in local.ci_plan_policy.Statement : statement.Action if statement.Effect == "Deny" && try(statement.Resource, []) == ["*"]
     ]))) == 0
-    error_message = "Code from a pull request must not read a secret or a log, by any of the ways ReadOnlyAccess leaves open."
+    error_message = "Code from a pull request must not read a secret, a log or the list of people, by any of the ways ReadOnlyAccess leaves open."
   }
 
   assert {
@@ -123,8 +124,8 @@ run "the_apply_role_cannot_become_an_administrator" {
     condition = alltrue([
       for statement in local.ci_apply_policy.Statement :
       toset(statement.Action) == toset([
-        "acm:*", "application-autoscaling:*", "cloudfront:*", "cloudwatch:*", "ec2:*", "ecr:*", "ecs:*", "elasticache:*",
-        "elasticloadbalancing:*", "kms:*", "logs:*", "rds:*", "route53:*", "route53resolver:*", "secretsmanager:*",
+        "acm:*", "application-autoscaling:*", "cloudfront:*", "cloudwatch:*", "cognito-idp:*", "ec2:*", "ecr:*", "ecs:*",
+        "elasticache:*", "elasticloadbalancing:*", "kms:*", "logs:*", "rds:*", "route53:*", "route53resolver:*", "secretsmanager:*",
         "servicediscovery:*", "sns:*", "wafv2:*",
       ]) && statement.Condition == { StringEquals = { "aws:RequestedRegion" = ["eu-north-1", "us-east-1"] } }
       if statement.Sid == "ServicesOfPlatformAndService"
@@ -219,9 +220,9 @@ run "the_boundary_has_no_iam_and_no_wildcard" {
   assert {
     condition = alltrue([
       for action in flatten(local.boundary_policy.Statement[*].Action) :
-      contains(["ecr", "secretsmanager", "logs", "kms"], split(":", action)[0]) && !endswith(action, ":*")
+      contains(["ecr", "secretsmanager", "logs", "kms", "cognito-idp"], split(":", action)[0]) && !endswith(action, ":*")
     ])
-    error_message = "A role of this stack never needs more than images, secrets, logs and keys."
+    error_message = "A role of this stack never needs more than images, secrets, logs, keys and people."
   }
 
   assert {
@@ -233,8 +234,21 @@ run "the_boundary_has_no_iam_and_no_wildcard" {
       ]
       WriteLogs                    = ["arn:aws:logs:eu-north-1:111122223333:log-group:/triage/*"]
       KeysOnlyThroughThoseServices = ["arn:aws:kms:eu-north-1:111122223333:key/*"]
+      PeopleOfThisStack            = ["arn:aws:cognito-idp:eu-north-1:111122223333:userpool/*"]
     }
     error_message = "What a role of this stack may reach at most changed."
+  }
+
+  # Written out: the two task roles of infra/service together. ListUsers and AdminGetUser are not among them.
+  assert {
+    condition = toset(one([for statement in local.boundary_policy.Statement : statement.Action if statement.Sid == "PeopleOfThisStack"])) == toset([
+      "cognito-idp:AdminInitiateAuth", "cognito-idp:AdminRespondToAuthChallenge", "cognito-idp:AdminUserGlobalSignOut",
+      "cognito-idp:AdminRevokeUserSession", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminCreateUser",
+      "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminListGroupsForUser",
+      "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:ListUsersInGroup",
+      "cognito-idp:CreateGroup", "cognito-idp:SetUserPoolSessionConfiguration",
+    ])
+    error_message = "The list of calls to Cognito that a role of this stack may ever make changed."
   }
 
   assert {

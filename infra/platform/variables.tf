@@ -42,18 +42,19 @@ variable "log_retention_days" {
   default     = 365
 }
 
-variable "basic_auth_user" {
-  description = "User name of the one shared sign-in; the password is generated."
-  type        = string
-  default     = "analyst"
+variable "cognito_endpoint_allows_anonymous" {
+  description = "Set to true only if the api logs jwks_unavailable: it fetches the pool's public keys without credentials, and AWS doesn't say whether the endpoint's policy stops such a request."
+  type        = bool
+  default     = false
 }
 
 variable "secret_versions" {
-  description = "Raise a number to generate that password again: Terraform can't compare write-only values. After cache or basic_auth deploy the api again; after db_app run migrate first."
+  description = "Raise a number to generate that password again: Terraform can't compare write-only values. After cache or cookie_key deploy the api again; after db_app run migrate first; after first_admin run first-admin for the new organisation."
   type = object({
-    db_app     = optional(number, 1)
-    cache      = optional(number, 1)
-    basic_auth = optional(number, 1)
+    db_app      = optional(number, 1)
+    cache       = optional(number, 1)
+    first_admin = optional(number, 1)
+    cookie_key  = optional(number, 1)
   })
   default = {}
 }

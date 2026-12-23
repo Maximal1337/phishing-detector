@@ -1,5 +1,6 @@
-# One execution role per task. ECS uses it to pull the image, read the secrets and write the logs; the containers
-# themselves get no AWS credentials, because no task has a task role.
+# One execution role per task: ECS uses it to pull the image, read the secrets and write the logs. And two task roles,
+# whose credentials the containers themselves get: the api and first-admin may make named calls to one user pool. The
+# detector and migrate get no AWS credentials.
 
 locals {
   ecs_trust_policy = {
@@ -71,4 +72,59 @@ resource "aws_iam_role_policy" "execution" {
   name   = "start-the-task"
   role   = aws_iam_role.execution[each.key].id
   policy = jsonencode(local.execution_policies[each.key])
+}
+
+locals {
+  # IAM can't tell one organisation from another inside a pool; the api's code keeps them apart. Not granted: anything
+  # that reads the whole pool (ListUsers) or changes it, and reading one person (AdminGetUser).
+  task_policies = {
+    for name, actions in {
+      api = [
+        "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser",
+        "cognito-idp:AdminEnableUser", "cognito-idp:AdminInitiateAuth", "cognito-idp:AdminListGroupsForUser",
+        "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminRespondToAuthChallenge",
+        "cognito-idp:AdminRevokeUserSession", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminUserGlobalSignOut",
+        "cognito-idp:ListUsersInGroup",
+      ]
+      first-admin = [
+        "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminCreateUser", "cognito-idp:AdminListGroupsForUser",
+        "cognito-idp:CreateGroup", "cognito-idp:SetUserPoolSessionConfiguration",
+      ]
+      } : name => {
+      Version = "2012-10-17"
+      Statement = [{
+        Sid       = "PeopleOfOurPool"
+        Effect    = "Allow"
+        Action    = actions
+        Resource  = [local.platform.cognito.user_pool_arn]
+        Condition = { StringEquals = { "aws:SourceVpce" = [local.platform.endpoint_ids["cognito-idp"]] } }
+      }]
+    }
+  }
+
+  task_trust_policy = {
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "ecs-tasks.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+      Condition = { StringEquals = { "aws:SourceAccount" = local.account_id } }
+    }]
+  }
+}
+
+resource "aws_iam_role" "task" {
+  for_each = local.task_policies
+
+  name                 = "${var.name_prefix}-${each.key}-task"
+  assume_role_policy   = jsonencode(local.task_trust_policy)
+  permissions_boundary = data.terraform_remote_state.account.outputs.permissions_boundary_arn
+}
+
+resource "aws_iam_role_policy" "task" {
+  for_each = local.task_policies
+
+  name   = "call-cognito"
+  role   = aws_iam_role.task[each.key].id
+  policy = jsonencode(each.value)
 }

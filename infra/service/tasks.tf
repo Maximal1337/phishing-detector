@@ -1,5 +1,5 @@
-# The three task definitions. What differs is in local.tasks; everything that hardens a container is written once, in
-# local.containers, and so holds for all three.
+# The four task definitions. What differs is in local.tasks; everything that hardens a container is written once, in
+# local.containers, and so holds for all four.
 
 locals {
   # The public certificates of RDS, inside the api image. The image doesn't have the file yet, and the app doesn't read
@@ -14,24 +14,32 @@ locals {
     DB_SSLROOTCERT = local.rds_ca_file
   }
 
+  cognito_environment = {
+    COGNITO_REGION       = var.region
+    COGNITO_USER_POOL_ID = local.platform.cognito.user_pool_id
+    COGNITO_CLIENT_ID    = local.platform.cognito.client_id
+    COGNITO_ISSUER       = local.platform.cognito.issuer
+    COGNITO_JWKS_URL     = local.platform.cognito.jwks_url
+  }
+
   tasks = {
     api = {
       repository = "api"
       command    = null
       port       = 8000
-      environment = merge(local.db_environment, {
+      environment = merge(local.db_environment, local.cognito_environment, {
         DB_USER      = "phishdet_app"
         DETECTOR_URL = "http://detector.${local.platform.private_zone}:8080"
       })
       secrets = {
-        DB_PASSWORD         = { name = "db_app", json_key = "" }
-        CACHE_URL           = { name = "cache_url", json_key = "" }
-        BASIC_AUTH_USER     = { name = "basic_auth", json_key = "username" }
-        BASIC_AUTH_PASSWORD = { name = "basic_auth", json_key = "password" }
+        DB_PASSWORD = { name = "db_app", json_key = "" }
+        CACHE_URL   = { name = "cache_url", json_key = "" }
+        COOKIE_KEY  = { name = "cookie_key", json_key = "" }
       }
-      # As in backend/Dockerfile: ECS ignores the image's own HEALTHCHECK. The image has no curl.
+      # As in backend/Dockerfile: ECS ignores the image's own HEALTHCHECK. The image has no curl. On half a CPU the api
+      # was healthy 28 to 67 s after its start (local runs).
       health_command = ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000 && printf 'GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"ok\"' <&3"]
-      health_start   = 40
+      health_start   = 90
     }
 
     detector = {
@@ -54,6 +62,21 @@ locals {
         DB_MIGRATION_USER     = { name = "db_owner", json_key = "username" }
         DB_MIGRATION_PASSWORD = { name = "db_owner", json_key = "password" }
         APP_DB_PASSWORD       = { name = "db_app", json_key = "" } # the job can't set this password yet
+      }
+      health_command = null
+      health_start   = null
+    }
+
+    # Run by hand, once before the first sign-in and once per new organisation (the first_admin command in outputs.tf).
+    # The organisation and its admin are given with that command: a name written here could be locked by anybody who
+    # reads this repository.
+    first-admin = {
+      repository  = "api"
+      command     = ["--spring.profiles.active=first-admin"]
+      port        = null
+      environment = local.cognito_environment
+      secrets = {
+        ORG_ADMIN_PASSWORD = { name = "first_admin", json_key = "" }
       }
       health_command = null
       health_start   = null
@@ -113,9 +136,10 @@ resource "aws_ecs_task_definition" "main" {
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
   execution_role_arn       = aws_iam_role.execution[each.key].arn
+  task_role_arn            = contains(keys(local.task_policies), each.key) ? aws_iam_role.task[each.key].arn : null
   container_definitions    = jsonencode([local.containers[each.key]])
 
-  # Not measured: a guess to start from, the same for all three.
+  # A guess to start from, the same for all four.
   cpu    = 512
   memory = 1024
 

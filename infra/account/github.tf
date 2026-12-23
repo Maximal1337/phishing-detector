@@ -56,10 +56,11 @@ locals {
         Resource = ["*"]
       },
       {
-        Sid    = "NoSecretsAndNoLogContents"
+        Sid    = "NoSecretsNoLogsNoPeople"
         Effect = "Deny"
         Action = [
           "cloudtrail:LookupEvents",
+          "cognito-idp:AdminGet*", "cognito-idp:AdminList*", "cognito-idp:ListUsers", "cognito-idp:ListUsersInGroup",
           "secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue",
           "logs:FilterLogEvents", "logs:GetLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartLiveTail",
           "logs:StartQuery", "rds:DownloadCompleteDBLogFile", "rds:DownloadDBLogFilePortion", "ssm:GetParameter*",
@@ -85,8 +86,8 @@ locals {
         Sid    = "ServicesOfPlatformAndService"
         Effect = "Allow"
         Action = [
-          "acm:*", "application-autoscaling:*", "cloudfront:*", "cloudwatch:*", "ec2:*", "ecr:*", "ecs:*", "elasticache:*",
-          "elasticloadbalancing:*", "kms:*", "logs:*", "rds:*", "route53:*", "route53resolver:*", "secretsmanager:*",
+          "acm:*", "application-autoscaling:*", "cloudfront:*", "cloudwatch:*", "cognito-idp:*", "ec2:*", "ecr:*", "ecs:*",
+          "elasticache:*", "elasticloadbalancing:*", "kms:*", "logs:*", "rds:*", "route53:*", "route53resolver:*", "secretsmanager:*",
           "servicediscovery:*", "sns:*", "wafv2:*",
         ]
         Resource  = ["*"]

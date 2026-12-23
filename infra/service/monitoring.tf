@@ -11,11 +11,14 @@ locals {
     ScanErrors    = ["detector_unavailable", "analysis_failed", "sha_mismatch", "unhandled_error"]
     HistoryErrors = ["history_read_failed", "history_write_failed"]
     CacheErrors   = ["cache_failed", "cache_decode_failed"]
+
+    SignInServiceErrors = ["idp_unavailable", "jwks_unavailable", "session_tracking_off"]
   }
 
   log_patterns = merge(
     { for metric, events in local.log_metrics : metric => "{ ${join(" || ", [for event in events : "($.event = \"${event}\")"])} }" },
-    { SignInFailures = "{ ($.event = \"request\") && ($.status = 401) }" },
+    # Only the sign-in itself: every open page of a person whose 8 hours are over gets a 401 too.
+    { SignInFailures = "{ ($.event = \"request\") && ($.method = \"POST\") && ($.path = \"/api/session\") && ($.status = 401) }" },
   )
 
   # Whatever an alarm doesn't set: at or above the threshold once, and no data is fine.
@@ -57,11 +60,17 @@ locals {
       namespace   = local.metrics_namespace, metric = "CacheErrors", dimensions = {}
       statistic   = "Sum", period = 300, threshold = 5
     }
-    # A browser's first request always gets a 401, so a few are normal.
+    # People mistype, so a few are normal.
     sign_in_failures = {
-      description = "Many requests without the right password."
+      description = "Many sign-ins with a wrong name or password."
       namespace   = local.metrics_namespace, metric = "SignInFailures", dimensions = {}
       statistic   = "Sum", period = 300, threshold = 50
+    }
+    # Whoever is signed in keeps working for up to 5 minutes, so nothing else shows it at first. The number is a guess.
+    sign_in_service_errors = {
+      description = "Nobody can sign in: Cognito or its public keys can't be reached, or session tracking is off (run first-admin without a name)."
+      namespace   = local.metrics_namespace, metric = "SignInServiceErrors", dimensions = {}
+      statistic   = "Sum", period = 300, threshold = 3
     }
     # Ten minutes, so that a maintenance job or one slow query doesn't ring.
     db_cpu = {
