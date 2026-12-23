@@ -50,7 +50,8 @@ public class FakeSignIn {
     @Bean
     @Primary
     Cognito cognitoWithItsOwnTime(FakeCognito fake) {
-        return new Cognito(fake, "eu-north-1_Test", TokenMint.CLIENT, Duration.ofSeconds(2),
+        // The limit is CognitoTest's: here a test may hold a call while it looks at the others.
+        return new Cognito(fake, "eu-north-1_Test", TokenMint.CLIENT, Duration.ofSeconds(30),
                 () -> TIME_STANDS_STILL.get() ? NANOS.get() : NANOS.addAndGet(1_000_000_000L));
     }
 

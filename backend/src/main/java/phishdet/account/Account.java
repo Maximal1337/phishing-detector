@@ -14,13 +14,13 @@ public record Account(String sub, String org, String login, Role role) {
         return login + "@" + org;
     }
 
-    /** The "user" object of the API's answers. */
+    /** The "user" object of the API's answers; its role is null only for a person with two role groups (People). */
     Map<String, Object> json() {
         var user = new LinkedHashMap<String, Object>();
         user.put("id", sub);
         user.put("login", login);
         user.put("organisation", org);
-        user.put("role", role.word());
+        user.put("role", role == null ? null : role.word());
         return user;
     }
 }

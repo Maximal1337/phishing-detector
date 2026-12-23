@@ -19,7 +19,7 @@ public class SpaController {
 
     private static final ClassPathResource INDEX = new ClassPathResource("static/index.html");
 
-    @GetMapping({"/", "/history", "/dashboard", "/password"})
+    @GetMapping({"/", "/history", "/dashboard", "/password", "/accounts"})
     public ResponseEntity<?> index() throws IOException {
         if (!INDEX.exists()) { // a build without the UI (the unit tests)
             return ResponseEntity.status(HttpStatus.NOT_FOUND).contentType(MediaType.APPLICATION_JSON)

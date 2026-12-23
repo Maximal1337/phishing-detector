@@ -73,6 +73,15 @@ public final class JsonBody {
                 .or(() -> { throw wrong(); });
     }
 
+    /** true or false, or nothing when it is left out; any other type is wrong. */
+    public Optional<Boolean> flagIfGiven(String name) {
+        if (!fields.has(name)) {
+            return Optional.empty();
+        }
+        return Optional.of(fields.get(name)).filter(JsonNode::isBoolean).map(JsonNode::booleanValue)
+                .or(() -> { throw wrong(); });
+    }
+
     private static Unusable wrong() {
         return new Unusable(HttpStatus.BAD_REQUEST, "bad request");
     }
