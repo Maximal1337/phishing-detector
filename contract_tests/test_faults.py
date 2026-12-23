@@ -50,7 +50,6 @@ _ids = iter(range(10_000))
 
 STALE = 31  # seconds after a sign-in at which its access token must be refreshed (ACCESS_TOKEN_MAX_AGE, compose.test.yml)
 UNAVAILABLE = {"error": "the sign-in service is unavailable, try again in a minute"}
-ANSWERED = "graceful-answered"  # graceful_stop writes it into RESULTS on its first answer; scripts/contract.sh waits for it
 
 
 def only(name):
@@ -363,44 +362,49 @@ def test_a_slow_input_is_cut_off_while_other_scans_keep_answering():
 
 @only("graceful_stop")
 def test_scans_in_flight_while_the_api_stops_all_complete():
-    """scripts/contract.sh stops the API (SIGTERM) 2 s after the first scan is answered (it waits for the file
-    ANSWERED, so a runner that starts slowly still sends before the stop), then runs check_graceful.py on the API's and
+    """scripts/contract.sh stops the API (SIGTERM) 2 s after the first scan is answered (it waits for the line this test
+    prints, so a runner that starts slowly still sends before the stop), then runs check_graceful.py on the API's and
     the detector's logs. Every request carries its own X-Request-Id, which the API forwards to the detector.
     A request that reached the API (its request line, or the detector's line for its analysis) was in flight: its
     client must have its answer. A request that failed and left no line in either log didn't reach the app (a
     connection the kernel had queued when the listener closed, or one refused outright), so it doesn't count."""
-    # Until 2 s after the first refusal, however long the stop takes to come; at most while the token stays fresh.
-    lock, completed, failed, refused, end = threading.Lock(), [], [], [], time.time() + STALE - 5
+    lock, completed, failed, refused = threading.Lock(), [], [], []
     raw = (SAMPLES / "legit_receipt.eml").read_bytes()
     cookie = sign_in(OLGA).header()
+    # While the token stays fresh; once a scan has been answered, only until connections have been refused for 2 s without
+    # a break: the API is gone. A refusal before the first answer, or a single one, ends nothing.
+    end, refused_since = time.time() + STALE - 5, None
 
     def worker(n: int):
-        nonlocal end
+        nonlocal refused_since
         from conftest import multipart
 
         sent = 0
-        while time.time() < end:
+        while time.time() < end and not (completed and time.time() - (refused_since or time.time()) > 2):
             request_id = f"gs-{n}-{sent}"
             sent += 1
             body, content_type = multipart([("email", raw, "mail.eml")])
-            connection = http.client.HTTPConnection(TARGET.hostname, TARGET.port or 80, timeout=30)
+            # 2 s to connect: once the API's container is gone, nothing refuses a connection any more, it just hangs.
+            connection = http.client.HTTPConnection(TARGET.hostname, TARGET.port or 80, timeout=2)
             try:
                 connection.connect()
-            except OSError:
+            except OSError as exc:
                 with lock:
-                    if not refused:
-                        end = min(end, time.time() + 2)
-                    refused.append(request_id)
+                    refused.append((request_id, type(exc).__name__))
+                    refused_since = refused_since or time.time()
                 time.sleep(0.2)
                 continue
+            refused_since = None
+            connection.sock.settimeout(30)
             try:
                 connection.request("POST", "/api/scan", body,
                                    {"Content-Type": content_type, "Cookie": cookie, "X-Request-Id": request_id})  # fmt: skip
-                status = connection.getresponse().status
+                answer = connection.getresponse()
+                status, why = answer.status, _status_and_error(answer)
                 with lock:
-                    (completed if status == 200 else failed).append((request_id, str(status)))
+                    (completed if status == 200 else failed).append((request_id, why))
                     if status == 200 and len(completed) == 1:
-                        (RESULTS / ANSWERED).touch()
+                        print("\ngraceful stop: the first scan is answered", flush=True)
             except (OSError, http.client.HTTPException) as exc:
                 with lock:
                     failed.append((request_id, type(exc).__name__))
@@ -413,6 +417,23 @@ def test_scans_in_flight_while_the_api_stops_all_complete():
     for t in threads:
         t.join()
     (RESULTS / "graceful.json").write_text(json.dumps({"completed": [r for r, _ in completed], "failed": failed}), encoding="utf-8")
-    print(f"graceful stop: {len(completed)} completed, {len(failed)} failed, {len(refused)} refused after the stop "
-          f"(check_graceful.py compares the failed ones with the API's and the detector's logs)")  # fmt: skip
-    assert completed and refused
+    counts = f"{len(completed)} completed, {len(failed)} failed {_reasons(failed)}, {len(refused)} refused {_reasons(refused)}"
+    print(f"graceful stop: {counts} (check_graceful.py compares the failed ones with the API's and the detector's logs)")
+    stopped = refused_since is not None  # nothing has connected since: the clients were still scanning when the API stopped
+    problem = "no scan was answered" if not completed else "the API was not stopped in time" if not stopped else None
+    if problem:  # conftest.py shows where a test failed, never its message
+        print(f"\n::error title=graceful stop::{problem}: {counts}")
+    assert problem is None, f"{problem}: {counts}"
+
+
+def _status_and_error(answer: http.client.HTTPResponse) -> str:
+    """An answer in a few words: "200", or the status and the API's own error text. Nothing else of the body."""
+    body = answer.read()
+    try:
+        return str(answer.status) if answer.status == 200 else f"{answer.status} {json.loads(body)['error']}"
+    except (ValueError, KeyError, TypeError):  # not one of the API's own answers
+        return str(answer.status)
+
+
+def _reasons(requests: list[tuple[str, str]]) -> dict[str, int]:
+    return dict(Counter(why for _, why in requests))

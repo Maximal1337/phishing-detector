@@ -8,7 +8,8 @@ evidence that it had reached the API.
 - a request that failed on the client but appears in either log had reached the API: it was lost (the check fails);
 - a request that failed on the client and appears in neither log didn't reach the app: counted, not a failure;
 - every answer the client got must have been logged by the API, and its analysis by the detector (every 200 scan
-  calls the detector's /verdict): without that evidence the check above would prove nothing.
+  calls the detector's /verdict): without that evidence the check above would prove nothing;
+- when the client got no answer at all, the check fails and says what the API logged about its requests.
 
     { docker compose ... logs --no-log-prefix api; docker compose ... logs --no-log-prefix detector; } \
         | docker compose ... run -T runner python contract_tests/check_graceful.py
@@ -24,8 +25,9 @@ from pathlib import Path
 
 
 def main() -> int:
-    record = json.loads((Path(os.environ.get("RESULTS_DIR", "/results")) / "graceful.json").read_text(encoding="utf-8"))
-    api, detector = {}, set()
+    file = Path(os.environ.get("RESULTS_DIR", "/results")) / "graceful.json"
+    record = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {"completed": [], "failed": []}
+    api, detector, troubles = {}, set(), Counter()
     for line in sys.stdin:
         try:
             event = json.loads(line)
@@ -37,6 +39,8 @@ def main() -> int:
             api[event["request_id"]] = event.get("status")
         elif event.get("event") == "detector_request":
             detector.add(event["request_id"])
+        else:  # detector_unavailable and the like: the reason is a word, the error a class name
+            troubles[" ".join(str(event[key]) for key in ("event", "reason", "error") if event.get(key))] += 1
     completed = set(record["completed"])
     failed = {request_id: error for request_id, error in record["failed"]}
     lost = sorted(r for r in failed if r in api or r in detector)
@@ -46,6 +50,10 @@ def main() -> int:
     print(f"graceful stop: the API logged {len(api)} of the phase's requests, the detector {len(detector)}; "
           f"{len(completed)} answered, {len(failed)} failed on the client {by_error}, of which {len(lost)} had "
           f"reached the API (lost in flight)")  # fmt: skip
+    if not completed:  # on GitHub's page of the run, where the log itself can't be read without signing in
+        print(f"\n::error title=check_graceful.py::no scan was answered; the API logged {len(api)} of them "
+              f"{dict(Counter(api.values()))} and {dict(troubles.most_common(5))}")  # fmt: skip
+        return 1
     if lost:
         print(f"  lost in flight: {[(r, failed[r]) for r in lost[:10]]}")
     if unlogged_answers:

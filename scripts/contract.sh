@@ -116,15 +116,6 @@ cmd_pytest() {
     "${COMPOSE[@]}" run --rm -T runner python -m pytest -q -rs -p no:cacheprovider
 }
 
-# Waits until a phase running in the background has written this file into the results volume, at most $2 s. One
-# container for the whole wait: starting one for each look takes seconds on a busy machine.
-wait_for_result() {
-    if ! "${COMPOSE[@]}" run --rm -T runner timeout "$2" sh -c 'until [ -e "$1" ]; do sleep 0.2; done' wait "/results/$1"; then
-        echo "no /results/$1 after $2 s" >&2
-        return 1
-    fi
-}
-
 # Waits until a container started with "compose run -d" is healthy (its image's HEALTHCHECK), at most 60 s.
 wait_healthy() {
     for _ in $(seq 60); do
@@ -251,17 +242,27 @@ cmd_java() {
     # The API stops (SIGTERM, graceful) while the phase keeps 8 clients scanning; it starts again afterwards. The
     # detector's log shows which of the requests that failed on the client had reached the API (check_graceful.py).
     # The stop waits for the phase's first answer, however long the runner takes to start, and 2 s more, so every
-    # client is in the middle of a scan.
-    runner -e FAULT=graceful_stop contract_tests/test_faults.py -s &
-    local load=$!
-    wait_for_result graceful-answered 60
-    sleep 2
-    "${COMPOSE[@]}" stop api >/dev/null
-    wait "$load"
+    # client is in the middle of a scan. Without an answer nothing is stopped, and check_graceful.py says why it failed.
+    local load output phase=0
+    output=$(mktemp)
+    runner -e FAULT=graceful_stop contract_tests/test_faults.py -s >"$output" &
+    load=$!
+    while kill -0 "$load" 2>/dev/null; do  # while the phase runs; -x because a failure prints the test's source too
+        if grep -qx "graceful stop: the first scan is answered" "$output"; then
+            sleep 2
+            "${COMPOSE[@]}" stop api >/dev/null
+            break
+        fi
+        sleep 0.2
+    done
+    wait "$load" || phase=$?
+    cat "$output"
+    rm -f "$output"
     {
         "${COMPOSE[@]}" logs --no-color --no-log-prefix api
         "${COMPOSE[@]}" logs --no-color --no-log-prefix detector
     } | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_graceful.py
+    (( phase == 0 ))  # the phase's own result, after its logs have been read
     "${COMPOSE[@]}" up -d --wait api >/dev/null
 
     say "an unroutable database host (10.0.0.5) is never written to a log line"
