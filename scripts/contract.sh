@@ -85,6 +85,10 @@ as_olga() {
         as_olga "$@"
 }
 
+detector_memory() {  # $1: the running container's limit, without swap
+    docker update --memory "$1" --memory-swap "$1" "$("${COMPOSE[@]}" ps --quiet detector)" >/dev/null
+}
+
 # A container's start time, state and restart count: the same before and after a phase means it never stopped.
 started_at() {  # $1: service
     docker inspect --format '{{.State.StartedAt}} {{.State.Running}} {{.RestartCount}}' \
@@ -237,7 +241,11 @@ cmd_java() {
     "${COMPOSE[@]}" unpause cognito db-java >/dev/null
     runner -e FAULT=sign_in_flood contract_tests/test_faults.py -s
     local since=$(( $(date -u +%s) - 2 ))  # 2 s for clock skew; the detector's earlier lines don't count
+    # Its header takes memory as fast as the processor works (up to 233 MiB in 10 s measured), and the phase is about
+    # gunicorn's 10 s, not about the memory: the detector has twice its 256 MiB for as long as it lasts.
+    detector_memory 512m
     runner -e FAULT=slow_input contract_tests/test_faults.py -s
+    detector_memory 256m
     # The detector's part: gunicorn's WORKER TIMEOUT line, the kill at 10 s, written during this phase.
     SINCE=$since check_events slow_input api detector
     # The API stops (SIGTERM, graceful) while the phase keeps 8 clients scanning; it starts again afterwards. The

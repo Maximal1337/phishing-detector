@@ -202,10 +202,8 @@ services:
       context: .
       dockerfile: detector_service/Dockerfile
     image: phishdet-test-detector
-    # Twice docker-compose.yml's: the slow header of test_faults.py takes memory as fast as the processor works (up to
-    # 233 MiB in 10 s measured), and that test is about gunicorn's 10 s, not about the memory.
-    mem_limit: 512m
-    memswap_limit: 512m  # no swap: see docker-compose.yml
+    mem_limit: 256m  # as in docker-compose.yml; scripts/contract.sh gives it more for one phase
+    memswap_limit: 256m
     environment:
       DETECTOR_WORKERS: "4"
 

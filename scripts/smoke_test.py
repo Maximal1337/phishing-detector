@@ -1,14 +1,12 @@
 """Smoke test of a running API: health, signing in, every sample, the cache, the history and signing out.
 
     python scripts/smoke_test.py http://127.0.0.1:8000
-    python scripts/smoke_test.py http://127.0.0.1:8000 --watch 900
 
 It signs in as PHISHDET_NAME with PHISHDET_PASSWORD, both from the environment, and never prints them. Type the password
 with `read -rs`, so it stays out of the shell history: `read -rs PHISHDET_PASSWORD && export PHISHDET_PASSWORD`. The
 person must have chosen an own password already, on the sign-in page.
 
-Prints one line per check and exits 1 if any check fails. --watch SECONDS instead signs in once, keeps scanning one
-sample every 2 seconds during a rollout, and reports every non-200 answer and every change of the version that answers.
+Prints one line per check and exits 1 if any check fails.
 """
 
 from __future__ import annotations
@@ -17,7 +15,6 @@ import argparse
 import json
 import os
 import sys
-import time
 import urllib.error
 import urllib.request
 import uuid
@@ -87,12 +84,9 @@ def refuse_temporary_password(answer: bytes) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("url", help="the API, e.g. http://127.0.0.1:8000")
-    parser.add_argument("--watch", type=int, metavar="SECONDS", help="watch a rollout instead of the one-off checks")
     args = parser.parse_args(argv)
     base = args.url.rstrip("/")
     who = credentials()
-    if args.watch:
-        return watch(base, who, args.watch)
 
     status, body = request(f"{base}/healthz")
     check("/healthz -> 200, nothing but the status", status == 200 and json.loads(body) == {"status": "ok"})
@@ -136,37 +130,6 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"{failures} failed")
     return 1 if failures else 0
-
-
-def watch(base: str, who: bytes, seconds: int) -> int:
-    cookies: dict[str, str] = {}
-    status, body = request(f"{base}/api/session", cookies, who, JSON)
-    if status != 200:
-        sys.exit(f"the sign-in answered {status}")
-    refuse_temporary_password(body)
-    sample = SAMPLES / "phishing_spoofed_bank.eml"
-    started, requests, errors = time.time(), 0, 0
-    versions: dict[str, int] = {}
-    last = None
-    while time.time() < started + seconds:
-        status, body = request(f"{base}/api/version", cookies)
-        version = json.loads(body).get("version") if status == 200 else None
-        scan_status, _ = request(f"{base}/api/scan", cookies, *multipart(sample.name, sample.read_bytes()))
-        requests += 2
-        stamp = f"{time.strftime('%H:%M:%S', time.gmtime())}Z {time.time() - started:4.0f}s"
-        for what, code in (("version", status), ("scan", scan_status)):
-            if code != 200:
-                errors += 1
-                print(f"{stamp}  {what} -> {code}")
-        if version:
-            versions[version] = versions.get(version, 0) + 1
-            if version != last:
-                print(f"{stamp}  answering: {version}")
-                last = version
-        time.sleep(2)
-    request(f"{base}/api/session", cookies, method="DELETE")
-    print(f"{requests} requests, {errors} not 200; answers per version: {versions}")
-    return 1 if errors else 0
 
 
 if __name__ == "__main__":
