@@ -16,6 +16,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -82,11 +83,13 @@ def never_logged(*texts: str) -> None:
 
 
 def pytest_terminal_summary(terminalreporter):
-    """Where each failed test stopped, as an error that GitHub shows on the run's page. The line only: a message can hold a
-    cookie."""
+    """Where each failed test stopped, as an error that GitHub shows on the run's page: the place and the error's class. Not
+    its message, which can hold a cookie."""
     for report in terminalreporter.stats.get("failed", []) + terminalreporter.stats.get("error", []):
         crash = getattr(report.longrepr, "reprcrash", None)
-        print(f"\n::error title={report.nodeid}::failed at line {crash.lineno if crash else '?'}")
+        error = re.match(r"\w+(?=:)", crash.message) if crash else None
+        print(f"\n::error title={report.nodeid}::{error[0] if error else 'failed'} at "
+              f"{f'{Path(crash.path).name} line {crash.lineno}' if crash else '?'}")
 
 
 def password_of(name: str) -> str:

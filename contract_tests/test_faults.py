@@ -131,6 +131,7 @@ def test_signing_in_and_staying_signed_in_need_no_database():
     time.sleep(STALE)
     refreshed = request("GET", "/api/session", browser=browser)
     assert refreshed.status == 200 and [text.partition("=")[0] for text in refreshed.set_cookies] == [ACCESS]
+    assert request("GET", "/api/users", browser=browser).status == 200
     keep("db", browser)
 
 
@@ -317,6 +318,8 @@ def test_a_flood_of_sign_ins_stops_nobody_who_is_signed_in():
         while time.time() < end:
             name = f"nobody-{RUN}-{n}@acme"  # nobody's: the real Cognito would lock a real one
             statuses[post_json("/api/session", {"name": name, "password": f"guess {n}"}, None, patient=False).status] += 1
+            # At most 400 a second. Each takes a client port for a minute, and a fast machine ran out of its 28,000.
+            time.sleep(0.05)
         return statuses
 
     with Health(), ThreadPoolExecutor(20) as pool:
