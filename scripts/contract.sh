@@ -32,14 +32,24 @@ down() {
     "${COMPOSE[@]}" --profile tools down -v --timeout 10 >/dev/null 2>&1 || true
 }
 
+# Every container of the run on one line: a service that died explains what the tests only see as a 503. Its state only,
+# never its settings: they hold passwords.
+container_states() {
+    "${COMPOSE[@]}" --profile tools ps --all --quiet | xargs -r docker inspect --format \
+        '{{.Name}} {{.State.Status}}, exit {{.State.ExitCode}}, OOMKilled {{.State.OOMKilled}}, restarts {{.RestartCount}};' \
+        | sed 's#^/phishdet-test-##' | tr '\n' ' '
+}
+
 # The EXIT trap: on a failure, and with CONTRACT_LOGS_ON_FAILURE=1 (CI), the services' last log lines first (the apps'
-# JSON lines, and PostgreSQL's and Valkey's plain-text output), then where the script stopped, as an error that GitHub
-# shows on the run's page: the step, the line that called the failing function, and the command as written here (its
-# variables' names, not their values). Then the stacks are removed either way.
+# JSON lines, and PostgreSQL's and Valkey's plain-text output), then two errors that GitHub shows on the run's page: the
+# containers' states, and where the script stopped (the step, the line that called the failing function, and the command
+# as written here: its variables' names, not their values). Then the stacks are removed either way.
 finish() {
-    local code=$? command=$BASH_COMMAND
+    local code=$? command=$BASH_COMMAND states
     if (( code != 0 )) && [[ ${CONTRACT_LOGS_ON_FAILURE:-} == 1 ]]; then
         "${COMPOSE[@]}" --profile tools logs --no-color --tail 100 || true
+        states=$(container_states) || true
+        [[ -z $states ]] || echo "::error title=containers::$states"
         echo "::error title=contract.sh::exit $code in \"$STEP\", called at line ${BASH_LINENO[1]}: $command"
     fi
     down

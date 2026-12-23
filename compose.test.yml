@@ -202,7 +202,7 @@ services:
       context: .
       dockerfile: detector_service/Dockerfile
     image: phishdet-test-detector
-    mem_limit: 256m  # as in docker-compose.yml; scripts/contract.sh gives it more for one phase
+    mem_limit: 256m  # as in docker-compose.yml; scripts/contract.sh raises it for the slow input and what follows
     memswap_limit: 256m
     environment:
       DETECTOR_WORKERS: "4"
