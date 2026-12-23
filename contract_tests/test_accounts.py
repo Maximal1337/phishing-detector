@@ -13,6 +13,7 @@ from scenarios import shop_mail
 
 RUN = uuid.uuid4().hex[:8]
 SOMEBODY = str(uuid.uuid4())
+TAKEN = "this name is taken; if you have just added this person, reset their password"
 
 
 @pytest.fixture(scope="module")
@@ -74,7 +75,7 @@ def test_both_organisations_may_have_the_same_login(browsers):
         assert user == {"id": user["id"], "login": login, "organisation": organisation, "role": "employee"}
         assert people(browsers[admin])[login]["must_change_password"] is True
         again = post_json("/api/users", {"login": login, "role": "admin"}, browsers[admin])
-        assert (again.status, again.json()) == (409, {"error": "this name is taken"})
+        assert (again.status, again.json()) == (409, {"error": TAKEN})
     assert made["acme"]["id"] != made["globex"]["id"]
 
 

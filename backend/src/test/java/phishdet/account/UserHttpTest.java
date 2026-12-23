@@ -3,6 +3,7 @@ package phishdet.account;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -216,17 +217,16 @@ class UserHttpTest {
 
     @Test
     void aTakenNameIsRefusedAndABrokenCreateIsFinishedByTheNextOne() {
-        assertError(create("login", "ben", "role", "admin"), 409, "this name is taken");
+        assertError(create("login", "ben", "role", "admin"), 409, "this name is taken; if you have just added this person,"
+                + " reset their password");
         assertThat(pool.groupsOf("ben@acme")).containsExactly("acme:employee");
         assertThat(ben.temporary).as("their password stays").isFalse();
 
-        cognito.on("AdminAddUserToGroup", ApiCallTimeoutException.create(2_000));
-        assertError(create("login", "eva", "role", "employee"), 503, UNAVAILABLE);
+        for (int i = 0; i < 60; i++) { // so the one who is added is on the second page of the group's members
+            pool.add("p%02d@acme".formatted(i), Role.EMPLOYEE);
+        }
+        breakTheCreateOf("eva", "employee");
         assertThat(logins(list())).doesNotContain("eva");
-        cognito.on("AdminAddUserToGroup", request -> {
-            pool.groups.get("acme:employee").add(((AdminAddUserToGroupRequest) request).username());
-            return AdminAddUserToGroupResponse.builder().build();
-        });
         var eva = pool.people.get("eva@acme");
         var first = eva.password;
         var again = create("login", "eva", "role", "employee");
@@ -234,6 +234,33 @@ class UserHttpTest {
         assertThat(eva.password).isNotEqualTo(first).isEqualTo(again.json().get("temporary_password").stringValue());
         assertThat(again.json().get("user").get("id").stringValue()).isEqualTo(eva.sub);
         assertThat(eva.temporary).isTrue();
+        assertThat(line(again)).containsEntry("target_user_sub", eva.sub).containsEntry("role", "employee");
+    }
+
+    /** Cognito doesn't answer when the new person should get the role. */
+    private void breakTheCreateOf(String login, String role) {
+        cognito.on("AdminAddUserToGroup", ApiCallTimeoutException.create(2_000));
+        var broken = create("login", login, "role", role);
+        assertError(broken, 503, UNAVAILABLE);
+        assertThat(line(broken)).as("who was made, and as what").containsEntry("role", role)
+                .containsEntry("target_user_sub", pool.people.get(login + "@acme").sub);
+        cognito.on("AdminAddUserToGroup", request -> {
+            var asked = (AdminAddUserToGroupRequest) request;
+            pool.groups.computeIfAbsent(asked.groupName(), name -> new ArrayList<>()).add(asked.username());
+            return AdminAddUserToGroupResponse.builder().build();
+        });
+    }
+
+    /** Only this answer holds the password, so what is only nice to know doesn't take it away. */
+    @Test
+    void aFinishedCreateGivesThePasswordAlsoWithoutTheId() {
+        breakTheCreateOf("eva", "admin");
+        cognito.on("ListUsersInGroup", ApiCallTimeoutException.create(2_000));
+        var again = create("login", "eva", "role", "admin");
+        assertThat(again.status()).as(again.text()).isEqualTo(201);
+        assertThat(again.json().get("temporary_password").stringValue()).isEqualTo(pool.people.get("eva@acme").password);
+        assertThat(again.json().get("user").get("id").isNull()).isTrue();
+        assertThat(line(again)).containsEntry("role", "admin").containsEntry("target_user_sub", null);
     }
 
     @Test
@@ -284,6 +311,10 @@ class UserHttpTest {
         assertThat(change(ben, "role", "analyst").status()).isEqualTo(200);
         assertThat(pool.groupsOf("ben@acme")).containsExactly("acme:analyst");
         assertThat(changes()).containsExactly("AdminRemoveUserFromGroup", "AdminUserGlobalSignOut");
+
+        pool.groups.get("acme:employee").add("ben@acme");
+        assertThat(change(ben, "role", "admin").status()).isEqualTo(200);
+        assertThat(pool.groupsOf("ben@acme")).as("a third role takes both others away").containsExactly("acme:admin");
     }
 
     @Test
@@ -310,6 +341,21 @@ class UserHttpTest {
         assertThat(changes()).containsExactly("AdminSetUserPassword", "AdminUserGlobalSignOut");
         assertThat(line(response)).containsEntry("target_user_sub", ben.sub);
         assertThat(log.lines().toString()).doesNotContain(ben.password).doesNotContain("ben");
+    }
+
+    @Test
+    void aResetThatBreaksOffSaysThatTheOldPasswordMayBeGone() {
+        var unknown = "the old password may not work any more; reset it again";
+        var throttled = FakeCognito.error(TooManyRequestsException.builder(), "x", TooManyRequestsException.class);
+        cognito.on("AdminSetUserPassword", ApiCallTimeoutException.create(2_000));
+        assertError(reset(ben), 503, unknown);
+        cognito.on("AdminSetUserPassword", throttled);
+        assertError(reset(ben), 503, BUSY); // refused, so nothing has changed
+        cognito.on("AdminSetUserPassword", AdminSetUserPasswordResponse.builder().build());
+        for (var failure : List.of(ApiCallTimeoutException.create(2_000), throttled)) {
+            cognito.on("AdminUserGlobalSignOut", failure);
+            assertError(reset(ben), 503, unknown);
+        }
     }
 
     // --- whom an admin can't reach ---
@@ -365,7 +411,7 @@ class UserHttpTest {
     @Test
     void anAdminWhoHasJustBecomeAnAnalystCannotWriteAnyMore() {
         pool.groups.get("acme:admin").remove("olga@acme");
-        pool.groups.put("acme:analyst", new java.util.ArrayList<>(List.of("olga@acme")));
+        pool.groups.put("acme:analyst", new ArrayList<>(List.of("olga@acme")));
         assertThat(writes(admin)).allSatisfy(answer -> {
             assertError(answer, 403, "not allowed");
             assertThat(answer.all("Set-Cookie")).as("the token with the new role").singleElement().asString()

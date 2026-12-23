@@ -49,7 +49,7 @@ public class WebConfig implements WebMvcConfigurer {
     @Bean
     FilterRegistrationBean<RequestSizeLimitFilter> requestSizeLimitFilterRegistration() {
         var registration = registration(new RequestSizeLimitFilter(), SECURITY_ORDER + 10);
-        // The only path whose body the app reads; the filter itself skips every method but POST.
+        // Only a scan may have a large body; JsonBody keeps the account calls to 4,096 bytes itself.
         registration.addUrlPatterns("/api/scan");
         return registration;
     }

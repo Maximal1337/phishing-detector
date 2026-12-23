@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import phishdet.account.IdpException.IdpUnavailable;
 import phishdet.account.IdpException.Taken;
 import phishdet.account.People.Person;
 import phishdet.account.TokenVerifier.SignedIn;
@@ -32,7 +33,8 @@ import phishdet.web.Requests;
  * An admin's calls on the accounts of their own organisation, which comes from the token and from nowhere else (config/
  * SecurityConfig lets only admins in). Every write first asks Cognito whether the caller is still an admin, so somebody
  * who has just been removed can't use the last minutes of their token. A failure in between is a 503: the same call again
- * finishes the work. Nobody changes their own account here, so an organisation keeps its last admin.
+ * finishes the work, or, for a new person who had their role already, a reset of the password does. Nobody changes their
+ * own account here, so an organisation doesn't lose its last admin by accident.
  */
 @RestController
 @Profile("!migrate & !first-admin")
@@ -42,6 +44,8 @@ public class UserController {
     static final String BAD_LOGIN = "a login has 1 to 32 characters: a to z, 0 to 9, dot, hyphen and underscore, and starts"
             + " with a letter or a digit";
     static final String BAD_ROLE = "the role is employee, analyst or admin";
+    static final String TAKEN = "this name is taken; if you have just added this person, reset their password";
+    static final String RESET_UNKNOWN = "the old password may not work any more; reset it again";
     private static final Pattern ID = Pattern.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"); // Cognito's "sub"
 
     private final Cognito cognito;
@@ -86,15 +90,20 @@ public class UserController {
                 id = calls.createUser(username, password);
             } catch (Taken exists) {
                 if (people.has(username)) {
-                    return ApiErrors.body(HttpStatus.CONFLICT, "this name is taken");
+                    return ApiErrors.body(HttpStatus.CONFLICT, TAKEN);
                 }
                 calls.setPassword(username, password, false); // an earlier create broke off before the role: finish it
             }
+            log(request, id, "role", role.get().word()); // before the call that may break off
             calls.addToGroup(username, Names.group(admin.org(), role.get()));
             if (id == null) {
-                id = people.idOf(username, role.get());
+                try {
+                    id = people.idOf(username, role.get());
+                } catch (IdpException unknown) {
+                    // The work is done, and only this answer holds the password: better without the id than not at all.
+                }
+                log(request, id, "role", role.get().word());
             }
-            log(request, id, "role", role.get().word());
             var answer = new LinkedHashMap<String, Object>();
             answer.put("user", new Account(id, admin.org(), login, role.get()).json());
             answer.put("temporary_password", password);
@@ -150,7 +159,10 @@ public class UserController {
         calls.signOutEverywhere(username);
     }
 
-    /** Gives the person a new temporary password and ends all their sessions. */
+    /**
+     * Gives the person a new temporary password and ends all their sessions. When Cognito doesn't say that both are done, the
+     * old password may be gone and nobody knows the new one.
+     */
     @PostMapping("/api/users/{id}/password")
     ResponseEntity<?> resetPassword(@PathVariable String id, @AuthenticationPrincipal Account admin, HttpServletRequest request,
             HttpServletResponse response) throws KeysUnavailable {
@@ -158,8 +170,17 @@ public class UserController {
             var username = person.login() + "@" + admin.org();
             var password = Passwords.temporary();
             log(request, id, null, null);
-            calls.setPassword(username, password, false);
-            calls.signOutEverywhere(username);
+            boolean set = false;
+            try {
+                calls.setPassword(username, password, false);
+                set = true;
+                calls.signOutEverywhere(username);
+            } catch (IdpException failed) {
+                if (set || failed instanceof IdpUnavailable) {
+                    return ApiErrors.body(HttpStatus.SERVICE_UNAVAILABLE, RESET_UNKNOWN);
+                }
+                throw failed; // busy: nothing has changed
+            }
             return ResponseEntity.ok(Map.of("temporary_password", password));
         });
     }

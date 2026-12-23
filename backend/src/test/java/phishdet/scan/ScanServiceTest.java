@@ -308,9 +308,9 @@ class ScanServiceTest {
         cache.items.put(key, "{not json");
         assertThat(scan(service(memory(), cache), raw).path("cached").asBoolean()).isFalse();
         assertThat(log.events("cache_decode_failed")).hasSize(1);
-        cache.items.put(key, "[]"); // falsy in Python: a silent miss
+        cache.items.put(key, "[]");
         assertThat(scan(service(memory(), cache), raw).path("cached").asBoolean()).isFalse();
-        assertThat(log.events("cache_decode_failed")).hasSize(1);
+        assertThat(log.events("cache_decode_failed")).hasSize(2);
     }
 
     @Test
@@ -318,7 +318,7 @@ class ScanServiceTest {
         var cache = new DictCache();
         var raw = Emails.plain("Hello, the receipt.\n");
         var key = "static:acme:aaaaaaaaaaaa:" + ScanService.sha256Hex(raw);
-        // Passes the API's own check, but the (fake) detector can't read evidence that isn't a list: 422 bad_static.
+        // An object, so the API sends it; the (fake) detector can't read evidence that isn't a list: 422 bad_static.
         cache.items.put(key, "{\"input_type\":\"email\",\"sender_domain\":\"example.com\",\"email_sha256\":\""
                 + ScanService.sha256Hex(raw) + "\",\"findings\":[{\"id\":\"x\",\"reason\":\"r\",\"evidence\":\"text\"}],"
                 + "\"notes\":[]}");

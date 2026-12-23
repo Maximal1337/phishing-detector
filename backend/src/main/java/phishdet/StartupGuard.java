@@ -25,8 +25,8 @@ public final class StartupGuard {
     public static Optional<String> refusal(Env env, boolean firstAdmin) {
         for (var name : List.of("AUTH_SECRET_ARN", "DB_SECRET_ARN")) {
             if (env.isSet(name)) {
-                return Optional.of(name + " is set, but the Secrets Manager provider comes with the AWS track;"
-                        + " set DB_USER and DB_PASSWORD, and the COGNITO_* settings for sign-in");
+                return Optional.of(name + " is set, but the API reads no secrets by itself; set DB_USER and DB_PASSWORD,"
+                        + " and the COGNITO_* settings for sign-in");
             }
         }
         return signIn(env, firstAdmin);

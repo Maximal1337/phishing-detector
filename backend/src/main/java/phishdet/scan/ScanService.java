@@ -145,8 +145,8 @@ public final class ScanService {
     }
 
     /**
-     * A cached static part, or null on a miss. An unreadable entry is a miss with cache_decode_failed; a cache that
-     * fails is a miss with cache_failed.
+     * A cached static part, or null on a miss. An entry that isn't a JSON object is a miss with cache_decode_failed, and the
+     * detector judges what an object holds (BadStatic); a cache that fails is a miss with cache_failed.
      */
     private ObjectNode readStatic(Cache cache, String key, String requestId) {
         try {
@@ -154,11 +154,7 @@ public final class ScanService {
             if (value == null || value.isEmpty()) {
                 return null;
             }
-            JsonNode entry = JSON.readTree(value);
-            if (isFalsy(entry)) { // Python: "if data := cache.get(...)"
-                return null;
-            }
-            if (entry instanceof ObjectNode staticPart && readable(staticPart)) {
+            if (JSON.readTree(value) instanceof ObjectNode staticPart) {
                 return staticPart;
             }
             throw new CacheDecodeException("not a static analysis");
@@ -168,36 +164,6 @@ public final class ScanService {
             cacheFailed(error, requestId);
         }
         return null;
-    }
-
-    /** Python's truthiness of a parsed JSON value: null, false, 0, "", [] and {} are false. */
-    static boolean isFalsy(JsonNode node) {
-        return node.isNull() || (node.isBoolean() && !node.booleanValue())
-                || (node.isNumber() && node.asDouble() == 0.0)
-                || (node.isString() && node.stringValue().isEmpty())
-                || (node.isContainer() && node.isEmpty());
-    }
-
-    /** What StaticAnalysis.from_dict needs: the five keys, findings with id, reason and evidence, iterable notes. */
-    static boolean readable(ObjectNode staticPart) {
-        for (var key : new String[] {"input_type", "sender_domain", "email_sha256", "findings", "notes"}) {
-            if (!staticPart.has(key)) {
-                return false;
-            }
-        }
-        if (!staticPart.get("findings").isArray() || !iterable(staticPart.get("notes"))) {
-            return false;
-        }
-        for (JsonNode finding : staticPart.get("findings")) {
-            if (!finding.isObject() || !finding.has("id") || !finding.has("reason") || !iterable(finding.get("evidence"))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static boolean iterable(JsonNode node) {
-        return node != null && (node.isArray() || node.isObject() || node.isString());
     }
 
     /** The stored row: all indicators, weight-0 ones too (auth.dmarc_pass has weight 0). */
