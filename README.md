@@ -146,13 +146,30 @@ flowchart LR
   insert --> resp(["JSON result"])
 ```
 
+### When something is down
+
+`/healthz` and the pages need nothing else. Nothing on the way of a sign-in reads PostgreSQL or Valkey, so a scan goes on
+without its database, and with a sign-in that is at most 5 minutes old also without Cognito. The fault runs in
+`contract_tests/test_faults.py` check it.
+
+| Down | A scan | After 5 minutes signed in | Sign in | Sign out | History | Accounts |
+|---|---|---|---|---|---|---|
+| PostgreSQL | works, with the cautious verdict; not saved | works | works | works | 503 | works |
+| Valkey | works; every mail is analysed again | works | works | works | works | works |
+| Cognito | works | 503, the cookies stay | 503 | 503, but the cookies are cleared | works | 503 |
+| PostgreSQL and Cognito | works, cautious; not saved | 503, the cookies stay | 503 | 503, but the cookies are cleared | 503 | 503 |
+| Detector | 503 | works | works | works | works | works |
+
+An API that starts while Cognito is down has no public keys to check a sign-in with, and answers 503 to every call until it
+gets them; one that has them keeps them for up to 10 hours.
+
 ### The AWS target
 
 `infra/` describes in Terraform how the service would run on AWS: private Fargate tasks in three zones behind
-CloudFront, a web firewall and an internal load balancer; a Multi-AZ database and cache; separate roles; an audit trail;
-sign-in roles for CI, which no workflow uses yet. It is **written, and checked with scanners and mocked tests only; it
-was never applied**. [docs/aws_target.md](docs/aws_target.md) has the reasons, the order of work, the estimated cost,
-and what is left out or uncertain.
+CloudFront, a web firewall and an internal load balancer; a Multi-AZ database and cache; a Cognito user pool behind a
+private endpoint; separate roles; an audit trail; sign-in roles for CI, which no workflow uses yet. It is **written,
+and checked with scanners and mocked tests only; it was never applied**. [docs/aws_target.md](docs/aws_target.md) has
+the reasons, the order of work, the estimated cost, and what is left out or uncertain.
 
 ## Repository layout
 
@@ -163,6 +180,7 @@ and what is left out or uncertain.
 | `backend/` | The Spring Boot API (Java 25, Gradle with locked and verified dependencies), its Flyway migrations, unit and integration tests, and `Dockerfile` (UI, dependencies, tests, jar, JRE runtime). |
 | `frontend/` | The React UI (Vite, TypeScript, Tailwind), built into the API's image; `src/api/fixtures` are API responses the contract suite recorded. |
 | `db/init/` | Creates the API's database login when the compose volume is new. |
+| `standin/` | The local stand-in for Amazon Cognito: moto as a server with sessions added, its image and its hash lock. Never shipped. |
 | `docker-compose.yml` | The local stack (project `phishdet-triage`): api, migrate, first-admin, detector, db, cache, cognito. |
 | `samples/` | Fifteen synthetic samples (13 emails with headers, 2 body-only texts). |
 | `tests/` | pytest: the detector, the detector service and the scripts. |
@@ -209,6 +227,7 @@ is installed on the host but Docker.
 
 ```bash
 cp .env.example .env        # then set your own POSTGRES_PASSWORD, APP_DB_PASSWORD, ORG_ADMIN_PASSWORD and COOKIE_KEY
+openssl rand -base64 32     # prints a value for COOKIE_KEY
 docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" up -d --build --wait
 docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" ps -a   # migrate and first-admin "exited (0)"; the others healthy
 ```
@@ -236,8 +255,7 @@ database.
   makes `admin@local` anew, with the password from `.env`, and you choose your own again. Until then a browser that was
   signed in shows "the sign-in service is unavailable": press "Sign out" there. The scans stay in PostgreSQL, under the
   same name. For the same reason a new `ORG_ADMIN_PASSWORD` in `.env` counts only after `down` and `up` (without `-v`):
-  the stand-in then forgets every local account. `standin/` has the program; it signs with a test key that everybody can
-  download, so it must never be reachable from outside.
+  the stand-in then forgets every local account.
 - **A second organisation**, or a new first admin when nobody can sign in to the old one (another `ORG_ADMIN`):
 
   ```bash
@@ -277,6 +295,46 @@ PASSWORD=$PASSWORD python3 -c 'import json, os; print(json.dumps({"name": "admin
 curl -s -b cookies.txt -F "email=@samples/phishing_spoofed_bank.eml" http://127.0.0.1:8000/api/scan
 curl -s -b cookies.txt -X DELETE http://127.0.0.1:8000/api/session; rm cookies.txt; unset PASSWORD
 ```
+
+### The stand-in for Cognito
+
+The local stack and CI need no AWS account: `standin/` runs [moto](https://github.com/getmoto/moto) 5.2.7 as a server and
+makes the user pool and the app client with the same settings as `infra/platform/cognito.tf`. The API finds it through
+its settings (`COGNITO_ENDPOINT`, `COGNITO_JWKS_URL`) and otherwise runs the code it would run on AWS. moto has no session
+tracking, which signing out one browser needs; `standin/sessions.py` adds it, and stops at any other version of moto,
+because it changes moto from inside.
+
+**It protects nothing.** It signs with a test key from moto's public package, so whoever reaches it can make a sign-in for
+anybody. It sits on an internal network without a published port, which the detector can't reach, and the API refuses to
+start on ECS with `COGNITO_ENDPOINT` set.
+
+Where it differs from Cognito, and what covers the difference:
+
+| The stand-in | Cognito | Covered by |
+|---|---|---|
+| Access tokens live an hour, refresh tokens for ever | 5 minutes and 8 hours | The API's own limit, `ACCESS_TOKEN_MAX_AGE`: 30 s in the tests, so every run renews and ends sign-ins. Unit tests with a set clock, assertions in `infra/`. The end after 8 hours is not shown locally. |
+| A disabled person can still renew | The disable ends every session | The API signs the person out everywhere first; a test fails without that. |
+| Never locks a name | 5 wrong passwords, then up to 15 minutes | Unit tests with a client that answers as AWS documents it. |
+| Tells an unknown name from a wrong password | One answer for both | The API gives one 401 for both. |
+| `ANNA` and `anna` are two people | One | The API lower-cases names; a test signs in with capitals. |
+| Any kind of sign-in works for the app client | Only the two it allows | The API uses only those; an assertion in `infra/`. |
+| Temporary passwords never expire, no rules for passwords | 7 days, 15 characters | Our own rules come first. The expiry is not shown locally. |
+| Refuses passwords of 99 characters | Up to 256 | Our limit is 64. |
+| Takes the answer to a first-password step under another name, at any time | Within 3 minutes; the name is not tried yet | The API answers in the same request, with the name whose password was just checked. |
+| One key signs everything, for any pool | Two keys, which change | Unit tests with two keys and with a new one; an ID token is refused by its type. |
+| Checks no AWS rights, signatures or endpoint policies | Checks all three | Assertions in `infra/`; only a real pool can show it. |
+| Never slow, busy or broken | Quotas, outages | The fault runs pause it and cut it off; unit tests with a busy one. |
+| An unknown refresh token gives a 500 page | A refusal | Unit tests with AWS's answer. Here the page says that the service is unavailable until "Sign out". |
+| Error messages hold names, even tokens | Not documented | The API logs codes, never messages, and the log check looks for names and tokens. The stand-in's own log is not kept. |
+| Forgets everybody at a restart | Keeps them | `first-admin` runs at every start. |
+| Refresh tokens of 36 characters | Longer; the size is not published | Tests at the size limits of the cookies. |
+| Sends each listed person with the id only, any number of them | All attributes, at most 60 a page | The API reads four fields and never asks for more than 60. |
+| Lets somebody be removed from a group they aren't in | Not known | The API removes only from groups that Cognito has just listed. |
+| Reads the roles again at a renewal | Only implied | Every new role ends with a sign-out everywhere. |
+| Our sessions have no limit, and their error codes are a guess | 20 per person; the oldest unused one ends | Unit tests with every documented code. |
+| Public keys over http | https, through the endpoint | The same code with another address. |
+
+[docs/aws_target.md](docs/aws_target.md) lists what has to be tried on a real pool.
 
 ### How the API reads requests
 
@@ -428,12 +486,24 @@ file or the runner's tools.
 
 ## Security
 
+| | Employee | Analyst | Admin |
+|---|---|---|---|
+| Scan a mail | yes | yes | yes |
+| History | the own scans | the organisation's | the organisation's |
+| Accounts of the organisation | no | no | yes, but not the own one |
+| Change the own password, sign out | yes | yes | yes |
+
 - **Sign-in.** Everybody has an account `name@organisation` in Amazon Cognito. Our own form sends the password to our
   API, which passes it on to Cognito; nothing else of ours stores or logs it. The API keeps Cognito's two tokens in two
   cookies, encrypted with `COOKIE_KEY` (AES-256-GCM), `HttpOnly`, `Secure` and `SameSite=Strict`, so no script can read
   them and they work only through this API. The access token is checked on every call (signature, issuer, client,
   expiry, name and role) and renewed after 5 minutes, which is when a change made in Cognito takes effect; after 8 hours
-  one signs in again. A new `COOKIE_KEY` signs everybody out.
+  one signs in again. A new `COOKIE_KEY` signs everybody out. Why this way: Cognito's own page would need a domain and a
+  way out to the internet; the paid tier Essentials is free at this size and lets one browser sign out alone; and the
+  one-shot job `first-admin` turns its session tracking on, because the Terraform provider can't.
+- **Passwords** have 15 to 64 characters of any kind, with no space at either end. A temporary one works for 7 days and must be
+  replaced at the first sign-in. Not built from NIST's advice (SP 800-63B-4): a list of leaked passwords, and a final
+  stop after 100 wrong tries.
 - **Roles.** An employee scans and sees the own scans; an analyst sees the organisation's; an admin also looks after its
   accounts. A person has exactly one role, and with none or two of them nobody gets in. An admin's calls name people and
   groups only of the admin's own organisation, so somebody of another one is as unknown as nobody (404). A new role,
@@ -447,8 +517,9 @@ file or the runner's tools.
   who knows a name can keep its owner from signing in.
 - **Organisations** share the installation, not the data. Every query names the person's organisation, and a policy in
   PostgreSQL (row-level security) refuses rows of any other one, so a forgotten condition shows nothing foreign; a test
-  removes each of the two and expects the other to hold. The policy protects against our own mistakes, not against
-  somebody who controls the API's process.
+  removes each of the two and expects the other to hold. The differential run also scans the same mails first in one
+  organisation and then in another, whose answers and history must look as if it were alone. The policy protects against
+  our own mistakes, not against somebody who controls the API's process.
 - **Responses** carry `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`,
   `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. The UI never renders
   email HTML or turns server data into links (a test reads every source file for the APIs that would allow it); links
@@ -530,6 +601,24 @@ only in part. All this was the same in the submitted version.
 - *How to go further.* Receive the mail through a server we run and trust only the `Authentication-Results` header that this
   server writes ([RFC 8601, section 5](https://www.rfc-editor.org/rfc/rfc8601#section-5)), or check SPF, DKIM and DMARC
   ourselves; then flag any domain on reports from several independent senders, with an expiry.
+
+**4. What the sign-in still allows.**
+
+- Somebody who knows a name can keep its owner from signing in with wrong passwords, 15 minutes at a time and again after
+  each lock. Who is signed in already works on until the next renewal. For an organisation the way out is a new first
+  admin whose name nobody can guess; the real end is a second factor.
+- Two connections that send wrong passwords without a pause keep the sign-in busy (503) for everybody else. The limit per
+  address at the edge (`infra/service/waf.tf`) counts each IPv6 address alone, so a host with a block of them passes it.
+- A disabled person works on for up to 5 minutes, also in a copy of the cookies made earlier. After a sign-out such a copy
+  works for up to 5 minutes; after one that was answered 503, or without any sign-out, for up to 8 hours. A new password,
+  a new role, a reset or a disable ends it sooner.
+- A person has at most 20 sessions; the 21st sign-in ends the one used least recently. `load_test.py` signs in once per
+  thread, so run it as a person who is signed in nowhere else.
+- Every app in the same AWS account and region shares Cognito's quotas, and those for account changes can't be raised:
+  two admins of large organisations at once may see "busy".
+- A taken-over API can act on every organisation's people and read every organisation's scans.
+- Two tabs share the cookies: after signing in as somebody else in one, the other shows the old name until it is reloaded.
+- People can't be deleted, only disabled; their scans stay.
 
 ## Assumptions
 
@@ -732,6 +821,7 @@ In the Flyway migrations V1-V4, `webapp/...` names the submitted version's files
 
 ## Next steps
 
+- A second factor for the sign-in, which also ends the lock-out by somebody who only knows a name.
 - The Gmail add-on (the assignment's bonus): an Apps Script add-on that sends the open message's source to `/api/scan`
   and shows the verdict and indicators in the side panel.
 - Detector, beyond static rules:
