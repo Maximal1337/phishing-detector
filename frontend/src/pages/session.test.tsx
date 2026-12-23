@@ -394,6 +394,9 @@ describe("the accounts page", () => {
   const olga: User = { ...ben, id: "0", login: "olga", role: "admin" };
   const list = (...users: User[]): Answer => [200, { users, truncated: false }];
   const cell = (name: string, column: number) => screen.getByRole("rowheader", { name }).closest("tr")?.children[column]?.textContent;
+  const said = () => screen.getByRole("status").textContent;
+  const issued = (password: string): Answer =>
+    [201, { user: { id: "3", login: "cy", organisation: "acme", role: "analyst" }, temporary_password: password }];
 
   async function openAccounts(answers: Record<string, Answer[]>, confirmed = true) {
     const ask = vi.fn<(question?: string) => boolean>(() => confirmed);
@@ -423,7 +426,7 @@ describe("the accounts page", () => {
     const halfway: User = { ...ben, id: "3", login: "cy", role: null };
     const eva: User = { ...ben, id: "4", login: "eva", disabled: true, must_change_password: true };
     await openAccounts({ "GET /api/users": [[200, { users: [ben, halfway, eva, olga], truncated: true }]] });
-    expect([cell("ben@acme", 2), cell("eva@acme", 2)]).toEqual(["active", "disabled, has not signed in yet"]);
+    expect([cell("ben@acme", 2), cell("eva@acme", 2)]).toEqual(["active", "disabled, has a temporary password"]);
     expect([cell("olga@acme", 1), cell("olga@acme", 3)]).toEqual(["admin", "this is you"]);
     expect(screen.queryByRole("button", { name: /olga/ })).toBeNull();
     expect(screen.getByLabelText<HTMLSelectElement>("Role of cy@acme").selectedOptions[0]?.textContent).toBe("no role: choose one");
@@ -432,7 +435,8 @@ describe("the accounts page", () => {
   });
 
   it("shows a new person's temporary password once", async () => {
-    Object.defineProperty(navigator, "clipboard", { value: {}, configurable: true });
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockRejectedValueOnce(new Error("denied")).mockResolvedValue();
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     try {
       const { calls, ask } = await openAccounts({
         "GET /api/users": [list(olga), list({ ...ben, must_change_password: true }, olga)],
@@ -445,10 +449,15 @@ describe("the accounts page", () => {
       expect(shown.closest('[role="status"]')?.textContent).toBe(
         "Temporary password of ben@acme: k7m2p9 CopyIt is shown only now and works for 7 days.");
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Copy" }));
-      await waitFor(() => expect(cell("ben@acme", 2)).toBe("active, has not signed in yet"));
+      await waitFor(() => expect(cell("ben@acme", 2)).toBe("active, has a temporary password"));
       expect(calls.find((made) => made.call === "POST /api/users")?.body).toEqual({ login: "Ben", role: "analyst" });
       expect(ask).not.toHaveBeenCalled();
       expect(screen.getByLabelText<HTMLInputElement>("Login").value).toBe("");
+      expect(screen.getByLabelText<HTMLSelectElement>("Role").value).toBe("employee"); // the next one is no analyst by accident
+      press("Copy");
+      fireEvent.click(await screen.findByRole("button", { name: "Not copied: select it by hand" }));
+      await screen.findByRole("button", { name: "Copied" });
+      expect(writeText.mock.calls).toEqual([["k7m2p9"], ["k7m2p9"]]);
 
       fireEvent.click(screen.getByRole("link", { name: "Scan" }));
       fireEvent.click(screen.getByRole("link", { name: "Accounts" }));
@@ -457,6 +466,48 @@ describe("the accounts page", () => {
     } finally {
       Reflect.deleteProperty(navigator, "clipboard");
     }
+  });
+
+  it("shows the password also when the answer has nothing else", async () => {
+    await openAccounts({ "POST /api/users": [[201, { user: { id: null, login: "cy", organisation: "acme", role: "employee" }, temporary_password: "k7m2p9" }]] });
+    type("Login", " Cy ");
+    press("Add");
+    await screen.findByText("k7m2p9");
+    expect(said()).toContain("Temporary password of cy@acme: k7m2p9");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps a shown password through everything but a reset of the same person", async () => {
+    await openAccounts({ "POST /api/users": [issued("k7m2p9")], [PATCH_BEN]: [[200, {}]],
+      "GET /api/users": [list(ben, olga), error(503, "sign-in is busy"), list(ben, { ...ben, id: "3", login: "cy" }, olga)],
+      "POST /api/users/2/password": [error(503, UNAVAILABLE)], "POST /api/users/3/password": [error(503, "reset it again")] });
+    type("Login", "cy");
+    press("Add");
+    await screen.findByText("k7m2p9");
+    expect((await screen.findByRole("alert")).textContent).toBe("sign-in is busy"); // the list, read again
+    press("Try again");
+    await screen.findByRole("rowheader", { name: "cy@acme" });
+    expect(said()).toContain("k7m2p9");
+
+    press("Disable ben@acme");
+    await screen.findByText("ben@acme is disabled.");
+    expect(said()).toContain("k7m2p9");
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Reset the password of ben@acme" }).disabled).toBe(false));
+    press("Reset the password of ben@acme");
+    expect((await screen.findByRole("alert")).textContent).toBe(UNAVAILABLE);
+    expect(said()).toMatch(/^Temporary password of cy@acme: k7m2p9/); // and the sentence of the last action is gone
+    press("Reset the password of cy@acme");
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("reset it again"));
+    expect(said()).toBe("");
+  });
+
+  it("switches every button off while an action runs", async () => {
+    await openAccounts({ [PATCH_BEN]: [SILENCE] });
+    const names = ["Add", "Save the role of ben@acme", "Disable ben@acme", "Reset the password of ben@acme"];
+    const off = () => names.map((name) => screen.getByRole<HTMLButtonElement>("button", { name }).disabled);
+    expect(off()).toEqual([false, false, false, false]);
+    press("Disable ben@acme");
+    await waitFor(() => expect(off()).toEqual([true, true, true, true]));
   });
 
   it("asks before a change that signs the person out, and does nothing without a yes", async () => {
@@ -481,17 +532,33 @@ describe("the accounts page", () => {
       [PATCH_BEN]: [[200, {}]], "POST /api/users/2/password": [[200, { temporary_password: "w4x8y3" }]] });
     type("Role of ben@acme", "analyst");
     press("Save the role of ben@acme");
+    await screen.findByText("ben@acme has the role analyst now.");
     await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Role of ben@acme").value).toBe("analyst"));
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Disable ben@acme" }).disabled).toBe(false));
     press("Disable ben@acme");
     const enable = await screen.findByRole<HTMLButtonElement>("button", { name: "Enable ben@acme" });
     await waitFor(() => expect(enable.disabled).toBe(false));
+    expect(said()).toBe("ben@acme is disabled.");
     press("Enable ben@acme");
+    await screen.findByText("ben@acme is enabled.");
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Disable ben@acme" }).disabled).toBe(false));
     expect(ask).toHaveBeenCalledTimes(2); // enabling signs nobody out
     press("Reset the password of ben@acme");
     expect((await screen.findByText("w4x8y3")).closest('[role="status"]')?.textContent).toContain("ben@acme");
     expect(of(PATCH_BEN).map((made) => made.body)).toEqual([{ role: "analyst" }, { disabled: true }, { disabled: false }]);
+  });
+
+  it("lets the same change of role be made again when only the sign-out was missing", async () => {
+    const { of } = await openAccounts({ "GET /api/users": [list(ben, olga), list({ ...ben, role: "analyst" }, olga)],
+      [PATCH_BEN]: [error(503, UNAVAILABLE), [200, {}]] });
+    type("Role of ben@acme", "analyst");
+    press("Save the role of ben@acme");
+    await screen.findByRole("alert");
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save the role of ben@acme" }).disabled).toBe(false));
+    expect(screen.getByLabelText<HTMLSelectElement>("Role of ben@acme").value).toBe("analyst");
+    press("Save the role of ben@acme");
+    await screen.findByText("ben@acme has the role analyst now.");
+    expect(of(PATCH_BEN).map((made) => made.body)).toEqual([{ role: "analyst" }, { role: "analyst" }]);
   });
 
   it("shows the server's words and the list as it is after a change that broke off", async () => {

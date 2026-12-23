@@ -75,7 +75,7 @@ function unexpected(): ApiError {
 
 /**
  * The scan form as the API reads it: always multipart (never JSON), so a browser sends pasted line breaks as CRLF and a
- * paste keeps today's SHA-256, cache key and history identity. An empty or missing file isn't sent (app.js:72-74).
+ * paste keeps today's SHA-256, cache key and history identity. An empty or missing file isn't sent.
  * The scan page passes only the open tab's input: the text with no file, or the file with empty text.
  */
 export function scanForm(text: string, file: File | null): FormData {
@@ -149,18 +149,17 @@ export async function users(): Promise<UserList> {
   return body;
 }
 
-/** Makes a person; the answer is the only place that ever shows the temporary password. */
+/** Makes a person. Only the password is asked of the answer, because no other answer will ever hold it. */
 export async function addUser(login: string, role: Role): Promise<{ login: string; password: string }> {
   const body = await call("/api/users", { method: "POST", json: { login, role } });
-  if (!isTemporaryPassword(body) || !isUserAnswer(body)) {
+  if (!isTemporaryPassword(body)) {
     throw unexpected();
   }
-  return { login: body.user.login, password: body.temporary_password };
+  return { login: login.trim().toLowerCase(), password: body.temporary_password }; // the login as the API tidies it
 }
 
-export async function changeUser(id: string, change: { role: Role } | { disabled: boolean }): Promise<null> {
+export async function changeUser(id: string, change: { role: Role } | { disabled: boolean }): Promise<void> {
   await call(`/api/users/${id}`, { method: "PATCH", json: change });
-  return null;
 }
 
 /** Gives the person a new temporary password. */

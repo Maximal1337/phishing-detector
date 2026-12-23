@@ -133,7 +133,7 @@ export function Select<T extends string>({ label, value, options, onChange, empt
 
 /** Copies a text. The Clipboard API exists only in secure contexts (HTTPS or localhost): elsewhere there is no button. */
 export function CopyButton({ value, autoFocus = false }: { value: string; autoFocus?: boolean }) {
-  const [copied, setCopied] = useState(false);
+  const [label, setLabel] = useState("Copy");
   if (!("clipboard" in navigator)) {
     return null;
   }
@@ -144,12 +144,12 @@ export function CopyButton({ value, autoFocus = false }: { value: string; autoFo
       className="rounded border border-slate-300 px-2 py-0.5 text-xs hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
       onClick={() => {
         navigator.clipboard.writeText(value).then(
-          () => setCopied(true),
-          () => setCopied(false),
+          () => setLabel("Copied"),
+          () => setLabel("Not copied: select it by hand"),
         );
       }}
     >
-      {copied ? "Copied" : "Copy"}
+      {label}
     </button>
   );
 }
