@@ -155,16 +155,16 @@ locals {
         }
       },
       {
-        # What Terraform never needs: reading a secret back, pushing an image, people, keys, becoming another role, and
-        # rules for all logs at once, which no list of ARNs stops and which could hide events from the audit alarms. A
-        # release could still hand the secrets to somebody through a task, a new role or a secret's own policy, so the
-        # review before it has to look.
+        # What Terraform never needs: reading a secret back, pushing an image, people of the account or of the user pool,
+        # keys, becoming another role, and rules for all logs at once, which no list of ARNs stops and which could hide
+        # events from the audit alarms. A release could still hand the secrets to somebody through a task, a new role or a
+        # secret's own policy, so the review before it has to look.
         Sid    = "NeverNeeded"
         Effect = "Deny"
         Action = [
-          "ecr:PutImage", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:CreateUser", "iam:DeleteRolePermissionsBoundary",
-          "logs:DeleteAccountPolicy", "logs:PutAccountPolicy", "secretsmanager:BatchGetSecretValue",
-          "secretsmanager:GetSecretValue", "sts:AssumeRole",
+          "cognito-idp:Admin*", "ecr:PutImage", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:CreateUser",
+          "iam:DeleteRolePermissionsBoundary", "logs:DeleteAccountPolicy", "logs:PutAccountPolicy",
+          "secretsmanager:BatchGetSecretValue", "secretsmanager:GetSecretValue", "sts:AssumeRole",
         ]
         Resource = ["*"]
       },

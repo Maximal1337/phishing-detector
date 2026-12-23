@@ -175,11 +175,11 @@ run "the_apply_role_cannot_become_an_administrator" {
     condition = alltrue([
       for action in [
         "iam:CreateUser", "iam:CreateAccessKey", "iam:DeleteRolePermissionsBoundary", "secretsmanager:GetSecretValue", "sts:AssumeRole",
-        "ecr:PutImage", "logs:PutAccountPolicy", "logs:DeleteAccountPolicy",
+        "ecr:PutImage", "logs:PutAccountPolicy", "logs:DeleteAccountPolicy", "cognito-idp:Admin*",
       ] :
       contains(one([for statement in local.ci_apply_policy.Statement : statement.Action if statement.Sid == "NeverNeeded" && statement.Effect == "Deny"]), action)
     ])
-    error_message = "No users, no keys, no way out of the boundary, no reading of secrets, no other role, no images, no rules for all logs at once."
+    error_message = "No users, no keys, no way out of the boundary, no reading of secrets, no other role, no images, no rules for all logs at once, no people or roles in the user pool."
   }
 
   assert {
