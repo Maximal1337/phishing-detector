@@ -696,14 +696,18 @@ only in part. All this was the same in the submitted version.
   | 500 connections, nobody signed in, that ask for the page's script and don't read it; 1,300 to 2,000 opened | 1 GB | 1.9 s | 0.5 s |
   | | 2 GB | 0.6 to 7.2 s | 0.1 to 3.2 s |
 
-  At worst five health checks in a row took longer than the load balancer's 5 s, and after three ECS replaces the
-  instance. On AWS the web firewall stops an address after 500 requests in 5 minutes (`infra/service/waf.tf`), so each of
-  the two needs more than ten addresses. That has not been tried on AWS.
+  At worst five health checks in a row took longer than the 3 s that ECS gives the container's check, and after three it
+  replaces the instance. On AWS the web firewall stops an address after about 500 requests in 5 minutes
+  (`infra/service/waf.tf`). For one minute each of the two attacks therefore takes 3 to 9 addresses, for as long as the
+  attacker likes more than ten; half a minute is enough for three failed checks. That has not been tried on AWS.
 - An instance that has just started can answer 503 for a moment. The load balancer sends it people after two checks 10 s
   apart. With 72 requests of two people at once 15 s after the port opened, 1 of 12 instances did so, for three reads of
   the history (half a processor, 1 GB); after 3 s 6 of 30 did, for scans too. With 202 requests at once, two of them
-  sign-ins, 4 of 120 instances refused a sign-in. The next try goes through. So a release can set off the alarm on failed
-  history reads without a fault.
+  sign-ins, 4 of 120 instances refused a sign-in after 3 s, and 10 of 60 after 15 s, on a busier machine: the API, short of
+  processor time, didn't finish its call to the sign-in service within 2 s. The next try went through wherever it was
+  tested. So a release can set off the alarm on failed history reads without a fault. And five 5xx answers within a
+  minute take a running release back (`target_5xx` in `infra/service/services.tf`): a burst after 3 s got eight from one
+  instance, one after 15 s three.
 - 1,000 connections that send or read slowly keep an instance from everybody else, the health check too (after 30 s
   without an answer ECS replaces the task), and nobody has to be signed in for them. The limit saves the container from
   being killed, not the people from waiting. How many of such connections reach it through CloudFront and the load
