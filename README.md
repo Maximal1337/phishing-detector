@@ -686,6 +686,24 @@ only in part. All this was the same in the submitted version.
 - The limits are for each person on each instance, not for all people together: several accounts can do more. They bound
   the memory that one account takes and put its costly forms one after the other, but many requests at full speed still
   keep the processor busy, and everybody else waits.
+- Two attacks make the health check slower than the one second that the tests ask for. Local runs of a minute each, half a
+  processor, before the update to Spring Boot 4.2.1; one run with 1 GB of memory and four with 2 GB:
+
+  | Attack | Memory | `/healthz`, 95 % within | Another person's scan, median |
+  |---|---|---|---|
+  | 100 connections of two accounts, 1,500 to 4,200 mails of 1 MB | 1 GB | 4.6 s | 10 s |
+  | | 2 GB | 3.3 to 24 s | 11 to 25 s |
+  | 500 connections, nobody signed in, that ask for the page's script and don't read it; 1,300 to 2,000 opened | 1 GB | 1.9 s | 0.5 s |
+  | | 2 GB | 0.6 to 7.2 s | 0.1 to 3.2 s |
+
+  At worst five health checks in a row took longer than the load balancer's 5 s, and after three ECS replaces the
+  instance. On AWS the web firewall stops an address after 500 requests in 5 minutes (`infra/service/waf.tf`), so each of
+  the two needs more than ten addresses. That has not been tried on AWS.
+- An instance that has just started can answer 503 for a moment. The load balancer sends it people after two checks 10 s
+  apart. With 72 requests of two people at once 15 s after the port opened, 1 of 12 instances did so, for three reads of
+  the history (half a processor, 1 GB); after 3 s 6 of 30 did, for scans too. With 202 requests at once, two of them
+  sign-ins, 4 of 120 instances refused a sign-in. The next try goes through. So a release can set off the alarm on failed
+  history reads without a fault.
 - 1,000 connections that send or read slowly keep an instance from everybody else, the health check too (after 30 s
   without an answer ECS replaces the task), and nobody has to be signed in for them. The limit saves the container from
   being killed, not the people from waiting. How many of such connections reach it through CloudFront and the load
