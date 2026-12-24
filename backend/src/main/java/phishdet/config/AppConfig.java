@@ -45,7 +45,7 @@ public class AppConfig {
     }
 
     /**
-     * Reads the history and asks the detector for its version while the API starts, as a made-up person and for nobody: on
+     * Reads the history as a made-up person and asks the detector for its rules version while the API starts: on
      * half a CPU the first connection and the first calls of a JVM can take longer than the 3 s and 2 s that a request
      * waits for them. In the background, so that a database or a detector that is down neither stops nor delays the start.
      */
@@ -53,7 +53,7 @@ public class AppConfig {
     public Thread warmUp(ScanStore store, DetectorClient detector) {
         return Thread.ofPlatform().daemon().name("warm-up").start(() -> {
             warmUp("history_warmed_up", () -> store.latest(new Account("", "warm-up", "warm-up", Role.EMPLOYEE), 1));
-            warmUp("detector_warmed_up", () -> detector.version(null));
+            warmUp("detector_warmed_up", () -> detector.tracker().current(null));
         });
     }
 

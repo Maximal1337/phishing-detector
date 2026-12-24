@@ -6,8 +6,9 @@ import phishdet.log.EventLog;
 
 /**
  * The detector's rules_version, as the API last saw it. It is fetched when first needed, from
- * {@code /internal/v1/version}, never at start-up, so /healthz works without the detector; every detector answer
- * updates it, and a change is logged {@code rules_version_changed}.
+ * {@code /internal/v1/version}: by the warm-up at start (config/AppConfig), or by a request if the detector was down then,
+ * so /healthz works without the detector. Every detector answer updates it, and a change is logged
+ * {@code rules_version_changed}.
  */
 public final class RulesVersionTracker {
 
