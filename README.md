@@ -681,9 +681,10 @@ only in part. All this was the same in the submitted version.
 - The limits are for each person on each instance, not for all people together: several accounts can do more. They bound
   the memory that one account takes and put its costly forms one after the other, but many requests at full speed still
   keep the processor busy, and everybody else waits.
-- 1,000 connections that send or read slowly keep an instance from everybody else, the health check too, and nobody has
-  to be signed in for them. How many of such connections reach it through CloudFront and the load balancer has not been
-  tried.
+- 1,000 connections that send or read slowly keep an instance from everybody else, the health check too (after 30 s
+  without an answer ECS replaces the task), and nobody has to be signed in for them. The limit saves the container from
+  being killed, not the people from waiting. How many of such connections reach it through CloudFront and the load
+  balancer has not been tried.
 - While one browser tab uploads slowly, the same person's scan in another waits up to 10 s and is then asked to wait.
   An upload that broke off without closing its connection keeps the turn for 15 s, or up to 30 s in a multipart form:
   inside a part, Tomcat waits once more for the part's rest when it closes the part.
