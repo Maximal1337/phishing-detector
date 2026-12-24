@@ -702,12 +702,24 @@ only in part. All this was the same in the submitted version.
   attacker likes more than ten; half a minute is enough for three failed checks. That has not been tried on AWS.
 - An instance that has just started can answer 503 for a moment. The load balancer sends it people after two checks 10 s
   apart. With 72 requests of two people at once 15 s after the port opened, 1 of 12 instances did so, for three reads of
-  the history (half a processor, 1 GB); after 3 s 6 of 30 did, for scans too. With 202 requests at once, two of them
-  sign-ins, 4 of 120 instances refused a sign-in after 3 s, and 10 of 60 after 15 s, on a busier machine: the API, short of
-  processor time, didn't finish its call to the sign-in service within 2 s. The next try went through wherever it was
-  tested. So a release can set off the alarm on failed history reads without a fault. And five 5xx answers within a
+  the history; after 3 s 6 of 30 did, for scans too (half a processor, 1 GB, three instances at a time on the same two
+  processors). So a release can set off the alarm on failed history reads without a fault. And five 5xx answers within a
   minute take a running release back (`target_5xx` in `infra/service/services.tf`): a burst after 3 s got eight from one
   instance, one after 15 s three.
+- A burst of 202 requests is too much for sign-ins on half a processor, and not only just after the start. Two of the 202
+  were sign-ins, and an instance answers 503 when its call to the sign-in service takes longer than 2 s. The first burst
+  came 15 s after the port opened; every instance was new and had a limit of half a processor and 1 GB:
+
+  | Local stand | Instances that refused a sign-in | Slowest request, median |
+  |---|---|---|
+  | One instance at a time, free to use all eight processors | 23 of 40 | 10 s |
+  | The same instances, 30 s after the end of the first burst | 8 of 40 | 7 s |
+  | Three instances at a time, everything on the same two processors | 10 of 60 | 4 s |
+
+  In the first two rows the API used up its half all the time, while about 90 % of the machine was idle, and the stand-in
+  for the sign-in service usually answered in about 0.03 s. Why the third row is better, and which one is closer to AWS,
+  has not been measured. The next try, right after the burst, went through each time but one: that one got "sign-in is
+  busy".
 - 1,000 connections that send or read slowly keep an instance from everybody else, the health check too (after 30 s
   without an answer ECS replaces the task), and nobody has to be signed in for them. The limit saves the container from
   being killed, not the people from waiting. How many of such connections reach it through CloudFront and the load
