@@ -66,7 +66,8 @@ No GitHub workflow uses the `ci-…` roles yet: today CI only checks the code, a
 - **Hostile mail must get through.** The web firewall's rules that read request bodies only count. In block mode they
   would refuse every mail over 8 KB and every mail with a script in it. The limit of 1 MiB is the application's (413).
 - **Two limits per address:** one on every path, and a lower one on sign-ins. Cognito itself locks a name after five wrong
-  passwords; the limit is against trying many names.
+  passwords; the limit is against trying many names. IPv6 is off, because the web firewall counts each IPv6 address alone
+  and one host has a whole block of them; a visitor who has no IPv4 can't open the site.
 - **HSTS without preload.** That list takes the whole registered domain, every other site included, for months at least.
 
 ## What is encrypted on the way
@@ -90,7 +91,7 @@ CloudFront checks the load balancer's certificate against the visited name, so d
 
 ## From nothing to running
 
-Needed first: the changes listed under "Still missing in the application", and a domain with a working public Route 53 zone in this account.
+Needed first: a domain with a working public Route 53 zone in this account.
 Each root: copy `terraform.tfvars.example` to `terraform.tfvars`, then `terraform init`, in all but `bootstrap` with
 `-backend-config=../backend.hcl`.
 
@@ -116,7 +117,7 @@ answers add first and remove one release later. After any rollback put the old d
 apply: the release commands always name the newest revision, so a later password change would start the bad version again.
 
 **While the detector is being replaced**, some scans can get a 503: the api doesn't repeat a scan, and Java keeps a
-looked-up address for a while. Setting that time is a task for the application.
+looked-up address for 30 s.
 
 **Secrets** change when a number in `secret_versions` (platform) is raised. Raise `cache` also after a failed apply of
 `platform` or a replaced cache: Terraform can't see that `CACHE_URL` holds an old password or address. For `db_app` run
@@ -147,13 +148,6 @@ has no argument and without which the api lets nobody in. It never changes an ac
 
 If sign-ins ever answer 503 and the api logs `session_tracking_off`, run the same command without `--overrides`: it only
 turns the tracking on again.
-
-## Still missing in the application
-
-- The api image has no `/app/rds-ca.pem`, and the code doesn't read `DB_SSLROOTCERT`, which names it. Until both change,
-  neither the api nor `migrate` connects.
-- `migrate` doesn't use `APP_DB_PASSWORD` yet, so nothing creates the database user `phishdet_app`. When it does, the
-  password must not be in the SQL text: the database logs slow statements, without their values but with their text.
 
 ## When something breaks
 
@@ -259,6 +253,10 @@ Not in it: the domain, traffic to visitors, log files in S3, the dashboard. The 
   it the database are not made: then take it out together with `log_min_duration_statement`, because without the first the
   second writes logins into the log.
 - The load balancer's `strictest` mode also refuses some harmless but unusual requests. That was not tried on a live one.
+- Tried only against a local PostgreSQL made like RDS (TLS with an authority of its own, an owner who is no superuser):
+  that the api and `migrate` check the database's certificate, and that `migrate` makes the login `phishdet_app`. Whether
+  the real certificate is signed by the authorities in the image (`backend/rds-ca`) shows at the first `migrate`; its log
+  says why it was refused.
 - Not confirmed by AWS's pages: the form of `*` in the DNS firewall's list. Not tried: the web firewall's log bucket in
   another Region (its guide doesn't mention the case), pulling an image through endpoints with our policy, and which
   commands the cache client sends when it connects (the `cache-errors` alarm would show a refusal).

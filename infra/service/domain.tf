@@ -51,12 +51,11 @@ resource "aws_acm_certificate_validation" "alb" {
   validation_record_fqdns = [aws_route53_record.validation.fqdn]
 }
 
+# No AAAA record: IPv6 is off (cloudfront.tf).
 resource "aws_route53_record" "site" {
-  for_each = toset(["A", "AAAA"])
-
   zone_id = data.aws_route53_zone.main.zone_id
   name    = var.domain_name
-  type    = each.key
+  type    = "A"
 
   alias {
     name                   = aws_cloudfront_distribution.main.domain_name

@@ -535,16 +535,16 @@ run "the_site_answers_on_its_own_name" {
   command = plan
 
   assert {
-    condition     = aws_cloudfront_distribution.main.aliases == toset(["app.example.com"]) && aws_cloudfront_distribution.main.is_ipv6_enabled
+    condition     = aws_cloudfront_distribution.main.aliases == toset(["app.example.com"])
     error_message = "Without the alias CloudFront refuses the name."
   }
 
   assert {
     condition = (
-      toset(keys(aws_route53_record.site)) == toset(["A", "AAAA"]) &&
-      alltrue([for type, record in aws_route53_record.site : record.type == type && record.name == "app.example.com"])
+      !aws_cloudfront_distribution.main.is_ipv6_enabled &&
+      aws_route53_record.site.type == "A" && aws_route53_record.site.name == "app.example.com"
     )
-    error_message = "An address record for IPv4 and one for IPv6."
+    error_message = "IPv4 only: the limits per address count each IPv6 address alone, and one host has a whole block of them."
   }
 
   assert {

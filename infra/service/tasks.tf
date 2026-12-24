@@ -2,8 +2,7 @@
 # local.containers, and so holds for all four.
 
 locals {
-  # The public certificates of RDS, inside the api image. The image doesn't have the file yet, and the app doesn't read
-  # DB_SSLROOTCERT yet.
+  # The public certificates of RDS in this Region, inside the api image (backend/rds-ca).
   rds_ca_file = "/app/rds-ca.pem"
 
   db_environment = {
@@ -61,7 +60,7 @@ locals {
       secrets = {
         DB_MIGRATION_USER     = { name = "db_owner", json_key = "username" }
         DB_MIGRATION_PASSWORD = { name = "db_owner", json_key = "password" }
-        APP_DB_PASSWORD       = { name = "db_app", json_key = "" } # the job can't set this password yet
+        APP_DB_PASSWORD       = { name = "db_app", json_key = "" } # for phishdet_app, the login that the api uses
       }
       health_command = null
       health_start   = null

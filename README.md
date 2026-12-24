@@ -647,7 +647,8 @@ only in part. All this was the same in the submitted version.
   not been tried. For an organisation the way out is a new first admin whose name nobody can guess; the real end is a
   second factor.
 - Two connections that send wrong passwords without a pause keep the sign-in busy (429) for everybody else. The limit per
-  address at the edge (`infra/service/waf.tf`) counts each IPv6 address alone, so a host with a block of them passes it.
+  address at the edge (`infra/service/waf.tf`) stops one address, not many. IPv6 is off there, because one host has a
+  whole block of its addresses, so a visitor without IPv4 can't open the site.
 - A browser that is left open stays signed in for up to 8 hours; there is no shorter limit for an idle one.
 - After a sign-out that was answered 503 this browser can't try again: its cookies are gone already.
 - A disabled person works on for up to 5 minutes, also in a copy of the cookies made earlier. After a sign-out such a copy
