@@ -10,8 +10,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * The scans that each person has open on this instance, from before the body is read until the answer is ready: at most 16,
  * and only one of them reads its body at a time. Each may hold 1 MiB for as long as its bytes keep coming, and a form made
- * of the smallest parts costs a second of half a processor. So one account can fill neither the memory nor the processor;
- * several accounts together can still do more.
+ * of the smallest parts costs a second of half a processor. So one account can't fill the memory, and its costly forms
+ * come one after the other. It can still keep the processor busy with many requests, and several accounts can do more.
  */
 final class OpenScans {
 

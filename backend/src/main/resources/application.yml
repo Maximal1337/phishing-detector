@@ -48,7 +48,8 @@ server:
     basedir: /tmp/tomcat
     # Longer than the load balancer's 60 s idle timeout.
     keep-alive-timeout: 75s
-    # How long a client may send nothing, or not read its answer, before Tomcat closes the connection. The default is 60 s.
+    # How long a client may send nothing in the middle of a request, or not read its answer, before Tomcat gives it up (a
+    # multipart form: up to twice that). The connection is closed at most this long after that. The default is 60 s.
     connection-timeout: 15s
     # Urlencoded bodies are read by the API itself (ScanInput); this bounds any other form Tomcat parses.
     max-http-form-post-size: 1MB

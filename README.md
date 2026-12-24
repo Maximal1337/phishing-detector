@@ -119,7 +119,9 @@ flowchart LR
   service, whose alarm on 5xx answers rolls a deployment back. A database outage gives the cautious verdict in about
   6 s, and a scan with the cache down stays under 5 s (the fault runs check both).
 - **Slow clients.** Every request has a virtual thread, so a client that sends or reads byte by byte holds a connection and
-  some memory, not one of a few threads that everybody shares. After 15 s without a byte its connection is closed.
+  some memory, not one of a few threads that everybody shares. A client that falls silent in the middle of a request is
+  given up after 15 s, or up to 30 s inside a multipart form. If its body is missing it gets 408, if its headers are, no
+  answer; the connection is closed at most 15 s later.
   - A person has at most 16 open scans on an instance, and only one of them reads its body at a time. The seventeenth,
     and a scan that has waited 10 s for its turn, get 429 `{"error": "too many scans at once; wait for one to finish"}`.
   - At most 16 scans and history reads work at once, whoever sent them; the others wait.
@@ -673,10 +675,12 @@ only in part. All this was the same in the submitted version.
 
 **5. What slow clients and many scans still allow.**
 
-- The limits are for each person on each instance, not for all people together: several accounts can do more.
+- The limits are for each person on each instance, not for all people together: several accounts can do more. They bound
+  the memory that one account takes and put its costly forms one after the other, but many requests at full speed still
+  keep the processor busy, and everybody else waits.
 - While one browser tab uploads slowly, the same person's scan in another waits up to 10 s and is then asked to wait.
-  An upload that broke off without closing its connection keeps the turn for 15 s, or 30 s inside a part of a form:
-  Tomcat waits once more for the part's rest when it closes the part.
+  An upload that broke off without closing its connection keeps the turn for 15 s, or up to 30 s in a multipart form:
+  inside a part, Tomcat waits once more for the part's rest when it closes the part.
 - A form that arrives byte by byte may take as long as it likes, and the API's shutdown waits for it for up to 25 s.
 - CloudFront closes slow connections too, but AWS names no threshold, so the API doesn't rely on it.
 
