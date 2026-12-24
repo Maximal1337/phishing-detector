@@ -5,6 +5,9 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
+import org.apache.catalina.connector.ClientAbortException;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import tools.jackson.databind.json.JsonMapper;
@@ -59,6 +62,20 @@ public final class Requests {
         var path = request.getServletPath();
         var info = request.getPathInfo();
         return info == null ? path : path + info;
+    }
+
+    /**
+     * The answer could not be written because the client has closed the connection: Tomcat's exception, or Spring's for
+     * the same, also inside another one. That is no error of the app and gets no error line. Only these two types: a
+     * broken connection to the detector, the database or the cache has others.
+     */
+    static boolean clientGone(Throwable error) {
+        for (var cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ClientAbortException || cause instanceof AsyncRequestNotUsableException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** {"error": message} with the status; the security headers were set when the request came in. */

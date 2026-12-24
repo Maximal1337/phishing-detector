@@ -603,6 +603,44 @@ class ApiHttpTest {
     }
 
     /**
+     * The client resets the connection in the middle of a body, before it gets a 401, or before it gets a long answer.
+     * Each fails at another place, and none is an error of the API: a few such lines a minute would raise the alarm for
+     * failing scans. Ten times each: whether the reset comes before the answer is written is up to the machine.
+     */
+    @Test
+    void aClientThatResetsTheConnectionLeavesNoErrorLine() throws Exception {
+        for (int i = 0; i < 60; i++) { // a history longer than Tomcat's 8 KB buffer: written in pieces
+            assertThat(http().scanText("History before a reset " + i).status()).isEqualTo(200);
+        }
+        record Case(String id, String start, String body, int status) {
+        }
+        var signedIn = "\r\nCookie: " + cookie();
+        var multipart = "\r\nContent-Type: multipart/form-data; boundary=x";
+        var cases = List.of(
+                new Case("reset-multipart", "POST /api/scan HTTP/1.1" + signedIn + multipart, TEXT_FORM.substring(0, 60), 400),
+                new Case("reset-urlencoded", "POST /api/scan HTTP/1.1" + signedIn + "\r\nContent-Type: " + FORM, "text=hel", 400),
+                new Case("reset-json", "POST /api/session HTTP/1.1\r\nContent-Type: application/json", "{\"name\"", 400),
+                new Case("reset-401", "POST /api/scan HTTP/1.1" + multipart, TEXT_FORM.substring(0, 60), 401),
+                new Case("reset-history", "GET /api/history?limit=100 HTTP/1.1" + signedIn, "", 200));
+        for (var c : cases) {
+            for (int i = 0; i < 10; i++) {
+                raw().reset(c.start() + "\r\n" + raw().host() + "\r\nX-Request-Id: " + c.id()
+                        + (c.body().isEmpty() ? "" : "\r\nContent-Length: 500") + "\r\nExpect: 100-continue", c.body());
+            }
+        }
+        for (var c : cases) {
+            var ended = log.events("request").stream().filter(e -> c.id().equals(e.get("request_id"))).toList();
+            for (int i = 0; i < 300 && ended.size() < 10; i++) { // at most 30 s
+                Thread.sleep(100);
+                ended = log.events("request").stream().filter(e -> c.id().equals(e.get("request_id"))).toList();
+            }
+            assertThat(ended).as(c.id()).hasSize(10).allSatisfy(e -> assertThat(e).containsEntry("status", c.status()));
+        }
+        assertThat(log.lines()).filteredOn(e -> String.valueOf(e.get("request_id")).startsWith("reset-"))
+                .allSatisfy(e -> assertThat(e).containsEntry("event", "request"));
+    }
+
+    /**
      * gunicorn 26.2.0 refuses a repeated Content-Type with 400 before Flask runs (gunicorn http/message.py:154-157,
      * 237-240), where Tomcat would use the first. The API refuses it before auth, with the security headers and a
      * request log line, whatever the method, path and values.

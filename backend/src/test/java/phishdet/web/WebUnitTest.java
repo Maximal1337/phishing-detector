@@ -2,16 +2,25 @@ package phishdet.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.EOFException;
+import java.io.IOException;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 
+import org.apache.catalina.connector.ClientAbortException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+
+import jakarta.servlet.ServletException;
+import phishdet.log.EventLog;
 
 /** The byte rules of the input, the history limit, scanned_at, request ids and the origin check, as pure functions. */
 class WebUnitTest {
@@ -99,6 +108,41 @@ class WebUnitTest {
         }
         request.setContentType("; application/json");
         assertThat(Requests.mimetype(request)).isEmpty();
+    }
+
+    /** An answer nobody is left to read is no error; a broken connection to the detector or the database is one. */
+    @Test
+    void onlyAClientThatIsGoneGetsNoErrorLine() throws Exception {
+        var reset = new SocketException("Connection reset by peer");
+        for (var gone : List.of(new ClientAbortException(reset), new AsyncRequestNotUsableException("flush failed", reset),
+                new IllegalStateException("can't write", new RuntimeException(new AsyncRequestNotUsableException("flush failed"))))) {
+            assertThat(errorLines(gone)).as("%s", gone).isEmpty();
+        }
+        for (var error : List.of(new IllegalStateException("bug"), new IOException("Broken pipe", reset), new EOFException(), reset,
+                new ServletException(reset), new ClientDisconnected(reset))) {
+            assertThat(errorLines(error)).as("%s", error).hasSize(2);
+        }
+    }
+
+    /** The lines both places write that see an unhandled exception: the handler of the controllers' errors, and the filter. */
+    private static List<Object> errorLines(Exception error) throws Exception {
+        try (var log = EventLog.capture()) {
+            var answer = new ApiErrors().unhandled(error, new MockHttpServletRequest());
+            var response = new MockHttpServletResponse();
+            new RequestContextFilter().doFilterInternal(new MockHttpServletRequest(), response, (request, answered) -> {
+                switch (error) {
+                    case IOException e -> throw e;
+                    case ServletException e -> throw e;
+                    case RuntimeException e -> throw e;
+                    default -> throw new AssertionError(error);
+                }
+            });
+            assertThat(log.events("request")).hasSize(1); // the request itself is logged either way
+            var lines = log.events("unhandled_error");
+            assertThat(answer == null).isEqualTo(lines.isEmpty());
+            assertThat(response.getStatus()).isEqualTo(lines.isEmpty() ? 200 : 500);
+            return lines.stream().map(line -> line.get("error")).toList();
+        }
     }
 
     @Test

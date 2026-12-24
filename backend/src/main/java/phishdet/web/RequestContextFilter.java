@@ -25,7 +25,8 @@ import phishdet.log.EventLog;
  * 32-hex id like uuid4().hex;</li>
  * <li>refuses a request with more than one Content-Type header with 400, before auth;</li>
  * <li>times the request and writes its "request" log line; a 200 on /healthz isn't logged;</li>
- * <li>turns an exception nothing else handled into a JSON 500 and an {@code unhandled_error} line.</li>
+ * <li>turns an exception nothing else handled into a JSON 500 and an {@code unhandled_error} line, unless the client is
+ * gone.</li>
  * </ul>
  */
 public final class RequestContextFilter extends OncePerRequestFilter {
@@ -53,6 +54,9 @@ public final class RequestContextFilter extends OncePerRequestFilter {
                 chain.doFilter(request, response);
             }
         } catch (IOException | ServletException | RuntimeException unhandled) {
+            if (Requests.clientGone(unhandled)) {
+                return; // the request line below is still written
+            }
             EventLog.error("unhandled_error", "error", EventLog.errorName(rootCause(unhandled)), "request_id", requestId);
             if (!response.isCommitted()) {
                 setHeaders(response, requestId);

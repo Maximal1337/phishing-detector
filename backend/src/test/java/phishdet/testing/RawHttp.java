@@ -105,6 +105,24 @@ public final class RawHttp {
         }
     }
 
+    /**
+     * Sends {@code head} (its last line must be "Expect: 100-continue"), waits until the server has read it, sends
+     * {@code body} and resets the connection (RST), as a client that is killed or loses its network does.
+     */
+    public void reset(String head, String body) {
+        try (var socket = new Socket(InetAddress.getLoopbackAddress(), port)) {
+            socket.setSoTimeout(READ_TIMEOUT_MILLIS);
+            socket.getOutputStream().write((head + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            if (!line(socket.getInputStream()).startsWith("HTTP/1.1 100")) {
+                throw new IllegalStateException("no 100 Continue");
+            }
+            socket.getOutputStream().write(body.getBytes(StandardCharsets.UTF_8));
+            socket.setSoLinger(true, 0); // close() then sends RST instead of FIN
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** Sends {@code requests}, the last one with "Connection: close", and returns everything the server answers. */
     public String sendForAll(byte[] requests) {
         try (var socket = new Socket(InetAddress.getLoopbackAddress(), port)) {

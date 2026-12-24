@@ -52,7 +52,8 @@ public class ApiErrors {
      * Reading the request body failed (a broken chunked framing, a body cut short): a 400 without an error line. Tomcat
      * has already marked the response as a 400 when the read failed, so it answers through the /error page
      * (JsonErrorController), with this same body; without this handler the catch-all below would add a false
-     * unhandled_error line.
+     * unhandled_error line. A client that is gone altogether can't be answered: that ends in the catch-all, which writes
+     * no line for it either.
      */
     @ExceptionHandler(ClientDisconnected.class)
     ResponseEntity<Map<String, String>> clientDisconnected() {
@@ -108,8 +109,12 @@ public class ApiErrors {
         return body(HttpStatus.INTERNAL_SERVER_ERROR, "internal server error");
     }
 
+    /** Everything else is an error of the app, except that the client has closed the connection. */
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, String>> unhandled(Exception error, HttpServletRequest request) {
+        if (Requests.clientGone(error)) {
+            return null; // Spring writes nothing then
+        }
         EventLog.error("unhandled_error", "error", EventLog.errorName(error), "request_id", Requests.requestId(request));
         return body(HttpStatus.INTERNAL_SERVER_ERROR, "internal server error");
     }
