@@ -125,6 +125,9 @@ flowchart LR
   - A person has at most 16 open scans on an instance, and only one of them reads its body at a time. The seventeenth,
     and a scan that has waited 10 s for its turn, get 429 `{"error": "too many scans at once; wait for one to finish"}`.
   - At most 16 scans and history reads work at once, whoever sent them; the others wait.
+  - An instance takes at most 1,000 connections, and the next ones wait: more don't fit into its 1 GB of memory. Half of
+    that is for Java's heap; with three quarters, large mails and clients that didn't read their answers got the container
+    killed.
   - Virtual threads don't share the processor by time, and on half a processor Java runs them all on one real thread: a
     costly form would keep the health check waiting for as long as it is read. So eight real threads carry them
     (`-Djdk.virtualThreadScheduler.parallelism=8` in `backend/Dockerfile`), and the system shares the processor among
@@ -678,6 +681,9 @@ only in part. All this was the same in the submitted version.
 - The limits are for each person on each instance, not for all people together: several accounts can do more. They bound
   the memory that one account takes and put its costly forms one after the other, but many requests at full speed still
   keep the processor busy, and everybody else waits.
+- 1,000 connections that send or read slowly keep an instance from everybody else, the health check too, and nobody has
+  to be signed in for them. How many of such connections reach it through CloudFront and the load balancer has not been
+  tried.
 - While one browser tab uploads slowly, the same person's scan in another waits up to 10 s and is then asked to wait.
   An upload that broke off without closing its connection keeps the turn for 15 s, or up to 30 s in a multipart form:
   inside a part, Tomcat waits once more for the part's rest when it closes the part.

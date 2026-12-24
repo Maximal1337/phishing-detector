@@ -2,7 +2,8 @@
 # CI job "images", and scripts/ci_local.sh: build one image, check that its own user is 10001, and start it with the
 # hardening flags (read-only root, /tmp in memory, no capabilities, no privilege gain) and with no database, cache or
 # detector. /healthz must answer exactly {"status":"ok"} and Docker's health status must become
-# healthy. The API without any setting must also refuse every call: sign-in can't be left out by mistake.
+# healthy. The API's image must start with its JVM options, and without any setting it must refuse every call: sign-in
+# can't be left out by mistake.
 #
 #   scripts/ci_image_check.sh <name> <dockerfile> <container port>     (HOST_PORT overrides the published port)
 set -euo pipefail
@@ -35,6 +36,14 @@ trap - EXIT
 user=$(docker image inspect -f '{{.Config.User}}' "$image")
 if [[ $user != 10001 ]]; then
     fail "the image's user is '$user', not 10001"
+fi
+
+# Without these options the image works too, until a crafted form or a flood of large mails comes (backend/Dockerfile).
+if [[ $name == api ]]; then
+    entrypoint=$(docker image inspect -f '{{json .Config.Entrypoint}}' "$image")
+    for option in -XX:MaxRAMPercentage=50 -XX:MaxJavaStackTraceDepth=10 -Djdk.virtualThreadScheduler.parallelism=8; do
+        [[ $entrypoint == *"\"$option\""* ]] || fail "the image starts without $option"
+    done
 fi
 
 # A container left by an aborted run would block the name; the trap is set before the run, so it cleans up either way.

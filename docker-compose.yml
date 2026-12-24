@@ -55,7 +55,7 @@ services:
       <<: *cognito
       ACCESS_TOKEN_MAX_AGE: "300"  # seconds until a sign-in is checked again: a sign-out or a disable counts by then
       COOKIE_KEY: ${COOKIE_KEY:?set COOKIE_KEY in .env}
-    mem_limit: 768m
+    mem_limit: 1g  # as on ECS (infra/service/tasks.tf)
     stop_grace_period: 30s  # Spring's graceful shutdown waits up to 25 s for requests in flight
     networks:
       - edge

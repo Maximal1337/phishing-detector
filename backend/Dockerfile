@@ -51,12 +51,14 @@ EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=90s --retries=3 \
     CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000 && printf 'GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"ok\"' <&3"]
 # JVM options on the command line, not in JAVA_TOOL_OPTIONS: that variable makes the JVM print a plain-text line on
-# start, and every line of this service must be JSON. Heap: 75 % of the container's memory limit (the default is 25 %).
-# Out of memory, the JVM exits instead of running on half-broken; temporary files go to the /tmp tmpfs.
+# start, and every line of this service must be JSON. Heap: half of the container's memory limit (the default is a quarter).
+# Large mails fill whatever heap there is, and the JVM's other memory and the connections' buffers need about 400 MB
+# more: with 75 % of 1 GB the kernel killed the container. Out of heap, the JVM exits instead of running on half-broken;
+# temporary files go to the /tmp tmpfs.
 # Stack traces of 10 lines, not 1024: a 1 MiB form can make Tomcat throw and catch about 350,000 exceptions while it reads
 # the parts' headers, and most of their cost is the trace (2.9 s, 0.6 s with this). The log has only class names anyway.
 # Eight threads carry the virtual ones that serve the requests. By default there is one per processor, so one alone on half a
 # processor, and a virtual thread that computes gives way to no other: while it read a costly form (a second), nobody else
 # was served, the health check neither. The system shares the processor among eight.
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError", "-XX:MaxJavaStackTraceDepth=10", \
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+ExitOnOutOfMemoryError", "-XX:MaxJavaStackTraceDepth=10", \
     "-Djdk.virtualThreadScheduler.parallelism=8", "-Djava.io.tmpdir=/tmp", "-jar", "/app/phishdet-api.jar"]
