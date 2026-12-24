@@ -2,7 +2,7 @@
 # CI job "images", and scripts/ci_local.sh: build one image, check that its own user is 10001, and start it with the
 # hardening flags (read-only root, /tmp in memory, no capabilities, no privilege gain) and with no database, cache or
 # detector. /healthz must answer exactly {"status":"ok"} and Docker's health status must become
-# healthy. The API's image must start with its JVM options, and without any setting it must refuse every call: sign-in
+# healthy. The API's image must start with its JVM options and from unpacked jars, and without any setting it must refuse every call: sign-in
 # can't be left out by mistake.
 #
 #   scripts/ci_image_check.sh <name> <dockerfile> <container port>     (HOST_PORT overrides the published port)
@@ -44,6 +44,9 @@ if [[ $name == api ]]; then
     for option in -XX:MaxRAMPercentage=50 -XX:MaxJavaStackTraceDepth=10 -Djdk.virtualThreadScheduler.parallelism=8; do
         [[ $entrypoint == *"\"$option\""* ]] || fail "the image starts without $option"
     done
+    # A zip file holds its entries' names as they are. No match counts as 0, and a missing jar as nothing.
+    nested=$(docker run --rm --entrypoint grep "$image" -c BOOT-INF/lib/ /app/phishdet-api.jar) || true
+    [[ $nested == 0 ]] || fail "the libraries are inside /app/phishdet-api.jar: the API could hang (backend/Dockerfile)"
 fi
 
 # A container left by an aborted run would block the name; the trap is set before the run, so it cleans up either way.

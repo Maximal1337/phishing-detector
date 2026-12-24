@@ -2,8 +2,8 @@
 #   web      the React UI: npm ci without install scripts, type check, lint, tests, production build
 #   deps     the JDK with the Gradle wrapper and every locked dependency, checked against verification-metadata.xml
 #   test     the Java unit tests (docker build --target test); compose's java-tests service runs the integration tests
-#   build    the executable jar, with the UI in static/
-#   runtime  the JRE and the jar only: no JDK, Node, Gradle, curl or wget; user 10001
+#   build    the executable jar, with the UI in static/, unpacked into a small jar and its libraries
+#   runtime  the JRE and these jars only: no JDK, Node, Gradle, curl or wget; user 10001
 # Every base image is pinned by digest (the newest of its tag that was at least 7 days old).
 
 FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS web
@@ -32,13 +32,17 @@ CMD ["./gradlew", "--no-daemon", "--offline", "integrationTest"]
 
 FROM test AS build
 COPY --from=web --chown=10001:10001 /web/dist/ src/main/resources/static/
-RUN ./gradlew --no-daemon --offline bootJar
+# Unpacked, because Spring Boot's loader of jars within a jar can stop the API for good. A virtual thread that waits for
+# the file gives its carrier back and keeps the loader's lock; the threads that load classes meanwhile wait for the lock and
+# keep theirs. With all eight kept nobody goes on, /healthz neither: it happened to 5 of 50 fresh containers that got many
+# requests at once. The JDK's own class loader reads the unpacked jars, and doesn't give its carrier back.
+RUN ./gradlew --no-daemon --offline bootJar && java -Djarmode=tools -jar build/libs/phishdet-api.jar extract --destination build/app
 
 FROM eclipse-temurin:25.0.5.1_2-jre-noble@sha256:22979b66470fe2b26bfe2716793388ddcc131cc6965772f1d0383c8154138fdd AS runtime
 # The JRE image has neither curl nor wget (checked 2026-12-18).
 WORKDIR /app
-# Owned by root: the app's user can read the jar but not change it.
-COPY --from=build --chown=0:0 /work/build/libs/phishdet-api.jar /app/phishdet-api.jar
+# phishdet-api.jar and lib/. Owned by root: the app's user can read the jars but not change them.
+COPY --from=build --chown=0:0 /work/build/app/ /app/
 # For DB_SSLROOTCERT on AWS (backend/rds-ca/README.md).
 COPY --chown=0:0 --chmod=0444 backend/rds-ca/eu-north-1-bundle.pem /app/rds-ca.pem
 ARG APP_VERSION=dev

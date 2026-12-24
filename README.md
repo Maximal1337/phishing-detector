@@ -113,11 +113,12 @@ flowchart LR
   own that names the person's organisation. No retries on a timeout or a 5xx: a hostile
   input would cost twice. The detector being down or stuck gives 503 within about 11 s; its sync workers are killed
   after 10 s, so one slow input stalls one process, not the service.
-- **Bounded waits.** PostgreSQL: a connection within 3 s, statements 3 s, the socket 5 s; Valkey: 1 s, and after one
-  failure a scan skips the cache for the rest of its steps; Cognito: 2 s a call, and a few calls at once. The rest is
-  refused as busy, a sign-in with 429 and everything else with 503: a stranger's flood must not look like a fault of the
-  service, whose alarm on 5xx answers rolls a deployment back. A database outage gives the cautious verdict in about
-  6 s, and a scan with the cache down stays under 5 s (the fault runs check both).
+- **Bounded waits.** PostgreSQL: a connection within 3 s (the API reads the history once while it starts, so that the
+  first requests find one), statements 3 s, the socket 5 s; Valkey: 1 s, and after one failure a scan skips the cache
+  for the rest of its steps; Cognito: 2 s a call, and a few calls at once. The rest is refused as busy, a sign-in with
+  429 and everything else with 503: a stranger's flood must not look like a fault of the service, whose alarm on 5xx
+  answers rolls a deployment back. A database outage gives the cautious verdict in about 6 s, and a scan with the cache
+  down stays under 5 s (the fault runs check both).
 - **Slow clients.** Every request has a virtual thread, so a client that sends or reads byte by byte holds a connection and
   some memory, not one of a few threads that everybody shares. A client that falls silent in the middle of a request is
   given up after 15 s, or up to 30 s inside a multipart form. If its body is missing it gets 408, if its headers are, no
@@ -132,6 +133,8 @@ flowchart LR
     costly form would keep the health check waiting for as long as it is read. So eight real threads carry them
     (`-Djdk.virtualThreadScheduler.parallelism=8` in `backend/Dockerfile`), and the system shares the processor among
     these.
+  - The image holds the API's jar unpacked. With Spring Boot's loader for jars within a jar, many requests at once could
+    stop a fresh instance for good, because its virtual threads waited for each other (`backend/Dockerfile` has the details).
   - `contract_tests/slow_clients.py` attacks a running API in nine ways while a normal person works; CI runs a short version.
 - **The schema belongs to the migrate job** (Flyway, V1-V5), which runs as the owner before the API starts; the API
   never runs DDL and logs in as `phishdet_app`, a login that the same job makes. The `trusted` column is computed by
@@ -192,7 +195,7 @@ the reasons, the order of work, the estimated cost, and what is left out or unce
 |---|---|
 | `phishing_detector/` | The detector: parser, rule checks (`checks/`), weights and verdict (`scoring.py`), brand and TLD lists (`data/`), command line (`python -m phishing_detector`). Standard library only. |
 | `detector_service/` | `phishing_detector` as an internal HTTP service for the API (Flask on gunicorn), its image, and `requirements.lock`, which the test runner installs too. |
-| `backend/` | The Spring Boot API (Java 25, Gradle with locked and verified dependencies), its Flyway migrations, unit and integration tests, and `Dockerfile` (UI, dependencies, tests, jar, JRE runtime). |
+| `backend/` | The Spring Boot API (Java 25, Gradle with locked and verified dependencies), its Flyway migrations, unit and integration tests, and `Dockerfile` (UI, dependencies, tests, unpacked jar, JRE runtime). |
 | `frontend/` | The React UI (Vite, TypeScript, Tailwind), built into the API's image; `src/api/fixtures` are API responses the contract suite recorded. |
 | `standin/` | The local stand-in for Amazon Cognito: moto as a server with sessions added, its image and its hash lock. Never shipped. |
 | `docker-compose.yml` | The local stack (project `phishdet-triage`): api, migrate, first-admin, detector, db, cache, cognito. |
@@ -689,7 +692,13 @@ only in part. All this was the same in the submitted version.
   An upload that broke off without closing its connection keeps the turn for 15 s, or up to 30 s in a multipart form:
   inside a part, Tomcat waits once more for the part's rest when it closes the part.
 - A form that arrives byte by byte may take as long as it likes, and the API's shutdown waits for it for up to 25 s.
+- A client that takes in less than about 6 KB a second, with a very small receive window, can get the page's script cut
+  off.
 - CloudFront closes slow connections too, but AWS names no threshold, so the API doesn't rely on it.
+- An instance that has never had an answer from the detector asks it for its rules version first, for one scan or history
+  read after the other, 2 s each. If the detector takes the connections and stays silent from the instance's start on,
+  many scans at once get their 503 after 42 to 72 s and the history waits for 43 s, not the 11 s from above. The health
+  check goes on answering, and a detector that refuses connections gives 503 quickly.
 
 ## Assumptions
 
