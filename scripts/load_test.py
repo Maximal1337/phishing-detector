@@ -6,8 +6,9 @@
 Every worker thread keeps one connection (HTTPS for an https:// URL, plain HTTP for http://) and posts the synthetic
 samples to /api/scan. 80 % of the scans are unique (a random X-Load-Test header changes the email's SHA-256: a cache
 miss and a new history row), 20 % repeat a sample unchanged (cache hits after the first one). The unavailable column
-counts results with history_status "unavailable", busy the 503s that ask to try again in a few seconds (many workers
-refreshing their sign-in at once): the worker waits and goes on. At most 50 threads; only for your own deployment.
+counts results with history_status "unavailable", busy the answers that ask to try again: 503 with Retry-After (many
+workers refreshing their sign-in at once) and 429 (one person has at most 16 open scans on an instance, and all the
+workers are one person). The worker waits and goes on. At most 50 threads; only for your own deployment.
 
 Every worker signs in for itself as PHISHDET_NAME with PHISHDET_PASSWORD (from the environment, as smoke_test.py),
 before the step's time starts, and signs out after it. Use a person kept for load tests: with more than 20 sessions
@@ -88,9 +89,9 @@ def worker(url, cookies: dict[str, str], samples: list[bytes], end: float, resul
             data = response.read()
             status = response.status
             take_cookies(cookies, response.headers.get_all("Set-Cookie") or [])
-            if status == 503 and response.headers.get("Retry-After"):
+            if status == 429 or (status == 503 and response.headers.get("Retry-After")):
                 status = "busy"
-                time.sleep(float(response.headers["Retry-After"]))
+                time.sleep(float(response.headers.get("Retry-After") or 1))
             result = json.loads(data) if status == 200 else {}
             cached, unavailable = result.get("cached"), result.get("history_status") == "unavailable"
         except (OSError, http.client.HTTPException, ValueError) as exc:

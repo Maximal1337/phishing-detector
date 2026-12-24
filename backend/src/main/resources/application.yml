@@ -10,6 +10,11 @@ spring:
   lifecycle:
     # Below the load balancer's 30 s deregistration: requests in flight finish, then the API stops.
     timeout-per-shutdown-phase: 25s
+  threads:
+    virtual:
+      # A virtual thread for each request: a client that sends or reads slowly holds a connection and some memory, not one
+      # of a few threads that everybody shares.
+      enabled: true
   mvc:
     formcontent:
       filter:
@@ -43,10 +48,8 @@ server:
     basedir: /tmp/tomcat
     # Longer than the load balancer's 60 s idle timeout.
     keep-alive-timeout: 75s
-    threads:
-      # 16, not 200: with a pool of 8 connections, a scan never waits so long for one that the history is wrongly
-      # reported unavailable under load.
-      max: 16
+    # How long a client may send nothing, or not read its answer, before Tomcat closes the connection. The default is 60 s.
+    connection-timeout: 15s
     # Urlencoded bodies are read by the API itself (ScanInput); this bounds any other form Tomcat parses.
     max-http-form-post-size: 1MB
     # Tomcat's default, written down: after an early answer (401, 405, 413) Tomcat reads and drops up to 2 MB of the

@@ -113,7 +113,7 @@ public final class RawHttp {
      * {@code body} and resets the connection (RST), as a client that is killed or loses its network does.
      */
     public void reset(String head, String body) {
-        try (var socket = continued(head)) {
+        try (var socket = begin(head)) {
             socket.getOutputStream().write(body.getBytes(StandardCharsets.UTF_8));
             socket.setSoLinger(true, 0); // close() then sends RST instead of FIN
         } catch (IOException e) {
@@ -122,15 +122,15 @@ public final class RawHttp {
     }
 
     /**
-     * Sends {@code bodies} at the same time, each after {@code head} (without its Content-Length) on a connection of its
+     * Sends {@code bodies} at the same time, each after its own head (without the Content-Length) on a connection of its
      * own. Their last bytes, a form's closing boundary among them, are sent when the server works on all the requests, so
      * these overlap however slow the machine is.
      */
-    public List<Answer> sendTogether(String head, List<byte[]> bodies) {
+    public List<Answer> sendTogether(List<String> heads, List<byte[]> bodies) {
         var sockets = new ArrayList<Socket>();
         try {
-            for (var body : bodies) {
-                sockets.add(continued(head + "\r\nContent-Length: " + body.length + "\r\nExpect: 100-continue"));
+            for (int i = 0; i < bodies.size(); i++) {
+                sockets.add(begin(heads.get(i) + "\r\nContent-Length: " + bodies.get(i).length + "\r\nExpect: 100-continue"));
             }
             for (int i = 0; i < bodies.size(); i++) {
                 sockets.get(i).getOutputStream().write(bodies.get(i), 0, bodies.get(i).length - HELD);
@@ -151,8 +151,12 @@ public final class RawHttp {
         }
     }
 
-    /** A connection whose request the server has begun to work on: it has answered the head with 100 Continue. */
-    private Socket continued(String head) throws IOException {
+    /**
+     * A connection whose request the server has begun to work on: it has answered {@code head} (its last line must be
+     * "Expect: 100-continue") with 100 Continue. Tomcat sends that before the first filter runs. The body is the caller's
+     * to send.
+     */
+    public Socket begin(String head) throws IOException {
         var socket = new Socket(InetAddress.getLoopbackAddress(), port);
         try {
             socket.setSoTimeout(READ_TIMEOUT_MILLIS);
@@ -165,6 +169,11 @@ public final class RawHttp {
             socket.close();
             throw e;
         }
+    }
+
+    /** The answer on a connection from {@link #begin}. */
+    public static Answer answer(Socket socket) throws IOException {
+        return read(new BufferedInputStream(socket.getInputStream()));
     }
 
     /** Sends {@code requests}, the last one with "Connection: close", and returns everything the server answers. */

@@ -55,5 +55,8 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=90s --retries=3 \
 # Out of memory, the JVM exits instead of running on half-broken; temporary files go to the /tmp tmpfs.
 # Stack traces of 10 lines, not 1024: a 1 MiB form can make Tomcat throw and catch about 350,000 exceptions while it reads
 # the parts' headers, and most of their cost is the trace (2.9 s, 0.6 s with this). The log has only class names anyway.
+# Eight threads carry the virtual ones that serve the requests. By default there is one per processor, so one alone on half a
+# processor, and a virtual thread that computes gives way to no other: while it read a costly form (a second), nobody else
+# was served, the health check neither. The system shares the processor among eight.
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError", "-XX:MaxJavaStackTraceDepth=10", \
-    "-Djava.io.tmpdir=/tmp", "-jar", "/app/phishdet-api.jar"]
+    "-Djdk.virtualThreadScheduler.parallelism=8", "-Djava.io.tmpdir=/tmp", "-jar", "/app/phishdet-api.jar"]

@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
 import java.util.regex.Pattern;
 
 import org.springframework.context.annotation.Profile;
@@ -35,11 +36,19 @@ import phishdet.scan.ScanService;
 public class ScanController {
 
     public static final String EMPTY_INPUT = "send an email file (field 'email') or pasted text (field 'text')";
+    static final String TOO_MANY_SCANS = "too many scans at once; wait for one to finish";
     static final int DEFAULT_LIMIT = 20;
     static final int MAX_HISTORY = 100;
     private static final Pattern ASCII_INTEGER = Pattern.compile("[+-]?[0-9]+");
     private static final DateTimeFormatter SECONDS = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss");
 
+    final OpenScans open = new OpenScans(); // the tests look into it
+    /**
+     * At most 16 scans and history reads work at once, the others wait. With a pool of 8 connections none of the 16 waits so
+     * long for one that the history is wrongly reported unavailable. Never held while a body is read: that takes as long as
+     * the client likes.
+     */
+    private final Semaphore work = new Semaphore(16, true);
     private final ScanService scans;
     private final ScanStore store;
     private final DetectorClient detector;
@@ -54,34 +63,56 @@ public class ScanController {
 
     @PostMapping("/api/scan")
     public ResponseEntity<?> scan(@AuthenticationPrincipal Account person, HttpServletRequest request) throws IOException {
-        byte[] raw;
-        var mimetype = Requests.mimetype(request);
-        if (mimetype.equals("multipart/form-data")) {
+        try (var place = open.enter(person.sub())) {
+            if (place == null || !place.startReading()) {
+                return error(HttpStatus.TOO_MANY_REQUESTS, TOO_MANY_SCANS);
+            }
+            byte[] raw;
             try {
-                raw = ScanForm.input(request);
+                raw = input(request);
             } catch (ScanForm.TooLarge tooLarge) {
                 return error(HttpStatus.CONTENT_TOO_LARGE, tooLarge.getMessage());
+            } finally {
+                place.endReading(); // before the scan waits for anything else
             }
-        } else if (mimetype.equals("application/x-www-form-urlencoded")) {
-            // At most one byte more than the limit is read: a chunked body has no Content-Length, so nothing has
-            // checked its size yet. Tomcat drops the unread rest (up to max-swallow-size, then it closes the connection).
-            byte[] body;
-            try {
-                body = request.getInputStream().readNBytes(RequestSizeLimitFilter.MAX_BODY_BYTES + 1);
-            } catch (IOException readError) {
-                throw new ClientDisconnected(readError);
+            if (ScanInput.isBlank(raw)) {
+                return error(HttpStatus.BAD_REQUEST, EMPTY_INPUT);
             }
-            if (body.length > RequestSizeLimitFilter.MAX_BODY_BYTES) { // refused whole, not cut to its first MiB
-                return error(HttpStatus.CONTENT_TOO_LARGE, Requests.UPLOAD_TOO_LARGE);
-            }
-            raw = ScanInput.urlencodedField(body, "text").orElse("").getBytes(StandardCharsets.UTF_8);
-        } else {
-            raw = new byte[0];
+            return scanned(person, raw, request);
         }
-        if (ScanInput.isBlank(raw)) {
-            return error(HttpStatus.BAD_REQUEST, EMPTY_INPUT);
+    }
+
+    /** The bytes to scan, from the body; nothing when it isn't one of the two kinds of form. */
+    private static byte[] input(HttpServletRequest request) throws ScanForm.TooLarge, IOException {
+        var mimetype = Requests.mimetype(request);
+        if (mimetype.equals("multipart/form-data")) {
+            return ScanForm.input(request);
         }
-        var outcome = scans.scan(person, raw, Requests.requestId(request));
+        if (!mimetype.equals("application/x-www-form-urlencoded")) {
+            return new byte[0];
+        }
+        // At most one byte more than the limit is read: a chunked body has no Content-Length, so nothing has checked its
+        // size yet. Tomcat drops the unread rest (up to max-swallow-size, then it closes the connection).
+        byte[] body;
+        try {
+            body = request.getInputStream().readNBytes(RequestSizeLimitFilter.MAX_BODY_BYTES + 1);
+        } catch (IOException readError) {
+            throw new ClientDisconnected(readError);
+        }
+        if (body.length > RequestSizeLimitFilter.MAX_BODY_BYTES) { // refused whole, not cut to its first MiB
+            throw new ScanForm.TooLarge(Requests.UPLOAD_TOO_LARGE);
+        }
+        return ScanInput.urlencodedField(body, "text").orElse("").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private ResponseEntity<?> scanned(Account person, byte[] raw, HttpServletRequest request) {
+        ScanService.Outcome outcome;
+        work.acquireUninterruptibly();
+        try {
+            outcome = scans.scan(person, raw, Requests.requestId(request));
+        } finally {
+            work.release();
+        }
         var fields = new LinkedHashMap<String, Object>();
         fields.put("verdict", outcome.verdict());
         fields.put("score", outcome.score());
@@ -98,12 +129,15 @@ public class ScanController {
         int limit = limit(query == null ? null
                 : ScanInput.urlencodedField(query.getBytes(StandardCharsets.ISO_8859_1), "limit").orElse(null));
         List<ScanStore.StoredScan> rows;
+        work.acquireUninterruptibly();
         try {
             rows = store.latest(person, limit);
         } catch (RuntimeException error) {
             EventLog.warn("history_read_failed", "error", EventLog.errorName(error), "request_id",
                     Requests.requestId(request));
             return error(HttpStatus.SERVICE_UNAVAILABLE, "the scan history is unavailable");
+        } finally {
+            work.release();
         }
         var scans = rows.stream().map(row -> {
             var item = new LinkedHashMap<String, Object>();

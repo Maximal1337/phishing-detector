@@ -47,7 +47,7 @@ import software.amazon.awssdk.services.cognitoidentityprovider.model.UsernameExi
  *
  * <p>A call needs a {@link Calls}, which one HTTP request opens and closes (try-with-resources) and which holds that
  * request's place in one of three budgets. So calls can't go past a budget, a flood of sign-ins can't keep the people
- * who are signed in from working, and at most 8 of Tomcat's 16 threads wait for Cognito.
+ * who are signed in from working, and at most 8 requests wait for Cognito at once.
  */
 public final class Cognito {
 

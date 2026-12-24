@@ -354,19 +354,22 @@ class ScanFormHttpTest {
     }
 
     /**
-     * Sixteen different files, one for each of Tomcat's threads, all being read at once: every answer belongs to its own
-     * form. Four rounds: with one buffer for all of them, about three rounds in four have a wrong answer.
+     * Different files from sixteen people (one person's are read one after the other), all being read at once: every answer
+     * belongs to its own form. Four rounds: with one buffer for all of them, about three rounds in four have a wrong answer.
      */
     @Test
     void sixteenOfTheLargestFormsAtOnce() {
-        var head = "POST /api/scan HTTP/1.1\r\n" + new RawHttp(port).host() + "\r\nCookie: " + cookie() + "\r\nContent-Type: " + TYPE;
+        var heads = new ArrayList<String>();
+        for (int i = 0; i < 16; i++) { // cookie() makes a new person each time
+            heads.add("POST /api/scan HTTP/1.1\r\n" + new RawHttp(port).host() + "\r\nCookie: " + cookie() + "\r\nContent-Type: " + TYPE);
+        }
         int length = largestFile().length;
         for (int round = 0; round < 4; round++) {
             var files = new ArrayList<byte[]>();
             for (int i = 0; i < 16; i++) {
                 files.add(ClientForms.filled((char) ('a' + round + i), length));
             }
-            var answers = new RawHttp(port).sendTogether(head, files.stream().map(ScanFormHttpTest::emailForm).toList());
+            var answers = new RawHttp(port).sendTogether(heads, files.stream().map(ScanFormHttpTest::emailForm).toList());
             for (int i = 0; i < 16; i++) {
                 assertThat(answers.get(i).status()).as("%s", log.events("detector_unavailable")).isEqualTo(200);
                 assertThat(answers.get(i).json().path("email_sha256").asString()).as("round %d, form %d", round, i)

@@ -25,7 +25,7 @@ import redis.clients.jedis.util.JedisURIHelper;
 public final class JedisCache implements Cache {
 
     private static final int TIMEOUT_MILLIS = 1000;
-    private static final int POOL_SIZE = 16; // one per Tomcat thread (application.yml server.tomcat.threads.max)
+    private static final int POOL_SIZE = 16; // one for each scan that works at once (web/ScanController)
 
     private final RedisClient client;
 

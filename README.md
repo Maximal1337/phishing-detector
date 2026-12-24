@@ -118,6 +118,16 @@ flowchart LR
   refused as busy, a sign-in with 429 and everything else with 503: a stranger's flood must not look like a fault of the
   service, whose alarm on 5xx answers rolls a deployment back. A database outage gives the cautious verdict in about
   6 s, and a scan with the cache down stays under 5 s (the fault runs check both).
+- **Slow clients.** Every request has a virtual thread, so a client that sends or reads byte by byte holds a connection and
+  some memory, not one of a few threads that everybody shares. After 15 s without a byte its connection is closed.
+  - A person has at most 16 open scans on an instance, and only one of them reads its body at a time. The seventeenth,
+    and a scan that has waited 10 s for its turn, get 429 `{"error": "too many scans at once; wait for one to finish"}`.
+  - At most 16 scans and history reads work at once, whoever sent them; the others wait.
+  - Virtual threads don't share the processor by time, and on half a processor Java runs them all on one real thread: a
+    costly form would keep the health check waiting for as long as it is read. So eight real threads carry them
+    (`-Djdk.virtualThreadScheduler.parallelism=8` in `backend/Dockerfile`), and the system shares the processor among
+    these.
+  - `contract_tests/slow_clients.py` attacks a running API in nine ways while a normal person works; CI runs a short version.
 - **The schema belongs to the migrate job** (Flyway, V1-V5), which runs as the owner before the API starts; the API
   never runs DDL and logs in as `phishdet_app`, a login that the same job makes. The `trusted` column is computed by
   PostgreSQL, so the API needs no poisoning rule of its own.
@@ -477,11 +487,11 @@ python -m pytest -q          # in the environment above: tests/ only (pytest.ini
   `java` runs the Java integration tests against PostgreSQL, Valkey and the stand-in for Cognito, the contract suite
   against the API, the sign-in suite with two browsers on two instances, the differential run, the fault runs (database
   paused, stopped or unroutable, cache paused or stopped, detector stopped, Cognito paused, unroutable or down together
-  with the database, a flood of sign-ins, a slow input, the API stopped under load), smoke and the log checks; `all` runs `pytest` and `java`; `load` runs
-  `load_test.py` at 10 and 50 threads (local numbers). The differential run scans a fixed sequence
-  (`contract_tests/scenarios.py`) from an empty database and cache, once with Valkey and once without, and compares
-  every answer and the history with `contract_tests/oracle.py`, which runs the same steps through the detector library
-  with a history in memory.
+  with the database, a flood of sign-ins, a slow input, the API stopped under load, slow clients), smoke and the log
+  checks; `all` runs `pytest` and `java`; `load` runs `load_test.py` at 10 and 50 threads (local numbers). The
+  differential run scans a fixed sequence (`contract_tests/scenarios.py`) from an empty database and cache, once with
+  Valkey and once without, and compares every answer and the history with `contract_tests/oracle.py`, which runs the same
+  steps through the detector library with a history in memory.
 - **The CI jobs locally**: `bash scripts/ci_local.sh`. It needs Docker with buildx, Python 3.13 (as `python`, or set
   `PYTHON`), gitleaks v8.30.1 on `PATH`, `sha256sum` and `curl`; for `infra/` also terraform 1.17, tflint 0.65,
   checkov 3.4.0 and the AWS provider in the folder that `TF_PLUGIN_DIR` names (only CI downloads it).
@@ -659,6 +669,15 @@ only in part. All this was the same in the submitted version.
 - The tabs of a browser share the cookies, so they load anew when somebody signs in or out in one of them. A mail that was
   pasted in another tab but not checked yet is lost.
 - People can't be deleted, only disabled; their scans stay.
+
+**5. What slow clients and many scans still allow.**
+
+- The limits are for each person on each instance, not for all people together: several accounts can do more.
+- While one browser tab uploads slowly, the same person's scan in another waits up to 10 s and is then asked to wait.
+  An upload that broke off without closing its connection keeps the turn for 15 s, or 30 s inside a part of a form:
+  Tomcat waits once more for the part's rest when it closes the part.
+- A form that arrives byte by byte may take as long as it likes, and the API's shutdown waits for it for up to 25 s.
+- CloudFront closes slow connections too, but AWS names no threshold, so the API doesn't rely on it.
 
 ## Assumptions
 

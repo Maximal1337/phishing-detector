@@ -275,6 +275,11 @@ cmd_java() {
     (( phase == 0 ))  # the phase's own result, after its logs have been read
     "${COMPOSE[@]}" up -d --wait api >/dev/null
 
+    say "slow clients: 40 connections for 20 s next to a normal person (contract_tests/slow_clients.py has the longer runs)"
+    started=$(started_at api)
+    runner -e SLOW_CLIENTS=1 contract_tests/test_slow_clients.py -s
+    same_container api "$started"  # they didn't fill its memory either
+
     say "an unroutable database host (10.0.0.5) is never written to a log line"
     # The API and the migrate job each run once with DB_HOST=10.0.0.5: the API answers scans with the history
     # unavailable; the migrate job keeps retrying until it is stopped. Their logs are then checked like the others.

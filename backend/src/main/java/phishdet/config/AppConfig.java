@@ -49,7 +49,8 @@ public class AppConfig {
         config.setJdbcUrl(JdbcUrls.postgres(env.get("DB_HOST", "db"), env.get("DB_PORT", "5432"), env.get("DB_NAME", "phishdet")));
         config.setUsername(env.get("DB_USER", ""));
         config.setPassword(env.get("DB_PASSWORD", ""));
-        // At most 8 connections per instance; Tomcat has 16 threads, and a scan holds one only for its queries.
+        // At most 8 connections per instance for the 16 scans and history reads that work at once (web/ScanController); a
+        // scan holds one only for its queries.
         config.setMaximumPoolSize(8);
         config.setMinimumIdle(0); // no connection is opened before the first scan needs one
         // A scan waits at most 3 s for a connection (the default is 30 s), then reports the history unavailable.

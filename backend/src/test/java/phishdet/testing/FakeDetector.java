@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
@@ -30,7 +31,8 @@ import tools.jackson.databind.node.ObjectNode;
  * <p>Toy rules, by text in the input: "dmarc=pass" auth.dmarc_pass (0), "lookalike" sender.lookalike_domain
  * (35, the trusted signal), "verify your account" content.credential_request (45), "24 hours" content.urgency (10),
  * "http://192.0.2." links.ip_host (30); history.domain_flagged is 30. Verdicts: 50+ phishing, 25+ suspicious. Triggers:
- * "FAIL-RULES" answers 500 analysis_failed, "SLOW" waits {@link #slowMillis}, "RESET" closes without an answer.
+ * "FAIL-RULES" answers 500 analysis_failed, "SLOW" waits {@link #slowMillis}, "HOLD" waits for {@link #release},
+ * "RESET" closes without an answer.
  */
 public final class FakeDetector implements AutoCloseable {
 
@@ -47,6 +49,9 @@ public final class FakeDetector implements AutoCloseable {
     /** When set, /verdict answers 409 this many times before it accepts (a rollout in progress). */
     public final AtomicInteger mismatches = new AtomicInteger();
     public final AtomicInteger analyses = new AtomicInteger();
+    /** The analyses of "HOLD" that have come, and what they wait for. */
+    public final AtomicInteger held = new AtomicInteger();
+    public final CountDownLatch release = new CountDownLatch(1);
     public final AtomicInteger verdicts = new AtomicInteger();
     public final AtomicInteger versions = new AtomicInteger();
     public final AtomicInteger upgrades = new AtomicInteger();
@@ -93,6 +98,14 @@ public final class FakeDetector implements AutoCloseable {
         }
         if (text.contains("SLOW")) {
             sleep(slowMillis);
+        }
+        if (text.contains("HOLD")) {
+            held.incrementAndGet();
+            try {
+                release.await();
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
         }
         if (text.contains("FAIL-RULES")) {
             send(exchange, 500, JSON.createObjectNode().put("error", "analysis_failed").put("error_class", "ValueError"));

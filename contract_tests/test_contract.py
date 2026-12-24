@@ -306,9 +306,9 @@ def test_chunked_urlencoded_bodies_over_1_mib():
 
 
 def test_sixteen_bodies_of_short_pairs_at_once_leave_the_api_up():
-    # 1,048,576 bytes of "a&" each (524,288 pairs, no text field), 16 at once, one per Tomcat thread. The API walks the
-    # pairs one at a time; building them all first took about 30 MB per request. contract.sh checks afterwards that the
-    # API container was never restarted.
+    # 1,048,576 bytes of "a&" each (524,288 pairs, no text field), 16 at once, as many as one person may have open; the API
+    # reads them one after the other, and walks the pairs one at a time: building them all first took about 30 MB per
+    # request. contract.sh checks afterwards that the API container was never restarted.
     body = b"a&" * (MIB // 2)
     with ThreadPoolExecutor(16) as pool:
         answers = list(pool.map(lambda _: request("POST", "/api/scan", body, URLENCODED, timeout=60), range(16)))

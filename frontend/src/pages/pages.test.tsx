@@ -148,12 +148,15 @@ describe("the scan page", () => {
     expect(screen.getByText("Sender domain").nextElementSibling?.textContent).toBe(shown);
   });
 
-  it("shows the server's error message", async () => {
-    api({ scanAnswer: json({ error: "pasted text is larger than 500 KB" }, 413) });
+  it.each([
+    [413, "pasted text is larger than 500 KB"],
+    [429, "too many scans at once; wait for one to finish"],
+  ])("shows the server's error message (%i)", async (status, message) => {
+    api({ scanAnswer: json({ error: message }, status) });
     show("/");
     fireEvent.change(screen.getByLabelText(/Raw email/), { target: { value: "x" } });
     fireEvent.click(screen.getByRole("button", { name: "Scan" }));
-    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("pasted text is larger than 500 KB"));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(message));
   });
 
   it("sends a chosen file from Upload, says only the open tab is scanned, and clears it", async () => {

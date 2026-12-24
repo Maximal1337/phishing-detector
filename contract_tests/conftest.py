@@ -44,7 +44,7 @@ SECURITY_HEADERS = {
 EMPTY_INPUT_ERROR = "send an email file (field 'email') or pasted text (field 'text')"
 # The phases scripts/contract.sh selects with these variables skip every test of the other phases. A mistyped
 # phase name would skip them all and pass, so a session with one of them set must pass at least one test.
-PHASE_VARIABLES = ("FAULT", "DIFF_PHASE", "SESSIONS")
+PHASE_VARIABLES = ("FAULT", "DIFF_PHASE", "SESSIONS", "SLOW_CLIENTS")
 
 
 # The people accounts.py makes: acme's admin, analyst and employee, and the admin of another organisation.
