@@ -15,8 +15,8 @@ import phishdet.config.Env;
 /**
  * Settings the API doesn't support make it refuse to start, rather than run with less than its owner meant:
  * AUTH_SECRET_ARN and DB_SECRET_ARN, which name credentials in Secrets Manager that the API can't read, a check of the
- * database's certificate without the authority's own, and sign-in settings (COGNITO_*, COOKIE_KEY) that are incomplete or
- * unsafe. No reason repeats a value.
+ * database's certificate without the authority's own, a migrate job without a password for the API's login, and sign-in
+ * settings (COGNITO_*, COOKIE_KEY) that are incomplete or unsafe. No reason repeats a value.
  */
 public final class StartupGuard {
 
@@ -28,8 +28,11 @@ public final class StartupGuard {
     private StartupGuard() {
     }
 
-    /** Why the image must not start with this environment, if it mustn't; {@code firstAdmin}: as the first-admin job. */
-    public static Optional<String> refusal(Env env, boolean firstAdmin) {
+    /** The three ways to start the image (PhishdetApplication). */
+    public enum Job { API, MIGRATE, FIRST_ADMIN }
+
+    /** Why the image must not start as this job with this environment, if it mustn't. */
+    public static Optional<String> refusal(Env env, Job job) {
         for (var name : List.of("AUTH_SECRET_ARN", "DB_SECRET_ARN")) {
             if (env.isSet(name)) {
                 return Optional.of(name + " is set, but the API reads no secrets by itself; set DB_USER and DB_PASSWORD,"
@@ -41,7 +44,10 @@ public final class StartupGuard {
             return Optional.of("DB_SSLMODE verify-ca and verify-full need DB_SSLROOTCERT: a readable file with the certificates"
                     + " of the database's authority");
         }
-        return signIn(env, firstAdmin);
+        if (job == Job.MIGRATE && !env.isSet("APP_DB_PASSWORD")) {
+            return Optional.of("the migrate job needs APP_DB_PASSWORD, the password for the API's database login");
+        }
+        return signIn(env, job == Job.FIRST_ADMIN);
     }
 
     /** Without this check the API would start and only report the history unavailable, scan after scan. */

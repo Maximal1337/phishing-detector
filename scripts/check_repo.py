@@ -5,7 +5,7 @@
   never pulls it (`pull_policy: never`);
 - in a workflow, every image: and every image given to `docker run` is pinned by @sha256:, and every uses: is a full
   40-hex commit SHA;
-- backend/gradlew, scripts/*.sh and db/init/*.sh are executable in git (100755), whatever the checkout's OS;
+- backend/gradlew, scripts/*.sh and backend/src/test/*.sh are executable in git (100755), whatever the checkout's OS;
 - no file in the index has CRLF or mixed line endings, except *.bat (.gitattributes);
 - no tracked file, and no commit since main (its message or any file of its tree), refers to the private working
   notes, which are not part of this repository (their ids and section numbers mean nothing here). Every commit is
@@ -48,7 +48,7 @@ NOTES_REFERENCE = re.compile(
 ACCOUNT_ID = re.compile(r"(?<![0-9A-Fa-f])[0-9]{12}(?![0-9A-Fa-f])")
 EXAMPLE_ACCOUNT_IDS = {"111122223333", "123456789012", "000000000000"}
 HISTORY_BASES = ("main", "origin/main")  # the commits checked are those of <base>..HEAD
-EXECUTABLE = re.compile(r"backend/gradlew|(scripts|db/init)/[^/]+\.sh")
+EXECUTABLE = re.compile(r"backend/gradlew|(scripts|backend/src/test)/[^/]+\.sh")
 
 
 def git(root: Path, *args: str) -> str:

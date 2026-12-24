@@ -37,7 +37,7 @@ dependencies {
     implementation("org.flywaydb:flyway-core")
     implementation("org.flywaydb:flyway-database-postgresql")
     implementation("redis.clients:jedis")
-    runtimeOnly("org.postgresql:postgresql")
+    implementation("org.postgresql:postgresql") // its alterUserPassword (migrate/ApiLogin)
 
     // Amazon Cognito (sign-in, people, roles): the AWS SDK's Cognito client with the JDK's own HTTP client
     // (url-connection-client) instead of its Apache and Netty clients, and Nimbus for the access token's signature.

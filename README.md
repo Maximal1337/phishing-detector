@@ -119,8 +119,8 @@ flowchart LR
   service, whose alarm on 5xx answers rolls a deployment back. A database outage gives the cautious verdict in about
   6 s, and a scan with the cache down stays under 5 s (the fault runs check both).
 - **The schema belongs to the migrate job** (Flyway, V1-V5), which runs as the owner before the API starts; the API
-  never runs DDL and logs in as `phishdet_app`. The `trusted` column is computed by PostgreSQL, so the API needs no
-  poisoning rule of its own.
+  never runs DDL and logs in as `phishdet_app`, a login that the same job makes. The `trusted` column is computed by
+  PostgreSQL, so the API needs no poisoning rule of its own.
 - **Tomcat reads the forms**, and only the one of `POST /api/scan`, after the sign-in check, in memory
   (`backend/src/main/java/phishdet/web/ScanForm.java`; the limits are in `config/WebConfig.java` and `application.yml`).
   The bytes it finds decide the email's SHA-256, its cache key and its history row. So the tests hold forms written as
@@ -179,7 +179,6 @@ the reasons, the order of work, the estimated cost, and what is left out or unce
 | `detector_service/` | `phishing_detector` as an internal HTTP service for the API (Flask on gunicorn), its image, and `requirements.lock`, which the test runner installs too. |
 | `backend/` | The Spring Boot API (Java 25, Gradle with locked and verified dependencies), its Flyway migrations, unit and integration tests, and `Dockerfile` (UI, dependencies, tests, jar, JRE runtime). |
 | `frontend/` | The React UI (Vite, TypeScript, Tailwind), built into the API's image; `src/api/fixtures` are API responses the contract suite recorded. |
-| `db/init/` | Creates the API's database login when the compose volume is new. |
 | `standin/` | The local stand-in for Amazon Cognito: moto as a server with sessions added, its image and its hash lock. Never shipped. |
 | `docker-compose.yml` | The local stack (project `phishdet-triage`): api, migrate, first-admin, detector, db, cache, cognito. |
 | `samples/` | Fifteen synthetic samples (13 emails with headers, 2 body-only texts). |
@@ -245,9 +244,10 @@ database.
   of that version: its database is the volume `phishdet-triage_pgdata`, and the submitted version's
   `phishing-detector_db-data` is neither mounted nor migrated.
 - **Two database logins.** `POSTGRES_USER` / `POSTGRES_PASSWORD` own the schema; only the `migrate` job uses them.
-  The API logs in as `phishdet_app` with `APP_DB_PASSWORD` and may only read and add scan rows. The login is created
-  when the volume is new (`db/init/10-app-login.sh`), so changing either password later needs `down -v` (and loses the
-  local history), as with the submitted version's stack.
+  The API logs in as `phishdet_app` with `APP_DB_PASSWORD` and may only read and add scan rows. The `migrate` job makes
+  that login after the migrations and gives it the password at every run, so a new `APP_DB_PASSWORD` needs only another
+  `up`. PostgreSQL reads `POSTGRES_PASSWORD` once, when the volume is new: changing that needs `down -v` (and loses the
+  local history).
 - **If `up` stops at `first-admin` or `cognito`**, its log says why (`... logs first-admin cognito`): the rule that the
   name or the password in `.env` breaks, or the ids to put into the compose file.
 - **The stand-in for Cognito keeps people in memory.** When it restarts it knows nobody. Run `up` again: `first-admin`

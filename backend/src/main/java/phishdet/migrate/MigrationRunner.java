@@ -21,8 +21,9 @@ import phishdet.migrate.migrations.V2__TrustedFlagIndex;
 
 /**
  * The one-shot schema job (profile {@code migrate}, the compose service {@code migrate}). It connects as the schema
- * owner (DB_MIGRATION_USER / DB_MIGRATION_PASSWORD), runs the Flyway migrations, logs {@code schema_migrated} and
- * exits; the API itself never runs DDL, so instances that start at once never race for the schema lock.
+ * owner (DB_MIGRATION_USER / DB_MIGRATION_PASSWORD), runs the Flyway migrations, logs {@code schema_migrated}, makes the
+ * API's login (ApiLogin) and exits; the API itself never runs DDL, so instances that start at once never race for the
+ * schema lock.
  *
  * <ul>
  * <li>baselineOnMigrate with baseline 0: a database made by the submitted Python app's migrate() has no Flyway history,
@@ -65,6 +66,14 @@ public class MigrationRunner implements ApplicationRunner {
         var changes = result.migrations.stream().map(m -> "V" + m.version + " " + m.description).toList();
         EventLog.info("schema_migrated", "changes", changes, "seconds",
                 Math.round((System.nanoTime() - started) / 10_000_000.0) / 100.0);
+        try (var owner = DriverManager.getConnection(url(env), properties(env))) {
+            ApiLogin.set(owner, env.get("APP_DB_PASSWORD", ""));
+        } catch (SQLException refused) {
+            EventLog.error("api_login_failed", "sql_state", refused.getSQLState(),
+                    "error", EventLog.errorName(rootCause(refused)));
+            throw new IllegalStateException("the API's login was not set", refused);
+        }
+        EventLog.info("api_login_set");
     }
 
     /**

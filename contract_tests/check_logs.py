@@ -51,7 +51,7 @@ PHASES = {
     # the detector: every scan through the API calls it
     "detector": {("detector_request", None): 100},
     # the migrate job: it ran and finished at least once
-    "migrate": {("schema_migrated", None): 1},
+    "migrate": {("schema_migrated", None): 1, ("api_login_set", None): 1},
     # the first-admin job: every start of the stack runs it
     "first-admin": {("session_tracking_on", None): 1, ("organisation_ready", None): 1},
 }  # fmt: skip

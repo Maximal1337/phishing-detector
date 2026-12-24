@@ -69,7 +69,7 @@ public final class TestDatabase implements AutoCloseable {
         return connect(name, user(), password());
     }
 
-    /** A connection as the API's login, created here as db/init/10-app-login.sh does in compose. */
+    /** A connection as the API's login, made here by the superuser (RdsLikeIT has the one that the migrate job makes). */
     public Connection app() throws SQLException {
         ensureAppLogin();
         return connect(name, APP_USER, APP_PASSWORD);

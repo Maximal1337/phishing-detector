@@ -17,5 +17,6 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'S
 ALTER SYSTEM SET ssl = on;
 ALTER SYSTEM SET logging_collector = on;
 ALTER SYSTEM SET log_statement = 'all';
+ALTER SYSTEM SET password_encryption = 'md5'; -- the job must not leave the choice to the server
 CREATE ROLE rds_owner LOGIN CREATEROLE PASSWORD 'ci-only-owner';
 SQL

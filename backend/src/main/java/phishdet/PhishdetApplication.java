@@ -14,6 +14,7 @@ import org.springframework.boot.servlet.autoconfigure.HttpEncodingAutoConfigurat
 import org.springframework.boot.transaction.autoconfigure.TransactionAutoConfiguration;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import phishdet.StartupGuard.Job;
 import phishdet.config.Env;
 import phishdet.log.EventLog;
 
@@ -21,8 +22,9 @@ import phishdet.log.EventLog;
  * The triage API: the scan, history and version endpoints and the UI, with the Python detector as an internal service.
  *
  * <p>Three ways to start the same image: without arguments it serves the API on port 8000; with
- * {@code --spring.profiles.active=migrate} it runs the Flyway migrations as the schema owner and exits; with
- * {@code --spring.profiles.active=first-admin} it makes an organisation and its first admin in Cognito and exits.
+ * {@code --spring.profiles.active=migrate} it runs the Flyway migrations as the schema owner, sets the API's database
+ * login and exits; with {@code --spring.profiles.active=first-admin} it makes an organisation and its first admin in
+ * Cognito and exits.
  *
  * <p>The database, the transaction manager and the users are wired by hand (config/), so the auto-configurations that
  * would otherwise create them are excluded.
@@ -41,8 +43,9 @@ public class PhishdetApplication {
 
     public static void main(String[] args) {
         var arguments = Arrays.asList(args);
-        boolean firstAdmin = arguments.contains("--spring.profiles.active=first-admin");
-        var refusal = StartupGuard.refusal(Env.system(), firstAdmin);
+        var job = arguments.contains("--spring.profiles.active=migrate") ? Job.MIGRATE
+                : arguments.contains("--spring.profiles.active=first-admin") ? Job.FIRST_ADMIN : Job.API;
+        var refusal = StartupGuard.refusal(Env.system(), job);
         if (refusal.isPresent()) {
             EventLog.error("startup_refused", "reason", refusal.get());
             System.exit(1);
@@ -58,7 +61,7 @@ public class PhishdetApplication {
             System.exit(1);
             return;
         }
-        if (firstAdmin || arguments.contains("--spring.profiles.active=migrate")) {
+        if (job != Job.API) {
             System.exit(SpringApplication.exit(context)); // a one-shot job is done and has logged its result
         }
     }

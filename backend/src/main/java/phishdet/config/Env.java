@@ -8,7 +8,8 @@ import java.util.TreeSet;
  * placeholder resolution, so a password that contains "${" is taken literally. Tests pass their own map.
  *
  * <p>The names: APP_VERSION, DB_HOST, DB_PORT, DB_NAME, DB_SSLMODE, DB_SSLROOTCERT, DB_USER, DB_PASSWORD,
- * DB_MIGRATION_USER, DB_MIGRATION_PASSWORD, CACHE_URL, DETECTOR_URL; AUTH_SECRET_ARN and DB_SECRET_ARN are refused.
+ * CACHE_URL, DETECTOR_URL; AUTH_SECRET_ARN and DB_SECRET_ARN are refused. The migrate job: DB_MIGRATION_USER,
+ * DB_MIGRATION_PASSWORD, APP_DB_PASSWORD (the API's DB_PASSWORD).
  * Sign-in: COGNITO_REGION, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, COGNITO_ISSUER, COGNITO_JWKS_URL, COGNITO_ENDPOINT (the
  * local stand-in only), COOKIE_KEY, ACCESS_TOKEN_MAX_AGE. The first-admin job: ORG_NAME, ORG_ADMIN, ORG_ADMIN_PASSWORD.
  */

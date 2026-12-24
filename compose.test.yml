@@ -114,6 +114,7 @@ services:
       DB_NAME: phishdet
       DB_MIGRATION_USER: phishdet
       DB_MIGRATION_PASSWORD: ci-only
+      APP_DB_PASSWORD: ci-only-app  # for phishdet_app, the API's login, which this job makes
     depends_on:
       db-java:
         condition: service_healthy
@@ -155,13 +156,6 @@ services:
 
   db-java:
     <<: *postgres
-    environment:
-      POSTGRES_DB: phishdet
-      POSTGRES_USER: phishdet
-      POSTGRES_PASSWORD: ci-only
-      APP_DB_PASSWORD: ci-only-app  # db/init/10-app-login.sh creates the API's login with it
-    volumes:
-      - ./db/init:/docker-entrypoint-initdb.d:ro
 
   cache-java:
     <<: *valkey

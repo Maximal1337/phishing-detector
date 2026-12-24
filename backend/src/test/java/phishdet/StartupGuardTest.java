@@ -14,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import phishdet.StartupGuard.Job;
 import phishdet.config.Env;
 
 /** Which settings the image starts with. */
@@ -36,7 +37,7 @@ class StartupGuardTest {
     }
 
     private static void refused(Env env, String about) {
-        assertThat(StartupGuard.refusal(env, false)).hasValueSatisfying(reason -> assertThat(reason).contains(about));
+        assertThat(StartupGuard.refusal(env, Job.API)).hasValueSatisfying(reason -> assertThat(reason).contains(about));
     }
 
     @Test
@@ -60,13 +61,20 @@ class StartupGuardTest {
             refused(env("DB_SSLMODE", mode, "DB_SSLROOTCERT", files.toString()), "DB_SSLROOTCERT");
             refused(env("DB_SSLMODE", mode, "DB_SSLROOTCERT", noCertificate), "DB_SSLROOTCERT");
         }
-        assertThat(StartupGuard.refusal(env("DB_SSLMODE", "require"), false)).as("checks no certificate").isEmpty();
+        assertThat(StartupGuard.refusal(env("DB_SSLMODE", "require"), Job.API)).as("checks no certificate").isEmpty();
+    }
+
+    @Test
+    void theMigrateJobNeedsThePasswordOfTheApisLogin() {
+        assertThat(StartupGuard.refusal(new Env(Map.of()), Job.MIGRATE)).hasValueSatisfying(
+                reason -> assertThat(reason).contains("APP_DB_PASSWORD"));
+        assertThat(StartupGuard.refusal(new Env(Map.of("APP_DB_PASSWORD", "x")), Job.MIGRATE)).isEmpty();
     }
 
     @Test
     void allOfTheSettingsOrNone() {
-        assertThat(StartupGuard.refusal(env(), false)).isEmpty();
-        assertThat(StartupGuard.refusal(new Env(Map.of()), false)).as("sign-in isn't configured").isEmpty();
+        assertThat(StartupGuard.refusal(env(), Job.API)).isEmpty();
+        assertThat(StartupGuard.refusal(new Env(Map.of()), Job.API)).as("sign-in isn't configured").isEmpty();
     }
 
     @ParameterizedTest
@@ -87,16 +95,16 @@ class StartupGuardTest {
         refused(env("COOKIE_KEY", "k".repeat(42)), "at least 43");
         refused(env("COOKIE_KEY", KEY + " k"), "at least 43");
         refused(env("COOKIE_KEY", KEY + "\u00E9"), "at least 43");
-        assertThat(StartupGuard.refusal(env("COOKIE_KEY", KEY + "+/=_-"), false)).isEmpty();
-        assertThat(StartupGuard.refusal(env("COOKIE_KEY", "zz zz"), false).orElseThrow()).doesNotContain("zz zz");
+        assertThat(StartupGuard.refusal(env("COOKIE_KEY", KEY + "+/=_-"), Job.API)).isEmpty();
+        assertThat(StartupGuard.refusal(env("COOKIE_KEY", "zz zz"), Job.API).orElseThrow()).doesNotContain("zz zz");
     }
 
     @Test
     void theFirstAdminJobNeedsNoCookieKeyButAllTheRest() {
-        assertThat(StartupGuard.refusal(env("COOKIE_KEY", ""), true)).isEmpty();
-        assertThat(StartupGuard.refusal(env("COOKIE_KEY", "short"), true)).as("not even read").isEmpty();
-        assertThat(StartupGuard.refusal(env("COGNITO_ISSUER", ""), true)).isPresent();
-        assertThat(StartupGuard.refusal(new Env(Map.of()), true)).isPresent();
+        assertThat(StartupGuard.refusal(env("COOKIE_KEY", ""), Job.FIRST_ADMIN)).isEmpty();
+        assertThat(StartupGuard.refusal(env("COOKIE_KEY", "short"), Job.FIRST_ADMIN)).as("not even read").isEmpty();
+        assertThat(StartupGuard.refusal(env("COGNITO_ISSUER", ""), Job.FIRST_ADMIN)).isPresent();
+        assertThat(StartupGuard.refusal(new Env(Map.of()), Job.FIRST_ADMIN)).isPresent();
     }
 
     @Test
@@ -105,17 +113,18 @@ class StartupGuardTest {
         refused(env("COGNITO_ISSUER", "https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_Test/"), "COGNITO_ISSUER");
         refused(env("COGNITO_REGION", "us-east-1"), "COGNITO_REGION");
         refused(env("COGNITO_JWKS_URL", "http://cognito:5000/keys"), "https");
-        assertThat(StartupGuard.refusal(env("COGNITO_JWKS_URL", "http://cognito:5000/keys"), true)).as("the job too").isPresent();
+        assertThat(StartupGuard.refusal(env("COGNITO_JWKS_URL", "http://cognito:5000/keys"), Job.FIRST_ADMIN)).as("the job too")
+                .isPresent();
         assertThat(StartupGuard.refusal(env("COGNITO_JWKS_URL", "http://cognito:5000/keys", "COGNITO_ENDPOINT",
-                "http://cognito:5000"), false)).isEmpty();
+                "http://cognito:5000"), Job.API)).isEmpty();
     }
 
     @Test
     void theStandInIsNeverUsedOnEcs() {
         var standIn = env("COGNITO_ENDPOINT", "http://cognito:5000", "ECS_CONTAINER_METADATA_URI_V4", "http://169.254.170.2/v4/x");
         refused(standIn, "ECS");
-        assertThat(StartupGuard.refusal(standIn, true)).as("the job too").isPresent();
-        assertThat(StartupGuard.refusal(env("ECS_CONTAINER_METADATA_URI_V4", "http://169.254.170.2/v4/x"), false)).isEmpty();
+        assertThat(StartupGuard.refusal(standIn, Job.FIRST_ADMIN)).as("the job too").isPresent();
+        assertThat(StartupGuard.refusal(env("ECS_CONTAINER_METADATA_URI_V4", "http://169.254.170.2/v4/x"), Job.API)).isEmpty();
     }
 
     @ParameterizedTest
@@ -127,6 +136,6 @@ class StartupGuardTest {
     @ParameterizedTest
     @ValueSource(strings = {"10", "30", "300"})
     void andTheEndsCount(String age) {
-        assertThat(StartupGuard.refusal(env("ACCESS_TOKEN_MAX_AGE", age), false)).isEmpty();
+        assertThat(StartupGuard.refusal(env("ACCESS_TOKEN_MAX_AGE", age), Job.API)).isEmpty();
     }
 }

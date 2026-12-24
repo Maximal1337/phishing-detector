@@ -82,6 +82,7 @@ services:
       DB_NAME: phishdet
       DB_MIGRATION_USER: ${POSTGRES_USER:-phishdet}  # the owner of the schema
       DB_MIGRATION_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}  # for phishdet_app, the login that the api uses
     mem_limit: 512m
     networks:
       - backend
@@ -146,10 +147,8 @@ services:
       POSTGRES_DB: phishdet
       POSTGRES_USER: ${POSTGRES_USER:-phishdet}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}  # read by db/init/10-app-login.sh only
     volumes:
       - pgdata:/var/lib/postgresql
-      - ./db/init:/docker-entrypoint-initdb.d:ro  # runs only when the volume is new
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d phishdet"]
       interval: 5s
