@@ -23,6 +23,8 @@ def test_a_normal_person_works_on_next_to_slow_clients(kind, held):
     print(json.dumps(result))
     assert result["broken"] == []
     assert result["attacker"]["held"] >= held, "the attack itself didn't happen"
+    if kind == "nobody-unread":
+        assert result["attacker"]["opened"] > 40, "the API gave up nobody who doesn't read, or the attacker didn't notice"
 
 
 def silent_scan(browser, started: float) -> tuple[bytes, float]:
