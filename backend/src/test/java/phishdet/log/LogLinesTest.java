@@ -2,7 +2,15 @@ package phishdet.log;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.stream.IntStream;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.LoggerContext;
@@ -22,6 +30,43 @@ class LogLinesTest {
             assertThat(line.keySet()).containsExactly("event", "ts", "level", "error", "request_id");
             assertThat(line).containsEntry("event", "cache_failed").containsEntry("level", "WARN");
         }
+    }
+
+    /** Stdout is stuck on the first line: the others go on at once, and their lines come out whole when it moves again. */
+    @Test
+    @Timeout(30)
+    void nobodyWaitsForTheLineOfAnother() throws Exception {
+        var stdout = System.out;
+        var written = new ByteArrayOutputStream();
+        var stuck = new CountDownLatch(1);
+        var free = new CountDownLatch(1);
+        System.setOut(new PrintStream(written, true, StandardCharsets.UTF_8) {
+            @Override
+            public void print(String line) {
+                stuck.countDown();
+                try {
+                    free.await();
+                } catch (InterruptedException impossible) {
+                    throw new IllegalStateException(impossible);
+                }
+                super.print(line);
+            }
+        });
+        try {
+            var first = Thread.ofVirtual().start(() -> EventLog.info("line", "n", 0));
+            stuck.await();
+            var others = IntStream.rangeClosed(1, 200).mapToObj(n -> Thread.ofVirtual().start(() -> EventLog.info("line", "n", n))).toList();
+            for (var other : others) {
+                assertThat(other.join(Duration.ofSeconds(5))).as("done while stdout is stuck").isTrue();
+            }
+            free.countDown();
+            first.join();
+        } finally {
+            free.countDown();
+            System.setOut(stdout);
+        }
+        assertThat(written.toString(StandardCharsets.UTF_8).lines().map(line -> JSON.readTree(line).path("n").asInt()))
+                .containsExactlyInAnyOrderElementsOf(IntStream.rangeClosed(0, 200).boxed().toList());
     }
 
     @Test

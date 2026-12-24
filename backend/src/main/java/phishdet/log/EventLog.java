@@ -6,6 +6,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -23,7 +26,8 @@ public final class EventLog {
     private static final String ERROR = "ERROR";
 
     private static final JsonMapper JSON = JsonMapper.shared();
-    private static final Object LOCK = new Object();
+    private static final Queue<String> LINES = new ConcurrentLinkedQueue<>();
+    private static final ReentrantLock WRITING = new ReentrantLock();
     private static volatile Consumer<String> sink = EventLog::toStdout;
 
     private EventLog() {
@@ -61,11 +65,23 @@ public final class EventLog {
         return error.getClass().getSimpleName();
     }
 
+    /**
+     * No thread waits for another's line: the one that writes takes the lines that came meanwhile along. With a plain lock
+     * hundreds of requests stood in line for it under load, because a virtual thread that gets a lock must still wait for
+     * its turn on the processor.
+     */
     private static void toStdout(String json) {
-        PrintStream out = System.out;
-        synchronized (LOCK) {
-            out.print(json + "\n");
-            out.flush();
+        LINES.add(json + "\n");
+        while (!LINES.isEmpty() && WRITING.tryLock()) { // looks again, for a line that came just before the unlock
+            try {
+                PrintStream out = System.out;
+                for (String line = LINES.poll(); line != null; line = LINES.poll()) {
+                    out.print(line);
+                }
+                out.flush();
+            } finally {
+                WRITING.unlock();
+            }
         }
     }
 
