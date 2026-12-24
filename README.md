@@ -302,6 +302,10 @@ With the local application running, use `docker compose up -d --wait grafana` an
 [Grafana](http://127.0.0.1:3000/). To start the application and dashboard together from a configured
 checkout, run `docker compose --profile grafana up -d --build --wait`. The default stack stays unchanged.
 
+To start monitoring every time, add `COMPOSE_PROFILES=grafana` to your local `.env`.
+Then `docker compose up -d --wait` starts the full stack and `docker compose down` stops it.
+Run `docker compose stop grafana metrics probe` before removing the setting to disable monitoring.
+
 The dashboard opens in read-only mode without a login. Keep the port on loopback. The internal
 Prometheus and Blackbox Exporter containers publish no ports. Every 10 seconds they check the API and
 detector health pages, the PostgreSQL TCP port and Valkey PING. The chart measures probe latency.
