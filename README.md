@@ -476,8 +476,10 @@ Network on; each lock lists only releases at least 7 days old.
   that one command, because `@tailwindcss/oxide-wasm32-wasi` bundles its own packages. `npm ci` in the image build
   runs with `allow-remote=none`. After any regeneration, `python scripts/check_release_age.py frontend/package-lock.json`
   must pass: it fails on any package resolved from outside the npm registry or without a sha512 hash.
-- Gradle: `./gradlew dependencies --write-locks` and `--write-verification-metadata sha256` inside the JDK image, then
-  compare the new hashes with the checksum files on Maven Central before committing.
+- Gradle, inside the JDK image and in one command, because a changed version doesn't pass the old list of hashes:
+  `./gradlew --write-locks --write-verification-metadata sha256 dependencies resolveDependencies`. Empty `<components>`
+  first, so that the old versions leave the list, and start with an empty Gradle cache: Gradle leaves out the parent
+  POMs that it has already read. Then compare the new hashes with the checksum files on Maven Central before committing.
 - `python scripts/check_release_age.py <locks>` checks the 7-day rule against the registries for every lock.
 
 ### Tests

@@ -8,7 +8,7 @@ buildscript {
 
 plugins {
     java
-    id("org.springframework.boot") version "4.2.0"
+    id("org.springframework.boot") version "4.2.1"
 }
 
 group = "phishdet"
