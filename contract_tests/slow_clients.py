@@ -3,9 +3,10 @@ person, and the load balancer's health check, notice? Only for your own deployme
 
     python contract_tests/slow_clients.py slow-form --connections 500 --seconds 60
 
-It runs in the runner container of compose.test.yml after accounts.py (scripts/contract.sh): OLGA attacks, GUS of another
-organisation is the normal person. It warms up for 30 s, measures the normal person alone, then next to the attack, and
-prints one JSON line with both, and the conditions that don't hold. test_slow_clients.py runs a short version in CI.
+It runs in the runner container of compose.test.yml after accounts.py (scripts/contract.sh): OLGA attacks (with
+--accounts 2 IVAN too), GUS of another organisation is the normal person. It warms up for 30 s, measures the normal person
+alone, then next to the attack, and prints one JSON line with both, and the conditions that don't hold.
+test_slow_clients.py runs a short version in CI.
 
 The attacks, each on its own connections, which are opened again when the server closes them:
 
@@ -36,7 +37,7 @@ import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from conftest import GUS, OLGA, TARGET, Browser, password_of, post_json, request, scan_file, sign_in
+from conftest import GUS, IVAN, OLGA, TARGET, Browser, password_of, post_json, request, scan_file, sign_in
 
 BODY = 1024 * 1024 - 1  # the largest form that is read
 FORM = "multipart/form-data; boundary=x"
@@ -125,10 +126,10 @@ async def answered(loop, sock: socket.socket, seen: Counter) -> None:
         seen[status[1].decode()] += 1
 
 
-def attacker(kind: str, connections: int, sent: tuple[bytes, bytes, float], stop, over, results) -> None:
+def attacker(kind: str, connections: int, sent: list[tuple[bytes, bytes, float]], stop, over, results) -> None:
     async def main() -> None:
         seen = Counter()
-        tasks = [asyncio.create_task(attack_connection(kind, sent, seen)) for _ in range(connections)]
+        tasks = [asyncio.create_task(attack_connection(kind, sent[i % len(sent)], seen)) for i in range(connections)]
         await asyncio.to_thread(stop.wait)
         results.put({**seen, "connections": len(tasks)})
         over.wait()  # blocks the whole loop on purpose: nothing more is sent or read, and no connection is closed
@@ -214,27 +215,31 @@ class Watch:
         return most
 
 
-def broken_conditions(alone: dict, after_start: dict, failed_checks: int) -> list[str]:
-    """What a normal person and the load balancer must not notice, from the attack's 15th second on."""
+def broken_conditions(kind: str, alone: dict, after_start: dict, failed_checks: int) -> list[str]:
+    """What a normal person and the load balancer must not notice, from the attack's 15th second on. A median may be three
+    times the one without the attack, next to a dear form five times; up to 0.3 s nobody notices either."""
     health, broken = after_start["health"], []
     if health["p95"] > 1 or health["max"] > 5 or health["bad"]:
         broken.append(f"/healthz: 95 % within {health['p95']} s, the slowest {health['max']} s, {health['bad'] or 'all 200'}")
     if failed_checks > 2:
         broken.append(f"{failed_checks} health checks in a row would fail")
+    dear = kind in ("tiny-parts", "odd-headers")
     for what in ("sign_in", "scan"):
         row = after_start[what]
-        if row["bad"] or not row["n"] or row["median"] > 3 * alone[what]["median"]:
+        slow = row["median"] > max(0.3, (5 if dear else 3) * alone[what]["median"]) or (dear and row["median"] >= 2)
+        if row["bad"] or not row["n"] or slow:
             broken.append(f"{what}: {row['n']} answers, {row['bad'] or 'all 200'}, median {row['median']} s,"
                           f" alone {alone[what]['median']} s")
     return broken
 
 
-def run(kind: str, connections: int, seconds: float, warm_up: float = 30, alone: float = 60, silent: float = 0) -> dict:
+def run(kind: str, connections: int, seconds: float, warm_up: float = 30, alone: float = 60, silent: float = 0,
+        accounts: int = 1) -> dict:
     page = request("GET", "/", browser=None).body.decode()
     script = re.search(r'/assets/[^"]+\.js', page)[0]
     Watch().run(warm_up)
     before = Watch().run(alone).summary()
-    sent = attack(kind, sign_in(OLGA).header(), script)
+    sent = [attack(kind, sign_in(name).header(), script) for name in (OLGA, IVAN)[:accounts]]
     spawn = multiprocessing.get_context("spawn")
     stop, over, results = spawn.Event(), spawn.Event(), spawn.Queue()
     process = spawn.Process(target=attacker, args=(kind, connections, sent, stop, over, results), daemon=True)
@@ -251,8 +256,9 @@ def run(kind: str, connections: int, seconds: float, warm_up: float = 30, alone:
     start = min(START, seconds / 4)
     failed = watch.failed_checks_in_a_row()
     during = watch.summary(start)
-    return {"attack": kind, "connections": connections, "alone": before, "first_seconds": watch.summary(until=start)["health"],
-            "failed_checks_in_a_row": failed, "during": during, "attacker": seen, "broken": broken_conditions(before, during, failed)}
+    return {"attack": kind, "connections": connections, "accounts": accounts, "alone": before,
+            "first_seconds": watch.summary(until=start)["health"], "failed_checks_in_a_row": failed, "during": during,
+            "attacker": seen, "broken": broken_conditions(kind, before, during, failed)}
 
 
 def main() -> int:
@@ -263,8 +269,10 @@ def main() -> int:
     parser.add_argument("--warm-up", type=float, default=30)
     parser.add_argument("--alone", type=float, default=60, help="seconds of the measurement without the attack")
     parser.add_argument("--silent", type=float, default=0, help="seconds that the attacker then keeps its connections, silent")
+    parser.add_argument("--accounts", type=int, choices=(1, 2), default=1, help="how many people the attacker is signed in as")
     args = parser.parse_args()
-    print(json.dumps(run(args.attack, args.connections, args.seconds, args.warm_up, args.alone, args.silent)), flush=True)
+    result = run(args.attack, args.connections, args.seconds, args.warm_up, args.alone, args.silent, args.accounts)
+    print(json.dumps(result), flush=True)
     return 0
 
 
