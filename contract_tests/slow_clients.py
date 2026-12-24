@@ -12,12 +12,14 @@ The attacks, each on its own connections. A connection that got its answer, or t
 opened again, so that the API holds as many as it lets itself:
 
     nobody-form     nobody signed in; POST /api/scan promises 2 MB and sends a byte each half second, after its 401 too
-    nobody-unread   nobody; asks for the page's script and never reads the answer
+    nobody-unread   nobody; asks for the page's script and never reads the answer; a byte each half second, which the API
+                    doesn't read either, shows when it has closed the connection
     nobody-json     nobody; POST /api/session, a byte each 16 s
     nobody-headers  nobody; the request's headers byte by byte
     slow-form       signed in; the scan's form byte by byte
     big-form        signed in; a form of almost 1 MiB at once but for its end, then a byte each 5 s
-    form-tail       signed in; a whole form of almost 1 MiB, then bytes after its end that belong to no part, one each 5 s
+    form-tail       signed in; a whole form of almost 1 MiB with a new mail each time (the cache knows an old one), then
+                    bytes after its end that belong to no part, one each 5 s
     tiny-parts      signed in, at full speed: forms made of the smallest parts there are, again and again
     odd-headers     signed in, at full speed: forms whose parts have 8 KB of "=?" in their headers
 """
@@ -48,7 +50,6 @@ PROBE_EVERY = 0.5
 # Seconds. Two checks ask for /healthz each 10 s and give up after three failures: the load balancer's waits 5 s for an
 # answer (infra/service/alb.tf), the container's own on ECS 3 s (tasks.tf). The stricter one counts here.
 CHECK_EVERY, CHECK_LIMIT = 10, 3
-GIVEN_UP = 15  # seconds after which the API gives up a silent client (connection-timeout in application.yml)
 SIGN_IN_EVERY = 20  # seconds; the test stack's access tokens live for 30
 
 
@@ -60,7 +61,8 @@ def filled(part: bytes) -> bytes:
 
 TINY_PARTS = filled(b"--x\r\n\r\n\r\n")
 ODD_HEADERS = filled(b'--x\r\nContent-Disposition: form-data; a="' + b"=? " * 2710 + b'"\r\n\r\n\r\n')
-FILE_HEAD = b'--x\r\nContent-Disposition: form-data; name="email"; filename="a.eml"\r\n\r\nFrom: a@example.com\r\n\r\n'
+SENDER = b"somebody-new@example.com"
+FILE_HEAD = b'--x\r\nContent-Disposition: form-data; name="email"; filename="a.eml"\r\n\r\nFrom: ' + SENDER + b"\r\n\r\n"
 
 
 def attack(kind: str, cookie: str, script: str) -> tuple[bytes, bytes, float]:
@@ -75,7 +77,7 @@ def attack(kind: str, cookie: str, script: str) -> tuple[bytes, bytes, float]:
     whole = FILE_HEAD + b"x" * (BODY - len(FILE_HEAD) - 1000) + b"\r\n--x--\r\n"
     return {
         "nobody-form": (post("/api/scan", urlencoded, 2_000_000, b"text="), b"t", 0.5),
-        "nobody-unread": (f"GET {script} HTTP/1.1\r\nHost: x\r\n\r\n".encode(), b"", 0.5),
+        "nobody-unread": (f"GET {script} HTTP/1.1\r\nHost: x\r\n\r\n".encode(), b"x", 0.5),
         "nobody-json": (post("/api/session", "application/json", 4000, b""), b" ", 16),
         "nobody-headers": (b"GET / HTTP/1.1\r\nHost: x\r\nX-A: ", b"a", 0.5),
         "slow-form": (post("/api/scan", FORM, 1_000_000, FILE_HEAD, cookie), b"t", 0.5),
@@ -93,6 +95,8 @@ async def attack_connection(kind: str, forms: list, who: int, ports: set[int], s
     loop = asyncio.get_running_loop()
     while True:
         first, more, every = forms[who]  # with the newest cookie
+        if kind == "form-tail":
+            first = first.replace(SENDER, uuid.uuid4().hex[:12].encode() + SENDER[12:], 1)
         sock, port = socket.socket(), None
         sock.setblocking(False)
         if kind == "nobody-unread":
@@ -103,9 +107,9 @@ async def attack_connection(kind: str, forms: list, who: int, ports: set[int], s
             ports.add(port)
             seen["opened"] += 1
             await loop.sock_sendall(sock, first)
-            if kind == "nobody-unread":  # the server's end is gone then; its FIN waits behind the bytes that nobody reads
-                await asyncio.sleep(GIVEN_UP)
-                raise EOFError
+            while kind == "nobody-unread":  # sending fails once the server's end is gone; its FIN would never be read
+                await asyncio.sleep(every)
+                await loop.sock_sendall(sock, more)
             while True:
                 try:
                     await asyncio.wait_for(answered(loop, sock, seen), every or None)
@@ -242,7 +246,7 @@ class Watch:
         return {"health": row(self.health), "sign_in": row(self.sign_ins), "scan": row(self.scans), "history": row(self.histories)}
 
     def failed_checks_in_a_row(self) -> int:
-        """The most health checks in a row that would have failed, whenever the first one came."""
+        """The most health checks in a row that would have failed, whenever the first one came. Three need a run of 30 s."""
         step, most = int(CHECK_EVERY / PROBE_EVERY), 0
         for first in range(step):
             run = 0
@@ -254,9 +258,10 @@ class Watch:
 
 def broken_conditions(kind: str, alone: dict, after_start: dict, failed_checks: int) -> list[str]:
     """What a normal person and the load balancer must not notice, from the attack's 15th second on. A median may be three
-    times the one without the attack, next to a costly form five times; up to 0.3 s nobody notices either."""
+    times the one without the attack, next to a costly form five times; up to 0.3 s nobody notices either. In a run too
+    short for 60 checks one pause of the machine is more than 5 % of them."""
     health, broken = after_start["health"], []
-    if health["p95"] > 1 or health["max"] > 5 or health["bad"]:
+    if (health["n"] >= 60 and health["p95"] > 1) or health["max"] > 5 or health["bad"]:
         broken.append(f"/healthz: 95 % within {health['p95']} s, the slowest {health['max']} s, {health['bad'] or 'all 200'}")
     if failed_checks > 2:
         broken.append(f"{failed_checks} health checks in a row would fail")

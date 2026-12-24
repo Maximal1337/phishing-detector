@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -26,6 +27,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 
+import jakarta.servlet.Filter;
 import phishdet.account.FakeSignIn;
 import phishdet.account.Role;
 import phishdet.config.Env;
@@ -43,6 +45,8 @@ import phishdet.testing.RawHttp.Framing;
 class ManyAtOnceHttpTest {
 
     static final FakeDetector DETECTOR = start();
+    /** Whether the threads that served requests were virtual. */
+    static final Set<Boolean> VIRTUAL = ConcurrentHashMap.newKeySet();
 
     static FakeDetector start() {
         try {
@@ -60,6 +64,14 @@ class ManyAtOnceHttpTest {
             var values = new HashMap<>(FakeSignIn.SETTINGS);
             values.put("DETECTOR_URL", DETECTOR.url());
             return new Env(values);
+        }
+
+        @Bean
+        Filter threads() {
+            return (request, response, chain) -> {
+                VIRTUAL.add(Thread.currentThread().isVirtual());
+                chain.doFilter(request, response);
+            };
         }
 
         /** The detector's time limits have their own tests (DetectorClientTest); here a test decides when it answers. */
@@ -85,6 +97,8 @@ class ManyAtOnceHttpTest {
 
     private static final String URLENCODED = "application/x-www-form-urlencoded";
     private static final String TEXT = "text=hello";
+    private static final String MULTIPART = "multipart/form-data; boundary=x";
+    private static final String FORM = "--x\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nhello\r\n--x--\r\n";
 
     private static final Map<String, String> COOKIES = new ConcurrentHashMap<>();
 
@@ -100,12 +114,12 @@ class ManyAtOnceHttpTest {
 
     /** A scan of this person of which only the head has been sent. */
     private Socket openScan(String login) throws IOException {
-        return begin(login, "Content-Length: " + TEXT.length());
+        return begin(login, URLENCODED, "Content-Length: " + TEXT.length());
     }
 
-    private Socket begin(String login, String framing) throws IOException {
+    private Socket begin(String login, String type, String framing) throws IOException {
         return new RawHttp(port).begin("POST /api/scan HTTP/1.1\r\n" + new RawHttp(port).host() + "\r\nCookie: " + cookie(login)
-                + "\r\nContent-Type: " + URLENCODED + "\r\n" + framing + "\r\nExpect: 100-continue");
+                + "\r\nContent-Type: " + type + "\r\n" + framing + "\r\nExpect: 100-continue");
     }
 
     private static void closeAll(List<Socket> sockets) throws IOException {
@@ -152,12 +166,12 @@ class ManyAtOnceHttpTest {
             var length = how.equals("too large") ? RequestSizeLimitFilter.MAX_BODY_BYTES + 1 : TEXT.length();
             var sockets = new ArrayList<Socket>();
             try {
-                var first = begin("anna", "Transfer-Encoding: chunked"); // without a Content-Length its size shows only at the end
+                var first = begin("anna", URLENCODED, "Transfer-Encoding: chunked"); // its size shows only at the end
                 sockets.add(first);
                 openScansAre(1);
-                var second = openScan("anna");
+                var second = begin("anna", MULTIPART, "Content-Length: " + FORM.length()); // the other kind of form waits too
                 sockets.add(second);
-                second.getOutputStream().write(TEXT.getBytes(StandardCharsets.UTF_8)); // whole, but it isn't its turn
+                second.getOutputStream().write(FORM.getBytes(StandardCharsets.UTF_8)); // whole, but it isn't its turn
                 assertThat(scan("ben", "hello")).as("a colleague's scan, meanwhile").isEqualTo(200);
                 Thread.sleep(500);
                 assertThat(second.getInputStream().available()).as("no answer yet").isZero();
@@ -209,7 +223,7 @@ class ManyAtOnceHttpTest {
         }
     }
 
-    /** More of them than Tomcat had threads (16) before every request got its own. */
+    /** Neither the connections of nobody nor sixteen people whose forms don't come take a thread or a place from anybody. */
     @Test
     void slowClientsStopNobody() throws Exception {
         var slow = new ArrayList<Socket>();
@@ -222,19 +236,20 @@ class ManyAtOnceHttpTest {
                         + URLENCODED + "\r\nContent-Length: 1000\r\n\r\nt").getBytes(StandardCharsets.UTF_8));
                 assertThat(RawHttp.answer(socket).status()).isEqualTo(401);
             }
-            for (var login : List.of("cleo", "dora")) { // and forms of signed-in people that don't come
-                for (int i = 0; i < 12; i++) {
-                    slow.add(openScan(login));
-                }
+            for (int i = 0; i < 16; i++) { // as many people as scans may work at once
+                slow.add(openScan("slow" + i));
             }
+            openScansAre(16);
             long started = System.nanoTime();
             assertThat(new Http(port, "").get("/healthz", Map.of()).status()).isEqualTo(200);
             assertThat(scan("ben", "hello")).isEqualTo(200);
             assertThat(Duration.ofNanos(System.nanoTime() - started)).as("before the slow ones time out, after 15 s")
                     .isLessThan(Duration.ofSeconds(10));
+            assertThat(VIRTUAL).as("every request had a virtual thread").containsExactly(true);
         } finally {
             closeAll(slow);
         }
+        openScansAre(0);
     }
 
     @Test
@@ -256,6 +271,7 @@ class ManyAtOnceHttpTest {
                 history = clients.submit(() -> new Http(port, cookie("ben")).get("/api/history").status());
                 Thread.sleep(1_000);
                 assertThat(DETECTOR.held.get()).as("not one more").isEqualTo(16);
+                openScansAre(24); // a scan counts as its person's until it is answered
                 assertThat(history.isDone()).as("the history waits for a place too").isFalse();
                 assertThat(new Http(port, "").get("/healthz", Map.of()).status()).isEqualTo(200);
             } finally {
