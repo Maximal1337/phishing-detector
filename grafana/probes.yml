@@ -1,0 +1,22 @@
+modules:
+  health:
+    prober: http
+    timeout: 3s
+    http:
+      preferred_ip_protocol: ip4
+      follow_redirects: false
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp: ['^\{"status":"ok"\}\s*$']
+  postgres:
+    prober: tcp
+    timeout: 3s
+    tcp:
+      preferred_ip_protocol: ip4
+  valkey:
+    prober: tcp
+    timeout: 3s
+    tcp:
+      preferred_ip_protocol: ip4
+      query_response:
+        - send: "PING\r"
+        - expect: '^\+PONG\r?$'

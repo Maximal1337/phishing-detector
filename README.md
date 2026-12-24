@@ -296,6 +296,25 @@ curl -s -b cookies.txt -F "email=@samples/phishing_spoofed_bank.eml" http://127.
 curl -s -b cookies.txt -X DELETE http://127.0.0.1:8000/api/session; rm cookies.txt; unset PASSWORD
 ```
 
+### Optional local Grafana dashboard
+
+With the local application running, use `docker compose up -d --wait grafana` and open
+[Grafana](http://127.0.0.1:3000/). To start the application and dashboard together from a configured
+checkout, run `docker compose --profile grafana up -d --build --wait`. The default stack stays unchanged.
+
+The dashboard opens in read-only mode without a login. Keep the port on loopback. The internal
+Prometheus and Blackbox Exporter containers publish no ports. Every 10 seconds they check the API and
+detector health pages, the PostgreSQL TCP port and Valkey PING. The chart measures probe latency.
+An open database port does not guarantee that a query or a scan will succeed.
+
+Grafana shows pending alerts directly on the dashboard and fires after 30 seconds of consecutive
+failures. Separate rules cover an unreachable service and missing measurements. There is no external
+notification channel. Stopping Grafana itself stops alert evaluation. The history panel also shows
+brief interruptions. Metrics are retained for up to three days with a 256 MB block storage target.
+
+Use `docker compose stop grafana metrics probe` to stop just monitoring or
+`docker compose --profile grafana down` to stop the entire stack and keep the data.
+
 ### The stand-in for Cognito
 
 The local stack and CI need no AWS account: `standin/` runs [moto](https://github.com/getmoto/moto) 5.2.7 as a server and

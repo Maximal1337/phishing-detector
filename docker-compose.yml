@@ -43,7 +43,7 @@ services:
         APP_VERSION: local
     image: phishdet-triage-api
     ports:
-      - "127.0.0.1:8000:8000"  # the only published port
+      - "127.0.0.1:8000:8000"  # the only published port in the default stack
     environment:
       DB_HOST: db
       DB_NAME: phishdet
@@ -166,7 +166,67 @@ services:
     networks:
       - backend
 
+  # Optional local dashboard. Only the probe process needs access to the application network.
+  probe:
+    <<: *app
+    profiles: [grafana]
+    image: prom/blackbox-exporter:v0.30.0@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e
+    command: ["--config.file=/etc/probes.yml"]
+    volumes:
+      - ./grafana/probes.yml:/etc/probes.yml:ro
+    networks: [backend, telemetry]
+    mem_limit: 96m
+
+  metrics:
+    <<: *app
+    profiles: [grafana]
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    user: "65534:65534"
+    command:
+      - --config.file=/etc/scrape.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=3d
+      - --storage.tsdb.retention.size=256MB
+    volumes:
+      - ./grafana/scrape.yml:/etc/scrape.yml:ro
+      - grafana_metrics:/prometheus
+    networks: [telemetry]
+    depends_on: [probe]
+    mem_limit: 384m
+
+  grafana:
+    <<: *app
+    profiles: [grafana]
+    image: grafana/grafana:13.3.3@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64
+    user: "472:0"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /boards/services.json
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/boards:/boards:ro
+      - grafana_data:/var/lib/grafana
+    networks: [telemetry, dashboard]
+    depends_on: [metrics]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
 networks:
+  dashboard: {}
+  telemetry:
+    internal: true
   edge: {}
   backend:
     internal: true  # no route out: the detector, the database and the cache reach nothing outside the stack
@@ -174,4 +234,6 @@ networks:
     internal: true  # the stand-in and those that may talk to it; never the detector
 
 volumes:
+  grafana_data: {}
+  grafana_metrics: {}
   pgdata: {}  # phishdet-triage_pgdata

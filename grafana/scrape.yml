@@ -1,0 +1,24 @@
+global:
+  scrape_interval: 10s
+  scrape_timeout: 5s
+scrape_configs:
+  - job_name: services
+    metrics_path: /probe
+    static_configs:
+      - targets: ["http://api:8000/healthz"]
+        labels: {service: API, module: health}
+      - targets: ["http://detector:8080/healthz"]
+        labels: {service: Detector, module: health}
+      - targets: ["db:5432"]
+        labels: {service: PostgreSQL, module: postgres}
+      - targets: ["cache:6379"]
+        labels: {service: Valkey, module: valkey}
+    relabel_configs:
+      - source_labels: [module]
+        target_label: __param_module
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [service]
+        target_label: instance
+      - target_label: __address__
+        replacement: probe:9115
