@@ -3,6 +3,7 @@ silent client. scripts/contract.sh runs it with SLOW_CLIENTS=1, the way the faul
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import time
@@ -16,12 +17,12 @@ from conftest import GUS, OLGA, TARGET, scan_text, sign_in
 pytestmark = pytest.mark.skipif(not os.environ.get("SLOW_CLIENTS"), reason="run by scripts/contract.sh with SLOW_CLIENTS=1")
 
 
-@pytest.mark.parametrize("kind", ["nobody-form", "nobody-unread", "slow-form"])
-def test_a_normal_person_works_on_next_to_slow_clients(kind):
+@pytest.mark.parametrize(("kind", "held"), [("nobody-form", 40), ("nobody-unread", 40), ("slow-form", 16)])
+def test_a_normal_person_works_on_next_to_slow_clients(kind, held):
     result = slow_clients.run(kind, connections=40, seconds=20, warm_up=2, alone=8)
-    print(result)
+    print(json.dumps(result))
     assert result["broken"] == []
-    assert result["attacker"]["opened"] >= 40, "the attack itself didn't happen"
+    assert result["attacker"]["held"] >= held, "the attack itself didn't happen"
 
 
 def silent_scan(browser, started: float) -> tuple[bytes, float]:

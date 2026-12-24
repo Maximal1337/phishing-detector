@@ -55,11 +55,11 @@ finish() {
     down
 }
 
-# One pytest phase in the runner. Extra -e options first, then pytest arguments.
+# One pytest phase in the runner, or in the service that RUNNER names. Extra -e options first, then pytest arguments.
 runner() {
     local env=()
     while [[ $# -gt 0 && $1 == -e ]]; do env+=("$1" "$2"); shift 2; done
-    "${COMPOSE[@]}" run --rm -T ${env[@]+"${env[@]}"} runner python -m pytest -q -rs -p no:cacheprovider "$@"
+    "${COMPOSE[@]}" run --rm -T ${env[@]+"${env[@]}"} "${RUNNER:-runner}" python -m pytest -q -rs -p no:cacheprovider "$@"
 }
 
 # `compose logs` shows only a service's current container, and compose replaces an app's container whenever its
@@ -277,7 +277,7 @@ cmd_java() {
 
     say "slow clients: 40 connections for 20 s next to a normal person (contract_tests/slow_clients.py has the longer runs)"
     started=$(started_at api)
-    runner -e SLOW_CLIENTS=1 contract_tests/test_slow_clients.py -s
+    RUNNER=slow-clients runner -e SLOW_CLIENTS=1 contract_tests/test_slow_clients.py -s
     same_container api "$started"  # they didn't fill its memory either
 
     say "an unroutable database host (10.0.0.5) is never written to a log line"

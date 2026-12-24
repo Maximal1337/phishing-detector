@@ -1,16 +1,17 @@
-"""Clients that send slowly, don't read, or send forms that are dear to parse, next to a normal person: what does that
+"""Clients that send slowly, don't read, or send forms that are costly to parse, next to a normal person: what does that
 person, and the load balancer's health check, notice? Only for your own deployment.
 
     python contract_tests/slow_clients.py slow-form --connections 500 --seconds 60
 
-It runs in the runner container of compose.test.yml after accounts.py (scripts/contract.sh): OLGA attacks (with
+It runs in the container slow-clients of compose.test.yml after accounts.py (scripts/contract.sh): OLGA attacks (with
 --accounts 2 IVAN too), GUS of another organisation is the normal person. It warms up for 30 s, measures the normal person
-alone, then next to the attack, and prints one JSON line with both, and the conditions that don't hold.
-test_slow_clients.py runs a short version in CI.
+alone, then next to the attack, and prints one JSON line with both, the number of connections that the API held, and the
+conditions that don't hold. test_slow_clients.py runs a short version in CI.
 
-The attacks, each on its own connections, which are opened again when the server closes them:
+The attacks, each on its own connections. A connection that got its answer, or that the server has given up, is closed and
+opened again, so that the API holds as many as it lets itself:
 
-    nobody-form     nobody signed in; POST /api/scan promises 2 MB and sends a byte each half second
+    nobody-form     nobody signed in; POST /api/scan promises 2 MB and sends a byte each half second, after its 401 too
     nobody-unread   nobody; asks for the page's script and never reads the answer
     nobody-json     nobody; POST /api/session, a byte each 16 s
     nobody-headers  nobody; the request's headers byte by byte
@@ -36,6 +37,7 @@ import time
 import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from conftest import GUS, IVAN, OLGA, TARGET, Browser, password_of, post_json, request, scan_file, sign_in
 
@@ -43,7 +45,11 @@ BODY = 1024 * 1024 - 1  # the largest form that is read
 FORM = "multipart/form-data; boundary=x"
 START = 15  # the attack's first seconds, reported on their own: opening many connections costs time by itself
 PROBE_EVERY = 0.5
-CHECK_EVERY, CHECK_LIMIT = 10, 5  # seconds, of the load balancer's health check (infra/service/alb.tf)
+# Seconds. Two checks ask for /healthz each 10 s and give up after three failures: the load balancer's waits 5 s for an
+# answer (infra/service/alb.tf), the container's own on ECS 3 s (tasks.tf). The stricter one counts here.
+CHECK_EVERY, CHECK_LIMIT = 10, 3
+GIVEN_UP = 15  # seconds after which the API gives up a silent client (connection-timeout in application.yml)
+SIGN_IN_EVERY = 20  # seconds; the test stack's access tokens live for 30
 
 
 def filled(part: bytes) -> bytes:
@@ -83,36 +89,34 @@ def attack(kind: str, cookie: str, script: str) -> tuple[bytes, bytes, float]:
 # --- the attacker, a process of its own -----------------------------------------------------------------------------------
 
 
-async def attack_connection(kind: str, sent: tuple[bytes, bytes, float], seen: Counter) -> None:
-    first, more, every = sent
+async def attack_connection(kind: str, forms: list, who: int, ports: set[int], seen: Counter) -> None:
     loop = asyncio.get_running_loop()
     while True:
-        sock = socket.socket()
+        first, more, every = forms[who]  # with the newest cookie
+        sock, port = socket.socket(), None
         sock.setblocking(False)
         if kind == "nobody-unread":
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2304)
         try:
             await asyncio.wait_for(loop.sock_connect(sock, (TARGET.hostname, TARGET.port or 80)), 10)
+            port = sock.getsockname()[1]
+            ports.add(port)
             seen["opened"] += 1
             await loop.sock_sendall(sock, first)
+            if kind == "nobody-unread":  # the server's end is gone then; its FIN waits behind the bytes that nobody reads
+                await asyncio.sleep(GIVEN_UP)
+                raise EOFError
             while True:
-                if every == 0:  # at full speed: the answer, then the same form again
-                    await answered(loop, sock, seen)
-                    await loop.sock_sendall(sock, first)
-                elif not more:  # never reads; whether the server has closed shows without reading (1 is ESTABLISHED)
-                    await asyncio.sleep(every)
-                    if sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 1)[0] != 1:
+                try:
+                    await asyncio.wait_for(answered(loop, sock, seen), every or None)
+                    if every and kind != "nobody-form":
                         break
-                else:
-                    try:
-                        await asyncio.wait_for(answered(loop, sock, seen), every)
-                        await asyncio.sleep(every)
-                    except TimeoutError:
-                        pass  # no answer yet
-                    await loop.sock_sendall(sock, more)
+                except TimeoutError:
+                    pass  # no answer yet
+                await loop.sock_sendall(sock, more or forms[who][0])
         except (OSError, EOFError, TimeoutError):
             pass
-        seen["closed"] += 1
+        ports.discard(port)
         sock.close()
         await asyncio.sleep(0.2)
 
@@ -126,12 +130,45 @@ async def answered(loop, sock: socket.socket, seen: Counter) -> None:
         seen[status[1].decode()] += 1
 
 
-def attacker(kind: str, connections: int, sent: list[tuple[bytes, bytes, float]], stop, over, results) -> None:
+def held(ports: set[int]) -> int | None:
+    """How many of the connections from these ports are open at the API's end: None outside of the API's own network."""
+    count, listening = 0, False
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        for line in Path(table).read_text(encoding="ascii").splitlines()[1:]:
+            _, local, remote, state = line.split()[:4]
+            if int(local.rsplit(":", 1)[1], 16) == (TARGET.port or 80):
+                listening |= state == "0A"
+                count += state == "01" and int(remote.rsplit(":", 1)[1], 16) in ports
+    return count if listening else None
+
+
+def attacker(kind: str, connections: int, names: list[str], script: str, start: float, stop, over, results) -> None:
+    async def newest_cookies(forms: list) -> None:
+        while True:
+            await asyncio.sleep(SIGN_IN_EVERY)
+            for who, name in enumerate(names):
+                try:
+                    forms[who] = attack(kind, (await asyncio.to_thread(sign_in, name)).header(), script)
+                except Exception:  # noqa: BLE001 - next to an attack a sign-in may fail: the older cookie is used on
+                    pass
+
+    async def count_held(ports: set[int], counts: list) -> None:
+        await asyncio.sleep(start)
+        while True:
+            counts.append(held(ports))
+            await asyncio.sleep(0.5)
+
     async def main() -> None:
-        seen = Counter()
-        tasks = [asyncio.create_task(attack_connection(kind, sent[i % len(sent)], seen)) for i in range(connections)]
+        forms = [attack(kind, "" if kind.startswith("nobody") else sign_in(name).header(), script) for name in names]
+        ports, counts, seen = set(), [], Counter()
+        results.put("ready")
+        tasks = [asyncio.create_task(attack_connection(kind, forms, i % len(forms), ports, seen)) for i in range(connections)]
+        tasks.append(asyncio.create_task(count_held(ports, counts)))
+        if not kind.startswith("nobody"):
+            tasks.append(asyncio.create_task(newest_cookies(forms)))
         await asyncio.to_thread(stop.wait)
-        results.put({**seen, "connections": len(tasks)})
+        known = None not in counts
+        results.put({**seen, "held": statistics.median(counts) if known else None, "held_least": min(counts) if known else None})
         over.wait()  # blocks the whole loop on purpose: nothing more is sent or read, and no connection is closed
 
     asyncio.run(main())
@@ -205,7 +242,7 @@ class Watch:
         return {"health": row(self.health), "sign_in": row(self.sign_ins), "scan": row(self.scans), "history": row(self.histories)}
 
     def failed_checks_in_a_row(self) -> int:
-        """The most checks in a row that the load balancer would call failed, whenever its first one came."""
+        """The most health checks in a row that would have failed, whenever the first one came."""
         step, most = int(CHECK_EVERY / PROBE_EVERY), 0
         for first in range(step):
             run = 0
@@ -217,16 +254,16 @@ class Watch:
 
 def broken_conditions(kind: str, alone: dict, after_start: dict, failed_checks: int) -> list[str]:
     """What a normal person and the load balancer must not notice, from the attack's 15th second on. A median may be three
-    times the one without the attack, next to a dear form five times; up to 0.3 s nobody notices either."""
+    times the one without the attack, next to a costly form five times; up to 0.3 s nobody notices either."""
     health, broken = after_start["health"], []
     if health["p95"] > 1 or health["max"] > 5 or health["bad"]:
         broken.append(f"/healthz: 95 % within {health['p95']} s, the slowest {health['max']} s, {health['bad'] or 'all 200'}")
     if failed_checks > 2:
         broken.append(f"{failed_checks} health checks in a row would fail")
-    dear = kind in ("tiny-parts", "odd-headers")
+    costly = kind in ("tiny-parts", "odd-headers")
     for what in ("sign_in", "scan"):
         row = after_start[what]
-        slow = row["median"] > max(0.3, (5 if dear else 3) * alone[what]["median"]) or (dear and row["median"] >= 2)
+        slow = row["median"] > max(0.3, (5 if costly else 3) * alone[what]["median"]) or (costly and row["median"] >= 2)
         if row["bad"] or not row["n"] or slow:
             broken.append(f"{what}: {row['n']} answers, {row['bad'] or 'all 200'}, median {row['median']} s,"
                           f" alone {alone[what]['median']} s")
@@ -239,11 +276,13 @@ def run(kind: str, connections: int, seconds: float, warm_up: float = 30, alone:
     script = re.search(r'/assets/[^"]+\.js', page)[0]
     Watch().run(warm_up)
     before = Watch().run(alone).summary()
-    sent = [attack(kind, sign_in(name).header(), script) for name in (OLGA, IVAN)[:accounts]]
+    start = min(START, seconds / 4)
     spawn = multiprocessing.get_context("spawn")
     stop, over, results = spawn.Event(), spawn.Event(), spawn.Queue()
-    process = spawn.Process(target=attacker, args=(kind, connections, sent, stop, over, results), daemon=True)
+    names = [OLGA, IVAN][:accounts]
+    process = spawn.Process(target=attacker, args=(kind, connections, names, script, start, stop, over, results), daemon=True)
     process.start()
+    results.get(timeout=60)  # the attacker has signed in and begins
     watch = Watch().run(seconds)
     stop.set()
     seen = results.get(timeout=60)
@@ -253,12 +292,10 @@ def run(kind: str, connections: int, seconds: float, warm_up: float = 30, alone:
     over.set()
     process.kill()  # its loop is blocked: nothing left to end in order
     process.join()
-    start = min(START, seconds / 4)
-    failed = watch.failed_checks_in_a_row()
-    during = watch.summary(start)
-    return {"attack": kind, "connections": connections, "accounts": accounts, "alone": before,
-            "first_seconds": watch.summary(until=start)["health"], "failed_checks_in_a_row": failed, "during": during,
-            "attacker": seen, "broken": broken_conditions(kind, before, during, failed)}
+    failed, during = watch.failed_checks_in_a_row(), watch.summary(start)
+    return {"attack": kind, "connections": connections, "accounts": accounts, "attacker": seen, "alone": before,
+            "whole_run": watch.summary(), "first_seconds": watch.summary(until=start), "failed_checks_in_a_row": failed,
+            "during": during, "broken": broken_conditions(kind, before, during, failed)}
 
 
 def main() -> int:

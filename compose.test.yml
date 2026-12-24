@@ -3,6 +3,7 @@
 #   api-b         a second instance of the API, as behind a load balancer: only for the sign-in tests
 #   detector      the Python detector as an internal service (detector_service/Dockerfile)
 #   runner        the Python test runner (tests.Dockerfile): pytest suites and the HTTP contract suite
+#   slow-clients  the same, next to the API: clients that send slowly or don't read
 #   java-tests    the Java integration tests (backend/Dockerfile, stage test) against db-it, db-rds, cache-it and cognito
 #   cognito, first-admin  the stand-in for Amazon Cognito (standin/) and the job that makes acme and its first admin
 # Databases and caches keep their data on tmpfs at the images' VOLUME paths, so a stop empties them; the only volume
@@ -231,6 +232,12 @@ services:
       PYTHONDONTWRITEBYTECODE: "1"
     networks:
       - backend  # not idp: the tests change people only through the API
+
+  # The runner inside the API's own network, where it sees how many connections the API holds (contract_tests/slow_clients.py).
+  slow-clients:
+    extends: runner
+    networks: !reset null
+    network_mode: service:api
 
 networks:
   backend:
