@@ -32,14 +32,24 @@ down() {
     "${COMPOSE[@]}" --profile tools down -v --timeout 10 >/dev/null 2>&1 || true
 }
 
+# Every container of the run on one line: a service that died explains what the tests only see as a 503. Its state only,
+# never its settings: they hold passwords.
+container_states() {
+    "${COMPOSE[@]}" --profile tools ps --all --quiet | xargs -r docker inspect --format \
+        '{{.Name}} {{.State.Status}}, exit {{.State.ExitCode}}, OOMKilled {{.State.OOMKilled}}, restarts {{.RestartCount}};' \
+        | sed 's#^/phishdet-test-##' | tr '\n' ' '
+}
+
 # The EXIT trap: on a failure, and with CONTRACT_LOGS_ON_FAILURE=1 (CI), the services' last log lines first (the apps'
-# JSON lines, and PostgreSQL's and Valkey's plain-text output), then where the script stopped, as an error that GitHub
-# shows on the run's page: the step, the line that called the failing function, and the command as written here (its
-# variables' names, not their values). Then the stacks are removed either way.
+# JSON lines, and PostgreSQL's and Valkey's plain-text output), then two errors that GitHub shows on the run's page: the
+# containers' states, and where the script stopped (the step, the line that called the failing function, and the command
+# as written here: its variables' names, not their values). Then the stacks are removed either way.
 finish() {
-    local code=$? command=$BASH_COMMAND
+    local code=$? command=$BASH_COMMAND states
     if (( code != 0 )) && [[ ${CONTRACT_LOGS_ON_FAILURE:-} == 1 ]]; then
         "${COMPOSE[@]}" --profile tools logs --no-color --tail 100 || true
+        states=$(container_states) || true
+        [[ -z $states ]] || echo "::error title=containers::$states"
         echo "::error title=contract.sh::exit $code in \"$STEP\", called at line ${BASH_LINENO[1]}: $command"
     fi
     down
@@ -83,10 +93,6 @@ as_olga() {
     "${COMPOSE[@]}" run --rm -T -e PHISHDET_NAME=olga@acme runner sh -c \
         'PHISHDET_PASSWORD=$(python -c "import json; print(json.load(open(\"/results/accounts.json\"))[\"olga@acme\"])") exec "$@"' \
         as_olga "$@"
-}
-
-detector_memory() {  # $1: the running container's limit, without swap
-    docker update --memory "$1" --memory-swap "$1" "$("${COMPOSE[@]}" ps --quiet detector)" >/dev/null
 }
 
 # A container's start time, state and restart count: the same before and after a phase means it never stopped.
@@ -233,10 +239,14 @@ cmd_java() {
     runner -e FAULT=sign_in_flood contract_tests/test_faults.py -s
     local since=$(( $(date -u +%s) - 2 ))  # 2 s for clock skew; the detector's earlier lines don't count
     # Its header takes memory as fast as the processor works (up to 233 MiB in 10 s measured), and the phase is about
-    # gunicorn's 10 s, not about the memory: the detector has twice its 256 MiB for as long as it lasts.
-    detector_memory 512m
+    # gunicorn's 10 s, not about the memory: the detector gets twice its 256 MiB, and keeps them for the few phases left.
+    # Never lower the limit of the running container: while the killed worker's memory is still being freed, the kernel
+    # finds no worker to kill for it and takes gunicorn's main process, and every later scan is a 503.
+    docker update --memory 512m --memory-swap 512m "$("${COMPOSE[@]}" ps --quiet detector)" >/dev/null
+    local detector
+    detector=$(started_at detector)
     runner -e FAULT=slow_input contract_tests/test_faults.py -s
-    detector_memory 256m
+    same_container detector "$detector"  # one worker was killed, and nothing else: its log alone wouldn't tell
     # The detector's part: gunicorn's WORKER TIMEOUT line, the kill at 10 s, written during this phase.
     SINCE=$since check_events slow_input api detector
     # The API stops (SIGTERM, graceful) while the phase keeps 8 clients scanning; it starts again afterwards. The
