@@ -3,5 +3,7 @@
 * text=auto eol=lf
 # Windows batch files (backend/gradlew.bat) need CRLF to run in cmd.exe.
 *.bat text eol=crlf
+# Kept byte for byte: its SHA-256 is written down next to it.
+backend/rds-ca/*.pem -text
 # The Gradle wrapper jar is binary.
 *.jar binary

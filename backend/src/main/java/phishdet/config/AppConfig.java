@@ -63,7 +63,7 @@ public class AppConfig {
         config.setConnectionInitSql("SET statement_timeout = '3s'; SET plan_cache_mode = force_custom_plan");
         config.addDataSourceProperty("connectTimeout", "3");
         config.addDataSourceProperty("socketTimeout", "5");
-        config.addDataSourceProperty("sslmode", env.get("DB_SSLMODE", "prefer")); // libpq's default
+        JdbcUrls.tls(env).forEach(config::addDataSourceProperty);
         config.addDataSourceProperty("ApplicationName", "phishdet-api"); // names the API in pg_stat_activity
         return config;
     }

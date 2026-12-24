@@ -158,8 +158,8 @@ cmd_java() {
     build api detector cognito java-tests runner
     LOGDIR=logs-java
 
-    say "java integration tests (PostgreSQL db-it, Valkey cache-it, the detector, the stand-in for Cognito)"
-    "${COMPOSE[@]}" up -d --wait db-it cache-it detector cognito >/dev/null
+    say "java integration tests (PostgreSQL db-it and db-rds, Valkey cache-it, the detector, the stand-in for Cognito)"
+    "${COMPOSE[@]}" up -d --wait db-it db-rds cache-it detector cognito >/dev/null
     "${COMPOSE[@]}" run --rm -T java-tests
 
     "${COMPOSE[@]}" up -d --wait api >/dev/null

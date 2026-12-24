@@ -8,6 +8,7 @@
 !backend/buildscript-gradle.lockfile
 !backend/gradle/
 !backend/src/
+!backend/rds-ca/
 !frontend/
 frontend/node_modules
 frontend/dist

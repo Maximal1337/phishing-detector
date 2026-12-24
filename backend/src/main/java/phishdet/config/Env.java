@@ -7,10 +7,10 @@ import java.util.TreeSet;
  * The process environment, the API's only source of settings. Values are read as they are, never through Spring's
  * placeholder resolution, so a password that contains "${" is taken literally. Tests pass their own map.
  *
- * <p>The names: APP_VERSION, DB_HOST, DB_PORT, DB_NAME, DB_SSLMODE, DB_USER, DB_PASSWORD, DB_MIGRATION_USER,
- * DB_MIGRATION_PASSWORD, CACHE_URL, DETECTOR_URL; AUTH_SECRET_ARN and DB_SECRET_ARN are refused. Sign-in: COGNITO_REGION, COGNITO_USER_POOL_ID,
- * COGNITO_CLIENT_ID, COGNITO_ISSUER, COGNITO_JWKS_URL, COGNITO_ENDPOINT (the local stand-in only), COOKIE_KEY,
- * ACCESS_TOKEN_MAX_AGE. The first-admin job: ORG_NAME, ORG_ADMIN, ORG_ADMIN_PASSWORD.
+ * <p>The names: APP_VERSION, DB_HOST, DB_PORT, DB_NAME, DB_SSLMODE, DB_SSLROOTCERT, DB_USER, DB_PASSWORD,
+ * DB_MIGRATION_USER, DB_MIGRATION_PASSWORD, CACHE_URL, DETECTOR_URL; AUTH_SECRET_ARN and DB_SECRET_ARN are refused.
+ * Sign-in: COGNITO_REGION, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, COGNITO_ISSUER, COGNITO_JWKS_URL, COGNITO_ENDPOINT (the
+ * local stand-in only), COOKIE_KEY, ACCESS_TOKEN_MAX_AGE. The first-admin job: ORG_NAME, ORG_ADMIN, ORG_ADMIN_PASSWORD.
  */
 public record Env(Map<String, String> values) {
 

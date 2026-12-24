@@ -1,6 +1,12 @@
 package phishdet;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.cert.CertificateException;
+import java.security.cert.CertificateFactory;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -8,8 +14,9 @@ import phishdet.config.Env;
 
 /**
  * Settings the API doesn't support make it refuse to start, rather than run with less than its owner meant:
- * AUTH_SECRET_ARN and DB_SECRET_ARN, which name credentials in Secrets Manager that the API can't read, and sign-in
- * settings (COGNITO_*, COOKIE_KEY) that are incomplete or unsafe. No reason repeats a value.
+ * AUTH_SECRET_ARN and DB_SECRET_ARN, which name credentials in Secrets Manager that the API can't read, a check of the
+ * database's certificate without the authority's own, and sign-in settings (COGNITO_*, COOKIE_KEY) that are incomplete or
+ * unsafe. No reason repeats a value.
  */
 public final class StartupGuard {
 
@@ -29,7 +36,21 @@ public final class StartupGuard {
                         + " and the COGNITO_* settings for sign-in");
             }
         }
+        boolean checksTheDatabase = env.get("DB_SSLMODE", "").toLowerCase(Locale.ROOT).startsWith("verify-");
+        if (checksTheDatabase && !hasCertificates(env.get("DB_SSLROOTCERT", ""))) {
+            return Optional.of("DB_SSLMODE verify-ca and verify-full need DB_SSLROOTCERT: a readable file with the certificates"
+                    + " of the database's authority");
+        }
         return signIn(env, firstAdmin);
+    }
+
+    /** Without this check the API would start and only report the history unavailable, scan after scan. */
+    private static boolean hasCertificates(String file) {
+        try (var in = Files.newInputStream(Path.of(file))) {
+            return !CertificateFactory.getInstance("X.509").generateCertificates(in).isEmpty();
+        } catch (IOException | CertificateException unreadable) {
+            return false;
+        }
     }
 
     private static Optional<String> signIn(Env env, boolean firstAdmin) {

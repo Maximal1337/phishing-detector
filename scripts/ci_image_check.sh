@@ -39,9 +39,13 @@ fi
 
 # A container left by an aborted run would block the name; the trap is set before the run, so it cleans up either way.
 docker rm -f "$container" >/dev/null 2>&1 || true
+settings=()
+if [[ $name == api ]]; then  # the API refuses to start with these when the image lacks the file or can't read it
+    settings=(-e DB_SSLMODE=verify-full -e DB_SSLROOTCERT=/app/rds-ca.pem)
+fi
 trap 'docker logs "$container" 2>&1 | tail -n 20 || true; docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
 docker run -d --name "$container" -p "127.0.0.1:$host_port:$port" --read-only --tmpfs /tmp --cap-drop ALL \
-    --security-opt no-new-privileges "$image" >/dev/null
+    --security-opt no-new-privileges "${settings[@]}" "$image" >/dev/null
 
 probe() {
     curl -sS --connect-timeout 2 --max-time 5 -w ' %{http_code}' "http://127.0.0.1:$host_port$1"

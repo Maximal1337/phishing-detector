@@ -39,6 +39,8 @@ FROM eclipse-temurin:25.0.5.1_2-jre-noble@sha256:22979b66470fe2b26bfe2716793388d
 WORKDIR /app
 # Owned by root: the app's user can read the jar but not change it.
 COPY --from=build --chown=0:0 /work/build/libs/phishdet-api.jar /app/phishdet-api.jar
+# For DB_SSLROOTCERT on AWS (backend/rds-ca/README.md).
+COPY --chown=0:0 --chmod=0444 backend/rds-ca/eu-north-1-bundle.pem /app/rds-ca.pem
 ARG APP_VERSION=dev
 ENV APP_VERSION=${APP_VERSION}
 USER 10001

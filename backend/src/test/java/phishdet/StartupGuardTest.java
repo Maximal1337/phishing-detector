@@ -2,10 +2,15 @@ package phishdet;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -44,6 +49,18 @@ class StartupGuardTest {
     void aSecretsManagerSettingRefusesStart() {
         refused(env("AUTH_SECRET_ARN", "x"), "AUTH_SECRET_ARN");
         refused(env("DB_SECRET_ARN", "x"), "DB_SECRET_ARN");
+    }
+
+    @Test
+    void checkingTheDatabasesCertificateNeedsItsAuthority(@TempDir Path files) throws IOException {
+        var noCertificate = Files.writeString(files.resolve("ca.pem"), "not a certificate").toString();
+        for (var mode : List.of("verify-ca", "verify-full", "VERIFY-FULL")) {
+            refused(env("DB_SSLMODE", mode), "DB_SSLROOTCERT");
+            refused(env("DB_SSLMODE", mode, "DB_SSLROOTCERT", files.resolve("missing.pem").toString()), "DB_SSLROOTCERT");
+            refused(env("DB_SSLMODE", mode, "DB_SSLROOTCERT", files.toString()), "DB_SSLROOTCERT");
+            refused(env("DB_SSLMODE", mode, "DB_SSLROOTCERT", noCertificate), "DB_SSLROOTCERT");
+        }
+        assertThat(StartupGuard.refusal(env("DB_SSLMODE", "require"), false)).as("checks no certificate").isEmpty();
     }
 
     @Test
