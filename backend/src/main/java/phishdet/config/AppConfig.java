@@ -9,12 +9,15 @@ import org.springframework.context.annotation.Profile;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 
+import phishdet.account.Account;
+import phishdet.account.Role;
 import phishdet.cache.Cache;
 import phishdet.cache.JedisCache;
 import phishdet.cache.NoCache;
 import phishdet.detector.DetectorClient;
 import phishdet.history.PostgresScanStore;
 import phishdet.history.ScanStore;
+import phishdet.log.EventLog;
 import phishdet.scan.ScanService;
 
 /**
@@ -30,7 +33,7 @@ public class AppConfig {
         return new DetectorClient(env.get("DETECTOR_URL", "http://detector:8080"));
     }
 
-    /** Only the scan store uses it. It never connects at start: the API starts while the database is down. */
+    /** Only the scan store uses it. The API starts while the database is down: nothing waits for a connection at start. */
     @Bean(destroyMethod = "close")
     HikariDataSource pool(Env env) {
         return new HikariDataSource(hikari(env));
@@ -39,6 +42,25 @@ public class AppConfig {
     @Bean
     ScanStore scanStore(HikariDataSource pool) {
         return new PostgresScanStore(pool);
+    }
+
+    /**
+     * Reads the history once while the API starts, as a made-up person, and throws the answer away: on half a CPU the
+     * first connection and the first queries of a JVM can take longer than the 3 s that a request waits for a connection.
+     * In the background, so that a database that is down neither stops nor delays the start.
+     */
+    @Bean
+    public Thread historyWarmUp(ScanStore store) {
+        return Thread.ofPlatform().daemon().name("history-warm-up").start(() -> {
+            long start = System.nanoTime();
+            String error = null;
+            try {
+                store.latest(new Account("", "warm-up", "warm-up", Role.EMPLOYEE), 1);
+            } catch (RuntimeException failed) {
+                error = EventLog.errorName(failed);
+            }
+            EventLog.info("history_warmed_up", "duration_ms", Math.round((System.nanoTime() - start) / 1e5) / 10.0, "error", error);
+        });
     }
 
     public static HikariConfig hikari(Env env) {
@@ -52,7 +74,7 @@ public class AppConfig {
         // At most 8 connections per instance for the 16 scans and history reads that work at once (web/ScanController); a
         // scan holds one only for its queries.
         config.setMaximumPoolSize(8);
-        config.setMinimumIdle(0); // no connection is opened before the first scan needs one
+        config.setMinimumIdle(0); // connections open when they are needed, the first one for historyWarmUp
         // A scan waits at most 3 s for a connection (the default is 30 s), then reports the history unavailable.
         config.setConnectionTimeout(Duration.ofSeconds(3).toMillis());
         // Checking that a pooled connection is alive gives up after 1 s, well within the 3 s wait above.

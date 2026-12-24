@@ -46,6 +46,21 @@ class NotConfiguredHttpTest {
         log.close();
     }
 
+    /** The read of the history at start: its error, or null. Waits for its line, and doesn't cause the read. */
+    static Object errorOfTheWarmUp(EventLog.Capture log) throws InterruptedException {
+        for (int i = 0; i < 300 && log.events("history_warmed_up").isEmpty(); i++) {
+            Thread.sleep(100);
+        }
+        return log.events("history_warmed_up").getFirst().get("error");
+    }
+
+    /** The database is looked for under its default name, which nothing has here. */
+    @Test
+    void startsWithoutADatabase() throws InterruptedException {
+        assertThat(new Http(port, "").get("/healthz", Map.of()).status()).isEqualTo(200);
+        assertThat(errorOfTheWarmUp(log)).isEqualTo("CannotCreateTransactionException");
+    }
+
     @Test
     void everyApiPathIs503AndHealthzIs200() {
         var http = new Http(port, "");

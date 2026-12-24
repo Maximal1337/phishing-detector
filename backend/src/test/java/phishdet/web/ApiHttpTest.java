@@ -111,6 +111,11 @@ class ApiHttpTest {
         assertSecurityHeaders(response);
     }
 
+    @Test
+    void readsTheHistoryWhileItStarts() throws InterruptedException {
+        assertThat(NotConfiguredHttpTest.errorOfTheWarmUp(log)).isNull();
+    }
+
     // --- health -----------------------------------------------------------------------------------------------------
 
     // test_healthz_needs_no_auth_and_no_database

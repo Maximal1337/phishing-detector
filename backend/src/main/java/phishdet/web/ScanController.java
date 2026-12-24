@@ -45,8 +45,8 @@ public class ScanController {
     final OpenScans open = new OpenScans(); // the tests look into it
     /**
      * At most 16 scans and history reads work at once, the others wait. With a pool of 8 connections none of the 16 waits so
-     * long for one that the history is wrongly reported unavailable. Never held while a body is read: that takes as long as
-     * the client likes.
+     * long for one that the history is wrongly reported unavailable; the first one is opened at start
+     * (AppConfig.historyWarmUp). Never held while a body is read: that takes as long as the client likes.
      */
     private final Semaphore work = new Semaphore(16, true);
     private final ScanService scans;

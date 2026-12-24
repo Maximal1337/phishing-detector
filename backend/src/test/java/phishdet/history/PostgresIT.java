@@ -29,6 +29,7 @@ import phishdet.config.AppConfig;
 import phishdet.config.Env;
 import phishdet.history.ScanStore.ScanRow;
 import phishdet.history.ScanStore.Signal;
+import phishdet.log.EventLog;
 import phishdet.migrate.MigrationRunner;
 import phishdet.testing.TestDatabase;
 import tools.jackson.databind.JsonNode;
@@ -559,6 +560,19 @@ class PostgresIT {
             long started = System.nanoTime();
             assertThatThrownBy(() -> store.trustedFlagShas(ANNA, "x.test", sha('a'), 5)).isInstanceOf(RuntimeException.class);
             assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(5));
+        }
+    }
+
+    /** The made-up person passes the policy, and the connection stays for the first request. */
+    @Test
+    void theWarmUpAtStartReadsTheHistoryAndLeavesAConnection() throws Exception {
+        try (var db = new TestDatabase()) {
+            migrate(db);
+            try (var pool = pool(db); var log = EventLog.capture()) {
+                new AppConfig().historyWarmUp(new PostgresScanStore(pool)).join(Duration.ofSeconds(30));
+                assertThat(log.events("history_warmed_up")).singleElement().satisfies(e -> assertThat(e).containsEntry("error", null));
+                assertThat(pool.getHikariPoolMXBean().getIdleConnections()).isEqualTo(1);
+            }
         }
     }
 
