@@ -36,6 +36,7 @@ FAILURE_KEYS = {"event", "error", "request_id", "ts", "level", "operation", "rea
 PHASES = {
     # the contract suite with the accounts, then the sign-in suite, on one app container
     "contract": {("sign_in_stand_in", None): 1, ("sign_in_warmed_up", None): 1, ("history_warmed_up", None): 1,
+                 ("detector_warmed_up", None): 1,
                  ("request", 200): 230, ("request", 201): 10, ("request", 400): 37, ("request", 401): 32, ("request", 403): 14, ("request", 404): 21, ("request", 405): 7,
                  ("request", 409): 5, ("request", 413): 10, ("request", 415): 1, ("request", 500): 1},
     # the second instance, which only the sign-in suite calls

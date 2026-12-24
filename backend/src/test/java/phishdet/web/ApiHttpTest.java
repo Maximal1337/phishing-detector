@@ -112,8 +112,8 @@ class ApiHttpTest {
     }
 
     @Test
-    void readsTheHistoryWhileItStarts() throws InterruptedException {
-        assertThat(NotConfiguredHttpTest.errorOfTheWarmUp(log)).isNull();
+    void readsTheHistoryAndAsksTheDetectorWhileItStarts() throws InterruptedException {
+        assertThat(NotConfiguredHttpTest.errorsOfTheWarmUp(log)).containsExactly(null, null);
     }
 
     // --- health -----------------------------------------------------------------------------------------------------

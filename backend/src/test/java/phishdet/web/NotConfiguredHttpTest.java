@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -46,19 +47,19 @@ class NotConfiguredHttpTest {
         log.close();
     }
 
-    /** The read of the history at start: its error, or null. Waits for its line, and doesn't cause the read. */
-    static Object errorOfTheWarmUp(EventLog.Capture log) throws InterruptedException {
-        for (int i = 0; i < 300 && log.events("history_warmed_up").isEmpty(); i++) {
+    /** The errors of the first history read and the first call of the detector, or null. Waits for their lines. */
+    static List<Object> errorsOfTheWarmUp(EventLog.Capture log) throws InterruptedException {
+        for (int i = 0; i < 300 && log.events("detector_warmed_up").isEmpty(); i++) {
             Thread.sleep(100);
         }
-        return log.events("history_warmed_up").getFirst().get("error");
+        return Stream.of("history_warmed_up", "detector_warmed_up").map(event -> log.events(event).getFirst().get("error")).toList();
     }
 
-    /** The database is looked for under its default name, which nothing has here. */
+    /** Both are looked for under their default names, which nothing has here. */
     @Test
-    void startsWithoutADatabase() throws InterruptedException {
+    void startsWithoutADatabaseAndADetector() throws InterruptedException {
         assertThat(new Http(port, "").get("/healthz", Map.of()).status()).isEqualTo(200);
-        assertThat(errorOfTheWarmUp(log)).isEqualTo("CannotCreateTransactionException");
+        assertThat(errorsOfTheWarmUp(log)).containsExactly("CannotCreateTransactionException", "Unavailable");
     }
 
     @Test

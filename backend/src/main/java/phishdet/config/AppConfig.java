@@ -45,22 +45,31 @@ public class AppConfig {
     }
 
     /**
-     * Reads the history once while the API starts, as a made-up person, and throws the answer away: on half a CPU the
-     * first connection and the first queries of a JVM can take longer than the 3 s that a request waits for a connection.
-     * In the background, so that a database that is down neither stops nor delays the start.
+     * Reads the history and asks the detector for its version while the API starts, as a made-up person and for nobody: on
+     * half a CPU the first connection and the first calls of a JVM can take longer than the 3 s and 2 s that a request
+     * waits for them. In the background, so that a database or a detector that is down neither stops nor delays the start.
      */
     @Bean
-    public Thread historyWarmUp(ScanStore store) {
-        return Thread.ofPlatform().daemon().name("history-warm-up").start(() -> {
-            long start = System.nanoTime();
-            String error = null;
+    public Thread warmUp(ScanStore store, DetectorClient detector) {
+        return Thread.ofPlatform().daemon().name("warm-up").start(() -> {
+            warmUp("history_warmed_up", () -> store.latest(new Account("", "warm-up", "warm-up", Role.EMPLOYEE), 1));
+            warmUp("detector_warmed_up", () -> detector.version(null));
+        });
+    }
+
+    /** Up to three times: the first attempt can be too slow itself, and what it has loaded stays loaded. */
+    private static void warmUp(String event, Runnable call) {
+        long start = System.nanoTime();
+        String error = "none yet";
+        for (int i = 0; i < 3 && error != null; i++) {
             try {
-                store.latest(new Account("", "warm-up", "warm-up", Role.EMPLOYEE), 1);
+                call.run();
+                error = null;
             } catch (RuntimeException failed) {
                 error = EventLog.errorName(failed);
             }
-            EventLog.info("history_warmed_up", "duration_ms", Math.round((System.nanoTime() - start) / 1e5) / 10.0, "error", error);
-        });
+        }
+        EventLog.info(event, "duration_ms", Math.round((System.nanoTime() - start) / 1e5) / 10.0, "error", error);
     }
 
     public static HikariConfig hikari(Env env) {
@@ -74,7 +83,7 @@ public class AppConfig {
         // At most 8 connections per instance for the 16 scans and history reads that work at once (web/ScanController); a
         // scan holds one only for its queries.
         config.setMaximumPoolSize(8);
-        config.setMinimumIdle(0); // connections open when they are needed, the first one for historyWarmUp
+        config.setMinimumIdle(0); // connections open when they are needed, the first one for warmUp
         // A scan waits at most 3 s for a connection (the default is 30 s), then reports the history unavailable.
         config.setConnectionTimeout(Duration.ofSeconds(3).toMillis());
         // Checking that a pooled connection is alive gives up after 1 s, well within the 3 s wait above.

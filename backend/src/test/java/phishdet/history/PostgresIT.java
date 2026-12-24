@@ -29,8 +29,10 @@ import phishdet.config.AppConfig;
 import phishdet.config.Env;
 import phishdet.history.ScanStore.ScanRow;
 import phishdet.history.ScanStore.Signal;
+import phishdet.detector.DetectorClient;
 import phishdet.log.EventLog;
 import phishdet.migrate.MigrationRunner;
+import phishdet.testing.FakeDetector;
 import phishdet.testing.TestDatabase;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -568,8 +570,8 @@ class PostgresIT {
     void theWarmUpAtStartReadsTheHistoryAndLeavesAConnection() throws Exception {
         try (var db = new TestDatabase()) {
             migrate(db);
-            try (var pool = pool(db); var log = EventLog.capture()) {
-                new AppConfig().historyWarmUp(new PostgresScanStore(pool)).join(Duration.ofSeconds(30));
+            try (var pool = pool(db); var detector = new FakeDetector(); var log = EventLog.capture()) {
+                new AppConfig().warmUp(new PostgresScanStore(pool), new DetectorClient(detector.url())).join(Duration.ofSeconds(30));
                 assertThat(log.events("history_warmed_up")).singleElement().satisfies(e -> assertThat(e).containsEntry("error", null));
                 assertThat(pool.getHikariPoolMXBean().getIdleConnections()).isEqualTo(1);
             }

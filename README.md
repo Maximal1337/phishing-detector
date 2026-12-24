@@ -113,12 +113,12 @@ flowchart LR
   own that names the person's organisation. No retries on a timeout or a 5xx: a hostile
   input would cost twice. The detector being down or stuck gives 503 within about 11 s; its sync workers are killed
   after 10 s, so one slow input stalls one process, not the service.
-- **Bounded waits.** PostgreSQL: a connection within 3 s (the API reads the history once while it starts, so that the
-  first requests find one), statements 3 s, the socket 5 s; Valkey: 1 s, and after one failure a scan skips the cache
-  for the rest of its steps; Cognito: 2 s a call, and a few calls at once. The rest is refused as busy, a sign-in with
-  429 and everything else with 503: a stranger's flood must not look like a fault of the service, whose alarm on 5xx
-  answers rolls a deployment back. A database outage gives the cautious verdict in about 6 s, and a scan with the cache
-  down stays under 5 s (the fault runs check both).
+- **Bounded waits.** PostgreSQL: a connection within 3 s (the API reads the history and asks the detector once while it
+  starts, so that the first requests need not wait for that), statements 3 s, the socket 5 s; Valkey: 1 s, and after one
+  failure a scan skips the cache for the rest of its steps; Cognito: 2 s a call, and a few calls at once. The rest is
+  refused as busy, a sign-in with 429 and everything else with 503: a stranger's flood must not look like a fault of the
+  service, whose alarm on 5xx answers rolls a deployment back. A database outage gives the cautious verdict in about 6
+  s, and a scan with the cache down stays under 5 s (the fault runs check both).
 - **Slow clients.** Every request has a virtual thread, so a client that sends or reads byte by byte holds a connection and
   some memory, not one of a few threads that everybody shares. A client that falls silent in the middle of a request is
   given up after 15 s, or up to 30 s inside a multipart form. If its body is missing it gets 408, if its headers are, no
