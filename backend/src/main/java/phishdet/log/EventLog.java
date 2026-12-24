@@ -68,7 +68,7 @@ public final class EventLog {
     /**
      * No thread waits for another's line: the one that writes takes the lines that came meanwhile along. With a plain lock
      * hundreds of requests stood in line for it under load, because a virtual thread that gets a lock must still wait for
-     * its turn on the processor.
+     * its turn on the processor. If stdout itself is stuck, the lines wait in memory without a limit, and the API works on.
      */
     private static void toStdout(String json) {
         LINES.add(json + "\n");
