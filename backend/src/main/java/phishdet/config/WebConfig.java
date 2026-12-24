@@ -1,5 +1,6 @@
 package phishdet.config;
 
+import org.springframework.boot.tomcat.TomcatConnectorCustomizer;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -62,6 +63,16 @@ public class WebConfig implements WebMvcConfigurer {
     MultipartConfigElement multipartLimits() {
         int largest = RequestSizeLimitFilter.MAX_BODY_BYTES - 1;
         return new MultipartConfigElement("", largest, largest, largest);
+    }
+
+    /**
+     * Of an answer that its client doesn't read, the kernel keeps 64 KB (Linux doubles the number). Without a limit it took
+     * 330 KB on a network with large packets, also for a while after Tomcat had closed the connection: 1,000 clients that
+     * read nothing filled the container's memory.
+     */
+    @Bean
+    TomcatConnectorCustomizer smallSendBuffers() {
+        return connector -> connector.setProperty("socket.txBufSize", "32768");
     }
 
     private static <F extends jakarta.servlet.Filter> FilterRegistrationBean<F> registration(F filter, int order) {

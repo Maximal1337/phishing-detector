@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -15,6 +16,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -28,6 +30,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 
 import jakarta.servlet.Filter;
+import jakarta.servlet.http.HttpServletRequest;
 import phishdet.account.FakeSignIn;
 import phishdet.account.Role;
 import phishdet.config.Env;
@@ -47,6 +50,8 @@ class ManyAtOnceHttpTest {
     static final FakeDetector DETECTOR = start();
     /** Whether the threads that served requests were virtual. */
     static final Set<Boolean> VIRTUAL = ConcurrentHashMap.newKeySet();
+    /** The bytes of the answer to /unread that the kernel has taken so far. */
+    static final AtomicInteger TAKEN = new AtomicInteger();
 
     static FakeDetector start() {
         try {
@@ -70,6 +75,12 @@ class ManyAtOnceHttpTest {
         Filter threads() {
             return (request, response, chain) -> {
                 VIRTUAL.add(Thread.currentThread().isVirtual());
+                if (((HttpServletRequest) request).getRequestURI().equals("/unread")) {
+                    for (int i = 0; i < 200; i++) {
+                        response.getOutputStream().write(new byte[10_000]);
+                        TAKEN.addAndGet(10_000);
+                    }
+                }
                 chain.doFilter(request, response);
             };
         }
@@ -220,6 +231,20 @@ class ManyAtOnceHttpTest {
         while (controller.open.counts().values().stream().mapToInt(Integer::intValue).sum() != count) {
             assertThat(System.nanoTime()).as("%s, not %d", controller.open.counts(), count).isLessThan(end);
             Thread.sleep(5);
+        }
+    }
+
+    @Test
+    void theKernelKeepsLittleOfAnAnswerThatNobodyReads() throws Exception {
+        try (var socket = new Socket()) {
+            socket.setReceiveBufferSize(2304);
+            socket.connect(new InetSocketAddress("127.0.0.1", port));
+            socket.getOutputStream().write("GET /unread HTTP/1.1\r\nHost: x\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+            for (int before = -1; before != TAKEN.get() || before == 0;) { // until a second passes without a byte
+                before = TAKEN.get();
+                Thread.sleep(1_000);
+            }
+            assertThat(TAKEN.get()).isLessThan(150_000);
         }
     }
 
