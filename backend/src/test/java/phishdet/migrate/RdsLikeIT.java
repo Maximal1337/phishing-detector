@@ -198,10 +198,12 @@ class RdsLikeIT {
         }
     }
 
-    /** The job and the API both refuse this environment, within the test's minute; no line names the host. */
+    /** The job, Flyway's own connections and the API all refuse this environment, within the test's minute. */
     private void refused(Env env, String reason) {
         var failure = failure(env);
         assertThat(failure).hasEntrySatisfying("reason", text -> assertThat((String) text).contains(reason));
+        assertThatThrownBy(() -> MigrationRunner.flyway(env, "phishdet-it").migrate()).cause()
+                .isInstanceOfSatisfying(SQLException.class, error -> assertThat(error.getSQLState()).isEqualTo("08006"));
         try (var pool = new HikariDataSource(AppConfig.hikari(env))) {
             assertThatThrownBy(pool::getConnection).cause().isInstanceOfSatisfying(SQLException.class,
                     error -> assertThat(error.getSQLState()).isEqualTo("08006"));

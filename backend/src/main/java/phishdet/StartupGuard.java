@@ -14,14 +14,17 @@ import phishdet.config.Env;
 
 /**
  * Settings the API doesn't support make it refuse to start, rather than run with less than its owner meant:
- * AUTH_SECRET_ARN and DB_SECRET_ARN, which name credentials in Secrets Manager that the API can't read, a check of the
- * database's certificate without the authority's own, a migrate job without a password for the API's login, and sign-in
- * settings (COGNITO_*, COOKIE_KEY) that are incomplete or unsafe. No reason repeats a value.
+ * AUTH_SECRET_ARN and DB_SECRET_ARN, which name credentials in Secrets Manager that the API can't read, a DB_SSLMODE that
+ * the driver doesn't know, a check of the database's certificate without the authority's own or the other way round, a
+ * migrate job without a password for the API's login, and sign-in settings (COGNITO_*, COOKIE_KEY) that are incomplete or
+ * unsafe. No reason repeats a value.
  */
 public final class StartupGuard {
 
     private static final List<String> COGNITO = List.of("COGNITO_REGION", "COGNITO_USER_POOL_ID", "COGNITO_CLIENT_ID",
             "COGNITO_ISSUER", "COGNITO_JWKS_URL");
+    /** The driver's values, in any case. An unknown one would only show as a database that never answers. */
+    private static final List<String> SSL_MODES = List.of("disable", "allow", "prefer", "require", "verify-ca", "verify-full");
     /** About 256 random bits from "openssl rand -base64 32" or from Terraform's letters and digits. */
     private static final Pattern COOKIE_KEY = Pattern.compile("[A-Za-z0-9+/=_-]{43,}");
 
@@ -39,7 +42,14 @@ public final class StartupGuard {
                         + " and the COGNITO_* settings for sign-in");
             }
         }
-        boolean checksTheDatabase = env.get("DB_SSLMODE", "").toLowerCase(Locale.ROOT).startsWith("verify-");
+        var sslMode = env.get("DB_SSLMODE", "prefer").toLowerCase(Locale.ROOT);
+        if (!SSL_MODES.contains(sslMode)) {
+            return Optional.of("DB_SSLMODE must be one of " + String.join(", ", SSL_MODES));
+        }
+        boolean checksTheDatabase = sslMode.startsWith("verify-");
+        if (!checksTheDatabase && env.isSet("DB_SSLROOTCERT")) {
+            return Optional.of("DB_SSLROOTCERT is set, but only DB_SSLMODE verify-ca and verify-full check the certificate");
+        }
         if (checksTheDatabase && !hasCertificates(env.get("DB_SSLROOTCERT", ""))) {
             return Optional.of("DB_SSLMODE verify-ca and verify-full need DB_SSLROOTCERT: a readable file with the certificates"
                     + " of the database's authority");

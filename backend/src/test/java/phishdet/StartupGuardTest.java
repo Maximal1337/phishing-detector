@@ -61,7 +61,27 @@ class StartupGuardTest {
             refused(env("DB_SSLMODE", mode, "DB_SSLROOTCERT", files.toString()), "DB_SSLROOTCERT");
             refused(env("DB_SSLMODE", mode, "DB_SSLROOTCERT", noCertificate), "DB_SSLROOTCERT");
         }
-        assertThat(StartupGuard.refusal(env("DB_SSLMODE", "require"), Job.API)).as("checks no certificate").isEmpty();
+    }
+
+    @Test
+    void anAuthorityThatNobodyWouldLookAtIsRefused() {
+        refused(env("DB_SSLROOTCERT", "/app/rds-ca.pem"), "DB_SSLROOTCERT is set");
+        refused(env("DB_SSLROOTCERT", "/app/rds-ca.pem", "DB_SSLMODE", "require"), "DB_SSLROOTCERT is set");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"verify_full", "verify-", "on", "true", " require", ""})
+    void anSslModeThatTheDriverDoesNotKnowIsRefused(String mode) {
+        for (var job : Job.values()) {
+            assertThat(StartupGuard.refusal(new Env(Map.of("DB_SSLMODE", mode, "APP_DB_PASSWORD", "x")), job))
+                    .contains("DB_SSLMODE must be one of disable, allow, prefer, require, verify-ca, verify-full");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"disable", "allow", "prefer", "require", "Require"})
+    void theModesThatCheckNoCertificateNeedNothingMore(String mode) {
+        assertThat(StartupGuard.refusal(env("DB_SSLMODE", mode), Job.API)).isEmpty();
     }
 
     @Test

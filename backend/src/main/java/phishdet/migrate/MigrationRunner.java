@@ -108,7 +108,7 @@ public class MigrationRunner implements ApplicationRunner {
     private static String reason(SQLException refused) {
         return switch (String.valueOf(refused.getSQLState())) {
             case "08001", "57P03" -> "the database didn't come up";
-            case "08004" -> "the database offers no TLS";
+            case "08004" -> "the database offers no TLS, or DB_MIGRATION_PASSWORD is empty";
             case "08006" -> "TLS failed (the certificate, its authority in DB_SSLROOTCERT or its name) or the connection broke";
             case "28P01", "28000" -> "user or password refused";
             case "3D000" -> "no such database";
