@@ -11,7 +11,9 @@ import java.net.InetAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -28,6 +30,7 @@ public final class RawHttp {
 
     private static final int BLOCK = 64 * 1024;
     private static final int READ_TIMEOUT_MILLIS = 30_000;
+    private static final int HELD = 100;
 
     /** How the body's length is told: a Content-Length header, or Transfer-Encoding: chunked. */
     public enum Framing {
@@ -110,16 +113,57 @@ public final class RawHttp {
      * {@code body} and resets the connection (RST), as a client that is killed or loses its network does.
      */
     public void reset(String head, String body) {
-        try (var socket = new Socket(InetAddress.getLoopbackAddress(), port)) {
-            socket.setSoTimeout(READ_TIMEOUT_MILLIS);
-            socket.getOutputStream().write((head + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-            if (!line(socket.getInputStream()).startsWith("HTTP/1.1 100")) {
-                throw new IllegalStateException("no 100 Continue");
-            }
+        try (var socket = continued(head)) {
             socket.getOutputStream().write(body.getBytes(StandardCharsets.UTF_8));
             socket.setSoLinger(true, 0); // close() then sends RST instead of FIN
         } catch (IOException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Sends {@code bodies} at the same time, each after {@code head} (without its Content-Length) on a connection of its
+     * own. Their last bytes, a form's closing boundary among them, are sent when the server works on all the requests, so
+     * these overlap however slow the machine is.
+     */
+    public List<Answer> sendTogether(String head, List<byte[]> bodies) {
+        var sockets = new ArrayList<Socket>();
+        try {
+            for (var body : bodies) {
+                sockets.add(continued(head + "\r\nContent-Length: " + body.length + "\r\nExpect: 100-continue"));
+            }
+            for (int i = 0; i < bodies.size(); i++) {
+                sockets.get(i).getOutputStream().write(bodies.get(i), 0, bodies.get(i).length - HELD);
+            }
+            for (int i = 0; i < bodies.size(); i++) {
+                sockets.get(i).getOutputStream().write(bodies.get(i), bodies.get(i).length - HELD, HELD);
+            }
+            var answers = new ArrayList<Answer>();
+            for (var socket : sockets) {
+                socket.setSoTimeout(10 * READ_TIMEOUT_MILLIS); // the last one waits for all the others' work
+                answers.add(read(new BufferedInputStream(socket.getInputStream())));
+            }
+            return answers;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            sockets.forEach(RawHttp::closeQuietly);
+        }
+    }
+
+    /** A connection whose request the server has begun to work on: it has answered the head with 100 Continue. */
+    private Socket continued(String head) throws IOException {
+        var socket = new Socket(InetAddress.getLoopbackAddress(), port);
+        try {
+            socket.setSoTimeout(READ_TIMEOUT_MILLIS);
+            socket.getOutputStream().write((head + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            if (!line(socket.getInputStream()).startsWith("HTTP/1.1 100") || !line(socket.getInputStream()).isEmpty()) {
+                throw new IOException("no 100 Continue");
+            }
+            return socket;
+        } catch (IOException e) {
+            socket.close();
+            throw e;
         }
     }
 

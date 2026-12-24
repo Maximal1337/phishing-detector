@@ -51,6 +51,7 @@ class WebUnitTest {
         assertThat(ScanInput.urlencodedField(utf8("text=é%41"), "text")).contains("éA"); // raw non-ASCII is kept
         assertThat(ScanInput.urlencodedField(new byte[] {'t', 'e', 'x', 't', '=', (byte) 0xff}, "text")).isEmpty(); // body not UTF-8
         assertThat(ScanInput.urlencodedField(utf8("text=%c3%A9%4é%41%"), "text")).contains("é%4éA%"); // either case of hex
+        assertThat(ScanInput.urlencodedField(utf8("text=http%3a%2f%2Fa.test%3f"), "text")).contains("http://a.test?");
         assertThat(ScanInput.urlencodedField(utf8("text=%2B%25%34%31"), "text")).contains("+%41"); // decoded once
         assertThat(ScanInput.urlencodedField(utf8("other=1"), "text")).isEmpty();
         assertThat(ScanInput.urlencodedField(utf8("a=1=2&text=x=y"), "text")).contains("x=y"); // the first '=' splits

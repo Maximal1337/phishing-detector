@@ -548,8 +548,9 @@ class ApiHttpTest {
 
     /**
      * A body that can't be read: a bad chunk-size line, a chunk without its CRLF, a chunked body that ends before its
-     * last chunk. Tomcat throws an IOException for each and marks the response as a 400 itself; the answer (through the /error page) is JSON with the security headers, and no
-     * error line is written. The client gets it, then Tomcat closes the connection.
+     * last chunk. Tomcat throws an IOException for each and marks the response as a 400 itself; the answer (through the
+     * /error page) is JSON with the security headers, and no error line is written. The client gets it, then Tomcat closes
+     * the connection.
      */
     @Test
     void aBodyThatCantBeReadIs400() {

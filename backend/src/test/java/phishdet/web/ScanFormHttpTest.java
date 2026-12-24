@@ -7,13 +7,12 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -30,6 +29,7 @@ import jakarta.servlet.ServletContext;
 import phishdet.account.FakeSignIn;
 import phishdet.account.Role;
 import phishdet.config.Env;
+import phishdet.detector.DetectorClient;
 import phishdet.log.EventLog;
 import phishdet.scan.ScanService;
 import phishdet.testing.FakeDetector;
@@ -66,6 +66,14 @@ class ScanFormHttpTest {
             var values = new HashMap<>(FakeSignIn.SETTINGS);
             values.putAll(Map.of("DETECTOR_URL", DETECTOR.url(), "APP_VERSION", "abc123"));
             return new Env(values);
+        }
+
+        /** The detector's time limits have their own tests (DetectorClientTest); a slow machine must not reach them here. */
+        @Bean
+        @Primary
+        DetectorClient patientDetectorClient() {
+            var limit = Duration.ofMinutes(5);
+            return new DetectorClient(DETECTOR.url(), limit, limit, limit);
         }
     }
 
@@ -105,13 +113,13 @@ class ScanFormHttpTest {
         return Http.multipartBody(List.of(parts), "x");
     }
 
-    /** A form of one email file, exactly the largest body there may be; and the file. */
-    private static byte[] largestForm(byte[] file) {
+    private static byte[] emailForm(byte[] file) {
         return form(new Part("email", file, "big.eml"));
     }
 
+    /** The largest file there may be in emailForm. */
     private static byte[] largestFile() {
-        return ClientForms.filled('x', RequestSizeLimitFilter.MAX_BODY_BYTES - 1 - form(new Part("email", new byte[0], "big.eml")).length);
+        return ClientForms.filled('x', RequestSizeLimitFilter.MAX_BODY_BYTES - 1 - emailForm(new byte[0]).length);
     }
 
     private static void assertScanned(Http.Response response, byte[] scanned) {
@@ -170,7 +178,10 @@ class ScanFormHttpTest {
 
     // --- forms that can't be read ----------------------------------------------------------------------------------------
 
-    /** Tomcat throws IOException, ServletException, IllegalStateException or NullPointerException here. All are the same 400. */
+    /**
+     * Tomcat throws IOException, ServletException, NullPointerException or IllegalArgumentException (a broken encoded word)
+     * here. All are the same 400.
+     */
     @Test
     void aFormTomcatCantReadIsAnEmptyOne() {
         var file = "Content-Disposition: form-data; name=\"email\"; filename=\"m.eml\"";
@@ -188,6 +199,8 @@ class ScanFormHttpTest {
         bodies.put("a zero byte in the file name", "--x\r\n" + file.replace("m.eml", "m\0.eml") + "\r\n\r\nhello\r\n--x--\r\n");
         bodies.put("a broken encoded word as the file name",
                 "--x\r\n" + file.replace("m.eml", "=?UTF-8?B?***?=") + "\r\n\r\nhello\r\n--x--\r\n");
+        bodies.put("a broken encoded word as a field's name",
+                "--x\r\n" + file.replace("email", "=?UTF-8?B?***?=") + "\r\n\r\nhello\r\n--x--\r\n");
         bodies.put("a broken filename*", "--x\r\n" + file + "; filename*=utf-8''%zz\r\n\r\nhello\r\n--x--\r\n");
         bodies.forEach((name, body) -> assertEmpty(name, scan(TYPE, utf8(body))));
         var good = form(new Part("text", HELLO, null));
@@ -197,6 +210,30 @@ class ScanFormHttpTest {
         }
         assertThat(log.events("unhandled_error")).isEmpty();
         assertScanned(scan(TYPE, good), HELLO);
+    }
+
+    /**
+     * After a whole part, a broken boundary line, or none, ends the form: what came before it is scanned, what follows is
+     * lost. A form that breaks off within a part is an empty one.
+     */
+    @Test
+    void aFormThatBreaksOffAfterAPartIsScannedUpToThere() {
+        var text = "--x\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nhello\r\n--x";
+        var file = "\r\nContent-Disposition: form-data; name=\"email\"; filename=\"m.eml\"\r\n\r\nmail";
+        assertScanned(scan(TYPE, utf8(text + file + "\r\n--x--\r\n")), utf8("mail")); // whole: the file wins
+        for (var rest : List.of(" " + file + "\r\n--x--\r\n", "JUNK" + file + "\r\n--x--\r\n", "", "-")) {
+            assertScanned(scan(TYPE, utf8(text + rest)), HELLO);
+        }
+        assertEmpty("within the second part's headers", scan(TYPE, utf8(text + file.substring(0, 40))));
+        assertEmpty("within the second part's data", scan(TYPE, utf8(text + file)));
+        assertThat(log.events("unhandled_error")).isEmpty();
+    }
+
+    @Test
+    void anotherMultipartTypeIsNoForm() {
+        for (var type : List.of("multipart/mixed; boundary=x", "multipart/form-data-x; boundary=x")) {
+            assertEmpty(type, scan(type, form(new Part("text", HELLO, null))));
+        }
     }
 
     private static void assertEmpty(String name, Http.Response response) {
@@ -215,7 +252,7 @@ class ScanFormHttpTest {
         try {
             assertThat(java.nio.file.Files.isWritable(folder.toPath())).as("the test must not run as root").isFalse();
             var file = largestFile();
-            assertScanned(scan(TYPE, largestForm(file)), file);
+            assertScanned(scan(TYPE, emailForm(file)), file);
             var text = ClientForms.filled('y', ScanInput.MAX_TEXT_FIELD_BYTES);
             assertScanned(scan(TYPE, form(new Part("text", text, null))), text);
         } finally {
@@ -238,13 +275,19 @@ class ScanFormHttpTest {
         assertThat(refused.json().path("error").asString()).isEqualTo(Requests.UPLOAD_TOO_LARGE);
     }
 
-    /** What the limits don't count: parts without a name, and a chunked body's bytes after the closing boundary. */
+    /**
+     * What a limit doesn't count: parts without a name among the ten parts and in the 500,000 bytes of text (they do count
+     * in the body's 1 MiB, and their headers in the 8 KB), and a chunked body's bytes after the closing boundary.
+     */
     @Test
     void namelessPartsAndATailAreSkipped() {
         var form = "--x\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\nhello\r\n--x--\r\n";
         for (var headers : List.of("Content-Disposition: form-data", "Content-Type: text/plain")) {
             assertScanned(scan(TYPE, utf8(("--x\r\n" + headers + "\r\n\r\nignored\r\n").repeat(20) + form)), HELLO);
         }
+        var nameless = "--x\r\nContent-Disposition: form-data";
+        assertScanned(scan(TYPE, utf8(nameless + "\r\n\r\n" + "y".repeat(ScanInput.MAX_TEXT_FIELD_BYTES + 1) + "\r\n" + form)), HELLO);
+        assertThat(scan(TYPE, utf8(nameless + "; a=\"" + "y".repeat(9_000) + "\"\r\n\r\n\r\n" + form)).status()).isEqualTo(413);
         for (long length : List.of(form.length() + 100L, RawHttp.MIB + 1)) {
             var answer = new RawHttp(port).send("POST", "/api/scan", Map.of("Cookie", cookie(), "Content-Type", TYPE),
                     Body.repeat(form, 'z', length), Framing.CHUNKED);
@@ -260,6 +303,18 @@ class ScanFormHttpTest {
             assertScanned(scan(TYPE, form(new Part("email", HELLO, letter.repeat(255)))), HELLO);
         }
         assertThat(scan(TYPE, form(new Part("email", HELLO, "a".repeat(9_000)))).status()).isEqualTo(413);
+    }
+
+    /** Of the names that look like an encoded word of a mail header, only broken base64 is refused (see above). */
+    @Test
+    void oddFileNames() {
+        var text = new Part("text", utf8("the text"), null);
+        for (var name : List.of("=?nope?B?0YI=?=", "=?UTF-8?Q?=ZZ?=")) {
+            assertScanned(scan(TYPE, form(new Part("email", HELLO, name), text)), HELLO);
+        }
+        for (var blank : List.of(" ", "   ", "\t \t")) { // no file chosen
+            assertScanned(scan(TYPE, form(new Part("email", HELLO, blank), text)), utf8("the text"));
+        }
     }
 
     @Test
@@ -298,18 +353,24 @@ class ScanFormHttpTest {
         }
     }
 
-    /** Sixteen different files, one for each of Tomcat's threads: every answer belongs to its own form. */
+    /**
+     * Sixteen different files, one for each of Tomcat's threads, all being read at once: every answer belongs to its own
+     * form. Four rounds: with one buffer for all of them, about three rounds in four have a wrong answer.
+     */
     @Test
-    void sixteenOfTheLargestFormsAtOnce() throws Exception {
+    void sixteenOfTheLargestFormsAtOnce() {
+        var head = "POST /api/scan HTTP/1.1\r\n" + new RawHttp(port).host() + "\r\nCookie: " + cookie() + "\r\nContent-Type: " + TYPE;
         int length = largestFile().length;
-        try (var pool = Executors.newFixedThreadPool(16)) {
-            var sent = new ArrayList<Future<Http.Response>>();
+        for (int round = 0; round < 4; round++) {
+            var files = new ArrayList<byte[]>();
             for (int i = 0; i < 16; i++) {
-                var body = largestForm(ClientForms.filled((char) ('a' + i), length));
-                sent.add(pool.submit(() -> scan(TYPE, body)));
+                files.add(ClientForms.filled((char) ('a' + round + i), length));
             }
+            var answers = new RawHttp(port).sendTogether(head, files.stream().map(ScanFormHttpTest::emailForm).toList());
             for (int i = 0; i < 16; i++) {
-                assertScanned(sent.get(i).get(), ClientForms.filled((char) ('a' + i), length));
+                assertThat(answers.get(i).status()).as("%s", log.events("detector_unavailable")).isEqualTo(200);
+                assertThat(answers.get(i).json().path("email_sha256").asString()).as("round %d, form %d", round, i)
+                        .isEqualTo(ScanService.sha256Hex(files.get(i)));
             }
         }
     }

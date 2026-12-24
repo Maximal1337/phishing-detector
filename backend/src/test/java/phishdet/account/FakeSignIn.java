@@ -39,6 +39,19 @@ public class FakeSignIn {
             "eu-north-1_Test", "COGNITO_CLIENT_ID", TokenMint.CLIENT, "COGNITO_ISSUER", TokenMint.ISSUER,
             "COGNITO_JWKS_URL", MINT.url(), "COGNITO_ENDPOINT", "http://127.0.0.1:9", "COOKIE_KEY", KEY);
 
+    // The first fetch of the keys loads many classes: on half a CPU that can take longer than the 2 s it may, and the
+    // first signed-in request of a test would be a 503. So it is done here once, again if it was too slow.
+    static {
+        boolean fetched = false;
+        for (int i = 0; i < 10 && !fetched; i++) {
+            try {
+                fetched = new CognitoKeys(MINT.url()).verified(token(claims -> { })).isPresent();
+            } catch (KeysUnavailable tooSlow) {
+                // once more: what is loaded by now stays loaded
+            }
+        }
+    }
+
     /** While false, a second passes between any two sign-ins, so the limit of 5 starts a second never shows. */
     static final AtomicBoolean TIME_STANDS_STILL = new AtomicBoolean();
     private static final AtomicLong NANOS = new AtomicLong();

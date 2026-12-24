@@ -69,14 +69,14 @@ public final class DetectorClient {
     private final RulesVersionTracker tracker;
 
     public DetectorClient(String baseUrl) {
-        this(baseUrl, ANALYSIS_TIMEOUT, QUICK_TIMEOUT);
+        this(baseUrl, CONNECT_TIMEOUT, ANALYSIS_TIMEOUT, QUICK_TIMEOUT);
     }
 
-    /** With other read timeouts (the tests). */
-    public DetectorClient(String baseUrl, Duration analysisTimeout, Duration quickTimeout) {
+    /** With other timeouts (the tests). */
+    public DetectorClient(String baseUrl, Duration connectTimeout, Duration analysisTimeout, Duration quickTimeout) {
         var http = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(CONNECT_TIMEOUT)
+                .connectTimeout(connectTimeout)
                 .followRedirects(HttpClient.Redirect.NEVER) // a redirect is an answer the API can't use
                 .build();
         this.analysisClient = RestClient.builder().baseUrl(baseUrl).requestFactory(factory(http, analysisTimeout)).build();

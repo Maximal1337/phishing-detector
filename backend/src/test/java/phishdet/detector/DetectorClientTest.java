@@ -39,7 +39,7 @@ class DetectorClientTest {
     }
 
     private DetectorClient client(Duration analysis, Duration quick) {
-        return new DetectorClient(detector.url(), analysis, quick);
+        return new DetectorClient(detector.url(), DetectorClient.CONNECT_TIMEOUT, analysis, quick);
     }
 
     @Test
@@ -150,7 +150,7 @@ class DetectorClientTest {
         try (var socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             port = socket.getLocalPort(); // free again once closed: nothing listens there
         }
-        var client = new DetectorClient("http://127.0.0.1:" + port, Duration.ofSeconds(2), Duration.ofSeconds(2));
+        var client = new DetectorClient("http://127.0.0.1:" + port, DetectorClient.CONNECT_TIMEOUT, Duration.ofSeconds(2), Duration.ofSeconds(2));
         assertThatThrownBy(() -> client.analyze(Emails.plain("Hello.\n"), "rid"))
                 .isInstanceOfSatisfying(DetectorException.Unavailable.class, u -> assertThat(u.reason()).isEqualTo("connect"));
         assertThatThrownBy(() -> client.tracker().current("rid")).isInstanceOf(DetectorException.Unavailable.class);
@@ -167,7 +167,8 @@ class DetectorClientTest {
         });
         server.start();
         try {
-            var client = new DetectorClient("http://127.0.0.1:" + server.getAddress().getPort(), Duration.ofSeconds(2),
+            var client = new DetectorClient("http://127.0.0.1:" + server.getAddress().getPort(),
+                    DetectorClient.CONNECT_TIMEOUT, Duration.ofSeconds(2),
                     Duration.ofSeconds(2));
             assertThatThrownBy(() -> client.analyze(Emails.plain("Hello.\n"), "rid"))
                     .isInstanceOfSatisfying(DetectorException.Unavailable.class, u -> {
