@@ -46,7 +46,9 @@ def main() -> int:
             troubles[" ".join(str(event[key]) for key in ("event", "reason", "error") if event.get(key))] += 1
     completed = set(record["completed"])
     failed = {request_id: error for request_id, error in record["failed"]}
-    lost = sorted(r for r in failed if r in api or r in detector)
+    reached = set(api) | detector
+    lost = sorted(reached.intersection(failed))
+    missing = sorted(reached.difference(completed, failed))
     unlogged_answers = sorted(completed - set(api))
     no_detector_line = sorted(completed - detector)
     by_error = dict(sorted(Counter(failed.values()).items()))
@@ -55,11 +57,14 @@ def main() -> int:
           f"reached the API (lost in flight)")  # fmt: skip
     if lost:
         print(f"  lost in flight: {[(r, failed[r]) for r in lost[:10]]}")
+    if missing:
+        print(f"  missing client results: {missing[:10]}")
     if unlogged_answers:
         print(f"  answered but not logged: {unlogged_answers[:10]}")
     if no_detector_line:
         print(f"  answered but missing from the detector's log: {no_detector_line[:10]}")
     problem = ("no scan was answered" if not completed else f"{len(lost)} lost in flight" if lost
+               else f"{len(missing)} missing client results" if missing
                else "an answer is missing from a log" if unlogged_answers or no_detector_line else None)  # fmt: skip
     if problem:
         print(f"\n::error title=check_graceful.py::{problem}; {len(completed)} answered, {len(failed)} failed {by_error}; "
