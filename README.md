@@ -347,27 +347,35 @@ What a client notices, each pinned by the contract suite (`contract_tests/test_c
   `text` field over 500,000 bytes gets 413 `{"error": "pasted text is larger than 500 KB"}`; an urlencoded one has only the
   1 MiB limit. A form has at most 10 parts, each with at most 8 KB of headers.
 - **What the limits don't count.** Tomcat reads a multipart form up to its closing boundary: what a chunked body holds
-  after it isn't counted. Neither are parts without a name, which it skips. A form of nothing but the tiniest parts is the
-  most expensive one: about 0.2 s and 1.3 GB of short-lived memory for 1 MiB. Only a signed-in person can send it.
+  after it isn't counted. Parts without a name are skipped, so they aren't among the 10 parts or in the 500,000 bytes of
+  text; the 1 MiB of the body and the 8 KB of headers do count them.
+- **The most expensive forms found**, each 1 MiB: nameless parts whose headers are full of `=?`, which Tomcat takes for
+  broken encoded words, about 0.6 s on two processors and 1.3 s on half a one, as in the ECS task (2.9 s and 6.5 s without
+  `-XX:MaxJavaStackTraceDepth=10` in `backend/Dockerfile`); and nothing but the tiniest parts, about 0.2 s and 0.5 s, and
+  1.3 GB of short-lived memory. Only a signed-in person can send them.
 - **Input.** Only the first `email` file counts. If its file name is empty (no file was chosen), the first `text` field is
   scanned, even when another `email` file follows. An empty file with a name wins over the `text` field, so the request is
-  empty (400). A malformed multipart body (no boundary, no closing boundary, lines that end with LF alone) reads as an
-  empty form: the same 400. A part without `Content-Disposition` is skipped.
+  empty (400). A malformed multipart body (no boundary, broken off within a part's headers or data, lines that end with LF
+  alone) reads as an empty form: the same 400. But after a whole part, a broken boundary line ends the form (`--x ` with a
+  space, `--xJUNK`, or the body's end after `--x` or `--x-`): what came before is scanned, and the parts after it are lost.
+  A part without `Content-Disposition` is skipped.
 - **A body shorter than its `Content-Length`** gets 400 `{"error": "bad request"}`, but a multipart form that has arrived
   whole, with its closing boundary, is scanned.
 - **Text is UTF-8.** Any other byte becomes U+FFFD, also when it is percent-encoded and when the part names another
   charset, which isn't read. An urlencoded body that holds such a byte unescaped reads as an empty form (400). Browsers
   send the UI's forms in UTF-8.
-- **Odd file names.** Tomcat decodes a name that looks like an encoded word of a mail header (`=?UTF-8?B?...?=`). A broken
-  one makes the whole form unreadable (400). A name that comes out empty, or is a single space, counts as no file chosen:
-  the `text` field is scanned.
+- **Odd file names.** Tomcat decodes a name that looks like an encoded word of a mail header (`=?UTF-8?B?...?=`). Broken
+  base64 in one, in any field's name too, makes the whole form unreadable (400); an unknown charset or a broken `=ZZ`
+  doesn't. A name that comes out empty, or is nothing but spaces and tabs, counts as no file chosen: the `text` field is
+  scanned.
 - **Errors** are JSON `{"error": ...}`, 404, 405 and 500 too, with the security headers and a request id. The detector
   down or stuck gives 503 `{"error": "the analysis service is unavailable"}` within about 11 s; a crash in the rules
   gives 500 `{"error": "the analysis failed"}`.
 - **Tomcat answers some requests itself**, before the sign-in check and without the API's JSON or headers: 400 for a raw
-  character that must be percent-encoded (such as `|` in the query), or a repeated `Host` or `Content-Length`; 405 for
-  `TRACE`. A repeated `Content-Type` gets the API's JSON 400, also before it. A request with both
-  `Transfer-Encoding: chunked` and `Content-Length` is read by its chunks, answered, and its connection closed.
+  character that must be percent-encoded (such as `|` in the query), or a repeated `Host` or `Content-Length`. `TRACE`
+  (405) and a repeated `Content-Type` (400) are refused before the sign-in check too, but with the API's JSON and headers.
+  A request with both `Transfer-Encoding: chunked` and `Content-Length` is read by its chunks, answered, and its
+  connection closed.
 - **Who may call what.** An unknown path under `/api/` answers 401 to a stranger, like a known one, and 404 to somebody
   signed in. A 401 clears the cookies, except that of a refused sign-in; a 503 of the sign-in service keeps them, except
   after a sign-out and after a change of the own password that stopped half-way.

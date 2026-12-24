@@ -51,4 +51,7 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=90s --retries=3 \
 # JVM options on the command line, not in JAVA_TOOL_OPTIONS: that variable makes the JVM print a plain-text line on
 # start, and every line of this service must be JSON. Heap: 75 % of the container's memory limit (the default is 25 %).
 # Out of memory, the JVM exits instead of running on half-broken; temporary files go to the /tmp tmpfs.
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError", "-Djava.io.tmpdir=/tmp", "-jar", "/app/phishdet-api.jar"]
+# Stack traces of 10 lines, not 1024: a 1 MiB form can make Tomcat throw and catch about 350,000 exceptions while it reads
+# the parts' headers, and most of their cost is the trace (2.9 s, 0.6 s with this). The log has only class names anyway.
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-XX:+ExitOnOutOfMemoryError", "-XX:MaxJavaStackTraceDepth=10", \
+    "-Djava.io.tmpdir=/tmp", "-jar", "/app/phishdet-api.jar"]
