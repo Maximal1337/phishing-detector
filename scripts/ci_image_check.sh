@@ -41,7 +41,8 @@ fi
 # Without these options the image works too, until a crafted form or a flood of large mails comes (backend/Dockerfile).
 if [[ $name == api ]]; then
     entrypoint=$(docker image inspect -f '{{json .Config.Entrypoint}}' "$image")
-    for option in -XX:MaxRAMPercentage=50 -XX:MaxJavaStackTraceDepth=10 -Djdk.virtualThreadScheduler.parallelism=8; do
+    for option in -XX:MaxRAMPercentage=50 -XX:+UseSerialGC -XX:ActiveProcessorCount=1 -XX:MaxJavaStackTraceDepth=10 \
+            -Djdk.virtualThreadScheduler.parallelism=8; do
         [[ $entrypoint == *"\"$option\""* ]] || fail "the image starts without $option"
     done
     # A zip file holds its entries' names as they are. No match counts as 0, and a missing jar as nothing.

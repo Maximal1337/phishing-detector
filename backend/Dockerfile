@@ -64,5 +64,8 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=90s --retries=3 \
 # Eight threads carry the virtual ones that serve the requests. By default there is one per processor, so one alone on half a
 # processor, and a virtual thread that computes gives way to no other: while it read a costly form (a second), nobody else
 # was served, the health check neither. The system shares the processor among eight.
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+ExitOnOutOfMemoryError", "-XX:MaxJavaStackTraceDepth=10", \
-    "-Djdk.virtualThreadScheduler.parallelism=8", "-Djava.io.tmpdir=/tmp", "-jar", "/app/phishdet-api.jar"]
+# The Serial collector and one processor, as on half a CPU here, where all of this was measured. Fargate limits a task by
+# shares, which Java doesn't read: it would count the host's processors there, and from 2 GB on take another collector.
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+UseSerialGC", "-XX:ActiveProcessorCount=1", "-XX:+ExitOnOutOfMemoryError", \
+    "-XX:MaxJavaStackTraceDepth=10", "-Djdk.virtualThreadScheduler.parallelism=8", "-Djava.io.tmpdir=/tmp", \
+    "-jar", "/app/phishdet-api.jar"]
