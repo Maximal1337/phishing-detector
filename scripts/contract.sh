@@ -204,6 +204,9 @@ cmd_java() {
     "${COMPOSE[@]}" up -d --wait db-it cache-it detector cognito >/dev/null
     "${COMPOSE[@]}" run --rm -T java-tests
 
+    say "scan retention on a throwaway database"
+    bash contract_tests/retention.sh "${COMPOSE[@]}"
+
     "${COMPOSE[@]}" up -d --wait api >/dev/null
     say "a first-admin job with a bad name ends with an error"
     if "${COMPOSE[@]}" run --rm -T --no-deps -e ORG_NAME=Bad.Name first-admin; then

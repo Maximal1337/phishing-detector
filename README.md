@@ -421,6 +421,34 @@ docker compose -p phishdet-triage -f "$(pwd)/docker-compose.yml" exec db sh -c '
 Two jobs at once are safe: Flyway polls a session-level advisory lock, so the waiting one holds no snapshot that the
 index build would wait for.
 
+### Scan retention
+
+History is kept indefinitely by default. Nothing schedules a cleanup. The owner can run
+[`scripts/scan_retention.sql`](scripts/scan_retention.sql) manually from the repository root with the database
+running. The API keeps its existing read and insert permissions.
+
+Preview the count first. The example uses 90 days. Choose a window before applying it, since removing the last
+trusted phishing flag for a domain can lower the score of future scans. The policy covers **every organisation**
+and unassigned rows from before V5. It does not change backups.
+
+```bash
+docker compose -p phishdet-triage -f docker-compose.yml exec -T -e SCAN_RETENTION_DAYS=90 db sh -c 'psql -X -U "$POSTGRES_USER" -d phishdet' < scripts/scan_retention.sql
+```
+
+In PowerShell:
+
+```powershell
+Get-Content -Raw scripts/scan_retention.sql | docker compose -p phishdet-triage -f docker-compose.yml exec -T -e SCAN_RETENTION_DAYS=90 db sh -c 'psql -X -U "$POSTGRES_USER" -d phishdet'
+```
+
+To delete, add `-v mode=apply` immediately after `psql -X` in the same command. Use a dedicated session without
+an enclosing transaction. Each run calculates its own cutoff at startup, so the preview can differ from the final
+count. Only scans strictly older than the chosen number of 24-hour days are eligible.
+
+Each batch commits up to 1,000 deletions and reports its count. A lock wait over five seconds aborts the run.
+Earlier batches stay committed. Rerun after resolving the problem. On a large table, schedule this outside peak
+hours since finding expired scans can require reading the entire table.
+
 ### Updating the dependency locks
 
 Network on; each lock lists only releases at least 7 days old.
@@ -804,8 +832,8 @@ in that order and stop after 5; any other plan has to read and sort every match,
 checks the plans for a hot, a spoofed, a quiet and an unknown domain, with an empty visibility map and after `VACUUM`,
 for the custom plans and for the generic plan of a prepared statement.
 
-**Next steps:** a retention policy for scans (the check only needs recent history), or monthly partitions so old scans
-are dropped a partition at a time.
+For the optional cleanup job, see [Scan retention](#scan-retention). For larger installations, monthly partitions
+could let the owner drop a whole month at once.
 
 ## The submitted version
 
