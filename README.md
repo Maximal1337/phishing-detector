@@ -131,9 +131,9 @@ flowchart LR
   - A person has at most 16 open scans on an instance, and only one of them reads its body at a time. The seventeenth,
     and a scan that has waited 10 s for its turn, get 429 `{"error": "too many scans at once; wait for one to finish"}`.
   - At most 16 scans and history reads work at once, whoever sent them; the others wait.
-  - An instance takes at most 1,000 connections, and the next ones wait: more don't fit into its 1 GB of memory. Half of
-    that is for Java's heap; with three quarters, large mails and clients that didn't read their answers got the container
-    killed. The kernel keeps at most 64 KB of an answer that isn't read (`config/WebConfig.java`).
+  - An instance takes at most 1,000 connections, and the next ones wait. It has 2 GB of memory, half of that for Java's
+    heap: with 1 GB and three quarters for the heap, large mails and clients that didn't read their answers got the
+    container killed. The kernel keeps at most 64 KB of an answer that isn't read (`config/WebConfig.java`).
   - Virtual threads don't share the processor by time, and on half a processor Java runs them all on one real thread: a
     costly form would keep the health check waiting for as long as it is read. So eight real threads carry them
     (`-Djdk.virtualThreadScheduler.parallelism=8` in `backend/Dockerfile`), and the system shares the processor among
@@ -716,7 +716,7 @@ only in part. All this was the same in the submitted version.
   were sign-ins, and an instance answers 503 when its call to the sign-in service takes longer than 2 s. The first burst
   came 15 s after the port opened; every instance was new and had a limit of half a processor and 1 GB:
 
-  | Local stand | Instances that refused a sign-in | Slowest request, median |
+  | Local setup | Instances that refused a sign-in | Slowest request, median |
   |---|---|---|
   | One instance at a time, free to use all eight processors | 23 of 40 | 10 s |
   | The same instances, 30 s after the end of the first burst | 8 of 40 | 7 s |
@@ -725,15 +725,15 @@ only in part. All this was the same in the submitted version.
   In the first two rows the API used up its half all the time, while about 90 % of the machine was idle, and the stand-in
   for the sign-in service usually answered in about 0.03 s. Why the third row is better, and which one is closer to AWS,
   has not been measured. The next try, right after the burst, went through each time but one: that one got "sign-in is
-  busy".
+  busy". Such refusals in three of ten minutes set off the alarm on the sign-in service, although it works.
 - 1,000 connections that send or read slowly keep an instance from everybody else, the health check too (after 30 s
   without an answer ECS replaces the task), and nobody has to be signed in for them. The limit saves the container from
   being killed, not the people from waiting. How many of such connections reach it through CloudFront and the load
   balancer has not been tried.
 - A client that reads nothing and keeps its end open leaves up to 64 KB in the kernel after the API has closed the
   connection, and such a one no longer counts towards the 1,000. In a test without a load balancer, four rounds of 1,000
-  of them within a minute got the container killed. The load balancer has connections of its own to the API; what it does
-  with such clients has not been tried.
+  of them within a minute got a container with 1 GB killed; one with 2 GB lived through eleven in three minutes, with 91
+  MB left. The load balancer has connections of its own to the API; what it does with such clients has not been tried.
 - While one browser tab uploads slowly, the same person's scan in another waits up to 10 s and is then asked to wait.
   An upload that broke off without closing its connection keeps the turn for 15 s, or up to 30 s in a multipart form:
   inside a part, Tomcat waits once more for the part's rest when it closes the part.

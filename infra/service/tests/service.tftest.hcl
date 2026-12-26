@@ -108,9 +108,9 @@ run "every_container_is_locked_down" {
       for container in local.containers :
       container.readonlyRootFilesystem && container.user == "10001" && container.linuxParameters.capabilities.drop == ["ALL"] &&
       container.linuxParameters.tmpfs[0].containerPath == "/tmp" && container.linuxParameters.tmpfs[0].size == 64 &&
-      container.stopTimeout == 30
+      container.stopTimeout == 30 && tostring(container.memory) == aws_ecs_task_definition.main[container.name].memory
     ])
-    error_message = "Read-only disk, a 64 MiB /tmp in memory, user 10001, no capabilities, 30 s to stop: in all four."
+    error_message = "Read-only disk, a 64 MiB /tmp in memory, user 10001, no capabilities, 30 s to stop, the task's memory: in all four."
   }
 
   assert {
@@ -786,6 +786,24 @@ run "failures_in_the_log_become_metrics" {
   assert {
     condition     = toset(local.log_metrics.ScanErrors) == toset(["detector_unavailable", "analysis_failed", "sha_mismatch", "unhandled_error"])
     error_message = "The four ways a scan fails."
+  }
+}
+
+run "the_api_has_twice_the_memory" {
+  command = plan
+
+  assert {
+    condition     = { for name, task in aws_ecs_task_definition.main : name => "${task.cpu}/${task.memory}" } == { api = "512/2048", detector = "512/1024", migrate = "512/1024", first-admin = "512/1024" }
+    error_message = "CPU units and MiB, as measured; the price in docs/aws_target.md is for these."
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.main["api_memory"].metric_name == "MemoryUtilization" && aws_cloudwatch_metric_alarm.main["api_memory"].statistic == "Maximum" &&
+      aws_cloudwatch_metric_alarm.main["api_memory"].dimensions == tomap({ ClusterName = "triage", ServiceName = "api" }) && aws_cloudwatch_metric_alarm.main["api_memory"].threshold == 85 &&
+      aws_cloudwatch_metric_alarm.main["api_memory"].datapoints_to_alarm == 2 && aws_cloudwatch_metric_alarm.main["api_memory"].evaluation_periods == 3
+    )
+    error_message = "The fullest task counts, not the average of all."
   }
 }
 

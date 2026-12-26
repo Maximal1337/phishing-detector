@@ -77,6 +77,13 @@ locals {
       namespace   = local.metrics_namespace, metric = "SignInServiceErrors", dimensions = {}
       statistic   = "Sum", period = 60, periods = 10, bad = 3, threshold = 1
     }
+    # Java's heap ends at half of the task's memory, so this much means that something else grows: threads, or the buffers of
+    # connections that nobody reads. At 100 % the container is killed.
+    api_memory = {
+      description = "An api task used 85 % of its memory in two of three minutes; at 100 % it is killed."
+      namespace   = "AWS/ECS", metric = "MemoryUtilization", dimensions = { ClusterName = aws_ecs_cluster.main.name, ServiceName = "api" }
+      statistic   = "Maximum", period = 60, periods = 3, bad = 2, threshold = 85
+    }
     # Ten minutes, so that a maintenance job or one slow query doesn't ring.
     db_cpu = {
       description = "Database CPU above 80 % for ten minutes; a micro instance then uses up its CPU credits."
@@ -90,7 +97,8 @@ locals {
       statistic   = "Minimum", period = 300, threshold = 1024 * 1024 * 1024
       comparison  = "LessThanThreshold", missing = "breaching" # no data at all means no database
     }
-    # The limit is 110. Six api tasks hold up to 48 connections, twice that during a rollout.
+    # The limit is 110. Each api task opens its 8 connections at start: 24 for three tasks, 48 for six, and twice that during a
+    # rollout, so one at full scale rings this without a fault.
     db_connections = {
       description = "80 of the database's 110 connections are in use."
       namespace   = "AWS/RDS", metric = "DatabaseConnections", dimensions = local.db_dimensions

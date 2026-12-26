@@ -90,6 +90,8 @@ public class AppConfig {
     ApplicationRunner readyWhenWarm(Thread warmUp, Env env, ObjectProvider<TokenVerifier> verifier) {
         return arguments -> {
             long start = System.nanoTime();
+            var jvm = Runtime.getRuntime(); // what Java made of the container's limits
+            EventLog.info("api_started", "processors", jvm.availableProcessors(), "max_heap_mb", jvm.maxMemory() >> 20);
             if (CognitoConfig.isConfigured(env)) {
                 warmUp("keys_fetched", 1, () -> {
                     verifier.getObject().warmUp();

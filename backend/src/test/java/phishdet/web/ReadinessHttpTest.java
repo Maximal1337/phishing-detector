@@ -84,6 +84,8 @@ class ReadinessHttpTest {
     void nobodyIsSentToItBeforeItsFirstCallsAreOverAndThenItIsReadyWithoutThem() throws InterruptedException {
         assertThat(WHILE_IT_WARMS_UP).containsExactly("handlers there", "/healthz 200 {\"status\":\"ok\"}", "/readyz 503 {\"error\":\"not ready\"}");
         assertThat(log.events("detector_warmed_up")).as("Spring waited for it").hasSize(1);
+        assertThat(log.events("api_started")).singleElement()
+                .satisfies(e -> assertThat(e).containsKeys("processors", "max_heap_mb"));
         assertThat(NotConfiguredHttpTest.errorsOfTheWarmUp(log)).containsExactly("CannotCreateTransactionException", "Unavailable");
         assertThat(log.events("connections_opened")).as("not tried when the first one failed").isEmpty();
         assertThat(DATABASE.requests.get()).isPositive();

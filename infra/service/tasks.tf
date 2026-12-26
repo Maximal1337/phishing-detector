@@ -24,6 +24,7 @@ locals {
   tasks = {
     api = {
       repository = "api"
+      memory     = 2048 # half is Java's heap; with 1024 clients that left thousands of answers unread got it killed
       command    = null
       port       = 8000
       environment = merge(local.db_environment, local.cognito_environment, {
@@ -43,6 +44,7 @@ locals {
 
     detector = {
       repository     = "detector"
+      memory         = 1024
       command        = null
       port           = 8080
       environment    = { DETECTOR_WORKERS = "4" }
@@ -54,6 +56,7 @@ locals {
     # Runs once per release and exits; its exit code is the result, so it has no port and no health check.
     migrate = {
       repository  = "api"
+      memory      = 1024
       command     = ["--spring.profiles.active=migrate"]
       port        = null
       environment = local.db_environment
@@ -71,6 +74,7 @@ locals {
     # reads this repository.
     first-admin = {
       repository  = "api"
+      memory      = 1024
       command     = ["--spring.profiles.active=first-admin"]
       port        = null
       environment = local.cognito_environment
@@ -87,6 +91,7 @@ locals {
       name                   = name
       image                  = "${local.platform.repository_urls[task.repository]}@${var.image_digests[task.repository]}"
       essential              = true
+      memory                 = task.memory # the container's own limit, from which Java takes its share for the heap
       user                   = "10001"
       readonlyRootFilesystem = true
       stopTimeout            = 30 # the api finishes its requests within 25 s of SIGTERM
@@ -138,9 +143,9 @@ resource "aws_ecs_task_definition" "main" {
   task_role_arn            = contains(keys(local.task_policies), each.key) ? aws_iam_role.task[each.key].arn : null
   container_definitions    = jsonencode([local.containers[each.key]])
 
-  # A guess to start from, the same for all four.
+  # The api's size is measured in local runs, the others' are a guess to start from.
   cpu    = 512
-  memory = 1024
+  memory = each.value.memory
 
   # A new revision leaves the old one active, so a rollback has something to go back to.
   skip_destroy = true

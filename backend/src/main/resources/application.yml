@@ -50,7 +50,7 @@ server:
     # Tomcat's work directory on the tmpfs (the root filesystem is read-only).
     basedir: /tmp/tomcat
     # Each connection takes memory, up to 130 KB of heap for a slow body and more for an answer that nobody reads. The
-    # default, 8192, is more than 1 GB holds. The next ones wait until one of these is closed.
+    # default, 8192, is more than the container holds. The next ones wait until one of these is closed.
     max-connections: 1000
     # Longer than the load balancer's 60 s idle timeout.
     keep-alive-timeout: 75s

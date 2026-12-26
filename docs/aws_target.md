@@ -202,16 +202,17 @@ Cognito's. Nothing runs now: $0.
 
 | Part | $ a day | $ a month |
 |---|---|---|
-| Six tasks, each 0.5 vCPU and 1 GB | 3.91 | 119 |
+| Three api tasks, each 0.5 vCPU and 2 GB | 2.31 | 70 |
+| Three detector tasks, each 0.5 vCPU and 1 GB | 1.95 | 59 |
 | Private network: five endpoints in three zones, DNS firewall | 3.88 | 118 |
 | Database, Multi-AZ, 20 GB, and cache, two nodes | 1.72 | 52 |
 | Load balancer and web firewall | 1.09 | 33 |
 | Logs, alarms and metrics | 0.36 | 11 |
 | Keys, secrets, DNS zones, images | 0.21 | 7 |
 | Cognito, tier Essentials: free up to 10,000 people who sign in during a month | 0 | 0 |
-| **Total**, added before rounding | **11.16** | **340** |
+| **Total**, added before rounding | **11.51** | **350** |
 
-The budget in `account` warns at 80 % of $100 unless `monthly_budget_usd` is raised: about day 8 if everything runs.
+The budget in `account` warns at 80 % of $100 unless `monthly_budget_usd` is raised: about day 7 if everything runs.
 
 Not in it: the domain, traffic to visitors, log files in S3, the dashboard. The largest parts are priced at
 [Fargate](https://aws.amazon.com/fargate/pricing/), [PrivateLink](https://aws.amazon.com/privatelink/pricing/),
@@ -264,7 +265,8 @@ Not in it: the domain, traffic to visitors, log files in S3, the dashboard. The 
 - Not confirmed by AWS's pages: the form of `*` in the DNS firewall's list. Not tried: the web firewall's log bucket in
   another Region (its guide doesn't mention the case), pulling an image through endpoints with our policy, and which
   commands the cache client sends when it connects (the `cache-errors` alarm would show a refusal).
-- Task sizes, the rate limit, scaling targets and alarm thresholds are first guesses, not measurements.
+- The detector's size, the rate limit, scaling targets and alarm thresholds are first guesses, not measurements. The api's
+  2 GB come from local runs with slow clients and large mails. Whether half a CPU is enough for it, a load test has to say.
 
 ## Risks that stay
 
