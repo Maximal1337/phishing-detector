@@ -58,7 +58,8 @@ class ScanServiceTest {
     }
 
     private DetectorClient client() {
-        return new DetectorClient(detector.url(), DetectorClient.CONNECT_TIMEOUT, Duration.ofSeconds(2), Duration.ofSeconds(2));
+        return new DetectorClient(detector.url(), DetectorClient.CONNECT_TIMEOUT, Duration.ofSeconds(2), Duration.ofSeconds(2),
+                Duration.ofSeconds(2));
     }
 
     private static MemoryScanStore memory() {

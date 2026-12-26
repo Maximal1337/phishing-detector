@@ -110,18 +110,20 @@ flowchart LR
   that changed between the two calls (a rollout) gives 409 and the scan is redone once.
 - **A scan** takes these steps: the cached analysis or a new one, the history check in PostgreSQL, the verdict, the
   analysis cached unless the history was unavailable, and the row recorded, each database step in a transaction of its
-  own that names the person's organisation. No retries on a timeout or a 5xx: a hostile
-  input would cost twice. The detector being down or stuck gives 503 within about 11 s; its sync workers are killed
-  after 10 s, so one slow input stalls one process, not the service.
-- **A start in two steps.** `/healthz` says that the API answers, `/readyz` that people may come: its first slow calls are
-  over. While it starts it calls the sign-in service, fetches the public keys, reads the history, asks the detector and
-  opens all eight connections to the database. After 20 s it counts as ready in any case, and later nothing that fails
-  makes it unready again: no other instance would do better without the database.
-- **Bounded waits.** PostgreSQL: a connection within 3 s, statements 3 s, the socket 5 s; Valkey: 1 s, and after one
-  failure a scan skips the cache for the rest of its steps; Cognito: 2 s a call, and a few calls at once. The rest is
-  refused as busy, a sign-in with 429 and everything else with 503: a stranger's flood must not look like a fault of the
-  service, whose alarm on 5xx answers rolls a deployment back. A database outage gives the cautious verdict in about 6
-  s, and a scan with the cache down stays under 5 s (the fault runs check both).
+  own that names the person's organisation. No retries on a timeout or a 5xx: a hostile input would cost twice. The
+  detector being down or stuck gives 503 within about 11 s, or 16 s if it falls silent between the two calls; its sync
+  workers are killed after 10 s, so one slow input stalls one process, not the service.
+- **A start in two steps.** `/healthz` says that the API answers, `/readyz` that people may come: its first slow calls
+  are over. While it starts it calls the sign-in service, fetches the public keys, reads the history, opens all eight
+  connections to the database and has the detector judge a made-up mail, which counts nowhere. After 20 s it counts as
+  ready in any case, and later nothing that fails makes it unready again: no other instance would do better without the
+  database.
+- **Bounded waits.** PostgreSQL: a connection within 3 s, statements 3 s, the socket 5 s; the detector: a connection
+  within 3 s, the analysis 11 s, the verdict 5 s; Valkey: 1 s, and after one failure a scan skips the cache for the rest
+  of its steps; Cognito: 2 s a call, and a few calls at once. The rest is refused as busy, a sign-in with 429 and
+  everything else with 503: a stranger's flood must not look like a fault of the service, whose alarm on 5xx answers
+  rolls a deployment back. A database outage gives the cautious verdict in about 6 s, and a scan with the cache down
+  stays under 5 s (the fault runs check both).
 - **Slow clients.** Every request has a virtual thread, so a client that sends or reads byte by byte holds a connection and
   some memory, not one of a few threads that everybody shares. A client that falls silent in the middle of a request is
   given up after 15 s, or up to 30 s inside a multipart form. If its body is missing it gets 408, if its headers are, no

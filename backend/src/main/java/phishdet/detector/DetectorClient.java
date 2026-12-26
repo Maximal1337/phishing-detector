@@ -23,8 +23,9 @@ import tools.jackson.databind.node.ObjectNode;
  * The detector service's internal API (detector_service/), over the JDK HttpClient forced to HTTP/1.1 (its
  * default, HTTP/2, would try an h2c upgrade on http://).
  * <ul>
- * <li>Connect timeout 1 s. Read timeout 11 s for /analysis, longer than gunicorn's 10 s kill, so the CPU bound is the
- * process kill and no work is orphaned; 2 s for /verdict and /version.</li>
+ * <li>A connection within 3 s. An answer within 11 s for /analysis, longer than gunicorn's 10 s kill, so the CPU bound is
+ * the process kill and no work is orphaned; within 5 s for /verdict and 2 s for /version. The detector needs milliseconds for
+ * these two: the rest is for an API whose own processor is busy (measured with 72 requests at once on half a CPU).</li>
  * <li>No retries on a timeout or a 5xx: a hostile input would cost double. The pipeline's single redo after a 409 or a
  * 422 is ScanService's.</li>
  * <li>{@code static} and {@code result} stay Jackson nodes and are passed on verbatim: no key renaming, no dropped
@@ -33,9 +34,10 @@ import tools.jackson.databind.node.ObjectNode;
  */
 public final class DetectorClient {
 
-    public static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(1);
+    public static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(3);
     public static final Duration ANALYSIS_TIMEOUT = Duration.ofSeconds(11);
-    public static final Duration QUICK_TIMEOUT = Duration.ofSeconds(2);
+    public static final Duration VERDICT_TIMEOUT = Duration.ofSeconds(5);
+    public static final Duration VERSION_TIMEOUT = Duration.ofSeconds(2);
 
     /** /analysis: the rules version that made it and the static part (StaticAnalysis.to_dict()). */
     public record Analysis(String rulesVersion, ObjectNode staticPart) {
@@ -64,30 +66,37 @@ public final class DetectorClient {
 
     private static final JsonMapper JSON = JsonMapper.shared();
 
-    private final RestClient analysisClient;
-    private final RestClient quickClient;
+    /** A client whose calls may take this long, from the connection to the answer's last byte. */
+    private record Limited(RestClient client, Duration limit) {
+    }
+
+    private final Limited analysisClient;
+    private final Limited verdictClient;
+    private final Limited versionClient;
     private final RulesVersionTracker tracker;
 
     public DetectorClient(String baseUrl) {
-        this(baseUrl, CONNECT_TIMEOUT, ANALYSIS_TIMEOUT, QUICK_TIMEOUT);
+        this(baseUrl, CONNECT_TIMEOUT, ANALYSIS_TIMEOUT, VERDICT_TIMEOUT, VERSION_TIMEOUT);
     }
 
     /** With other timeouts (the tests). */
-    public DetectorClient(String baseUrl, Duration connectTimeout, Duration analysisTimeout, Duration quickTimeout) {
+    public DetectorClient(String baseUrl, Duration connectTimeout, Duration analysisTimeout, Duration verdictTimeout,
+            Duration versionTimeout) {
         var http = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(connectTimeout)
                 .followRedirects(HttpClient.Redirect.NEVER) // a redirect is an answer the API can't use
                 .build();
-        this.analysisClient = RestClient.builder().baseUrl(baseUrl).requestFactory(factory(http, analysisTimeout)).build();
-        this.quickClient = RestClient.builder().baseUrl(baseUrl).requestFactory(factory(http, quickTimeout)).build();
+        this.analysisClient = limited(baseUrl, http, analysisTimeout);
+        this.verdictClient = limited(baseUrl, http, verdictTimeout);
+        this.versionClient = limited(baseUrl, http, versionTimeout);
         this.tracker = new RulesVersionTracker(this::version);
     }
 
-    private static JdkClientHttpRequestFactory factory(HttpClient http, Duration readTimeout) {
+    private static Limited limited(String baseUrl, HttpClient http, Duration limit) {
         var factory = new JdkClientHttpRequestFactory(http);
-        factory.setReadTimeout(readTimeout);
-        return factory;
+        factory.setReadTimeout(limit);
+        return new Limited(RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build(), limit);
     }
 
     public RulesVersionTracker tracker() {
@@ -115,7 +124,7 @@ public final class DetectorClient {
         if (fact.status().equals("ok")) {
             history.put("trusted_flags", fact.trustedFlags());
         }
-        var answer = call(quickClient, "/internal/v1/verdict", MediaType.APPLICATION_JSON,
+        var answer = call(verdictClient, "/internal/v1/verdict", MediaType.APPLICATION_JSON,
                 JSON.writeValueAsBytes(body), requestId);
         if (answer.status() == 200 && answer.body().path("result") instanceof ObjectNode result) {
             tracker.observe(answer.body().path("rules_version").stringValue(null));
@@ -135,12 +144,13 @@ public final class DetectorClient {
     /** The rules_version of GET /internal/v1/version. */
     public String version(String requestId) {
         Answer answer;
+        long start = System.nanoTime();
         try {
-            answer = quickClient.get().uri("/internal/v1/version").headers(h -> requestIdHeader(h, requestId))
+            answer = versionClient.client().get().uri("/internal/v1/version").headers(h -> requestIdHeader(h, requestId))
                     .exchange((request, response) -> read(response.getStatusCode().value(), response.getBody().readAllBytes()),
                             true);
         } catch (ResourceAccessException failed) {
-            throw unavailable(failed);
+            throw unavailable(failed, System.nanoTime() - start >= versionClient.limit().toNanos());
         }
         if (answer.status() == 200 && answer.body().path("rules_version").isString()) {
             return answer.body().path("rules_version").stringValue();
@@ -148,13 +158,14 @@ public final class DetectorClient {
         throw failure(answer);
     }
 
-    private static Answer call(RestClient client, String path, MediaType type, byte[] body, String requestId) {
+    private static Answer call(Limited limited, String path, MediaType type, byte[] body, String requestId) {
+        long start = System.nanoTime();
         try {
-            return client.post().uri(path).contentType(type).headers(h -> requestIdHeader(h, requestId)).body(body)
+            return limited.client().post().uri(path).contentType(type).headers(h -> requestIdHeader(h, requestId)).body(body)
                     .exchange((request, response) -> read(response.getStatusCode().value(), response.getBody().readAllBytes()),
                             true);
         } catch (ResourceAccessException failed) {
-            throw unavailable(failed);
+            throw unavailable(failed, System.nanoTime() - start >= limited.limit().toNanos());
         }
     }
 
@@ -183,7 +194,7 @@ public final class DetectorClient {
         return new DetectorException.Unavailable("status", error);
     }
 
-    static DetectorException.Unavailable unavailable(Throwable failed) {
+    private static DetectorException.Unavailable unavailable(Throwable failed, boolean late) {
         for (var cause = failed; cause != null; cause = cause.getCause()) {
             if (cause instanceof HttpConnectTimeoutException || cause instanceof ConnectException
                     || cause instanceof UnknownHostException || cause instanceof UnresolvedAddressException) {
@@ -197,6 +208,7 @@ public final class DetectorClient {
         while (!(root instanceof IOException) && root.getCause() != null) { // the first I/O error under the wrapper
             root = root.getCause();
         }
-        return new DetectorException.Unavailable("reset", root.getClass().getSimpleName());
+        // Out of time while the answer's body comes: Spring closes the stream, and the read fails like a broken connection.
+        return new DetectorException.Unavailable(late ? "timeout" : "reset", root.getClass().getSimpleName());
     }
 }

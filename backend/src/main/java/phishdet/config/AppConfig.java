@@ -1,5 +1,6 @@
 package phishdet.config;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.Callable;
 
@@ -19,6 +20,7 @@ import phishdet.cache.Cache;
 import phishdet.cache.JedisCache;
 import phishdet.cache.NoCache;
 import phishdet.detector.DetectorClient;
+import phishdet.detector.DetectorClient.HistoryFact;
 import phishdet.history.PostgresScanStore;
 import phishdet.history.ScanStore;
 import phishdet.log.EventLog;
@@ -52,20 +54,27 @@ public class AppConfig {
     }
 
     /**
-     * Reads the history as a made-up person, asks the detector for its rules version and opens the pool's connections while
-     * the API starts: on half a CPU the first connections and the first calls of a JVM can take longer than the 3 s and 2 s
-     * that a request waits for them. In the background, so that a database or a detector that is down doesn't stop the start.
+     * Reads the history as a made-up person, opens the pool's connections and has the detector judge a made-up mail while the
+     * API starts: on half a CPU the first calls of a JVM can take longer than the 2 to 5 s that a request waits for them.
+     * The mail is not a scan: it isn't saved, cached or logged as one. In the background, so that a database or a detector
+     * that is down doesn't stop the start.
      */
     @Bean
     public Thread warmUp(ScanStore store, DetectorClient detector) {
         return Thread.ofPlatform().daemon().name("warm-up").start(() -> {
             boolean database = warmUp("history_warmed_up", 3,
                     () -> store.latest(new Account("", "warm-up", "warm-up", Role.EMPLOYEE), 1));
-            warmUp("detector_warmed_up", 3, () -> detector.tracker().current(null));
             if (database) {
                 warmUp("connections_opened", 1, () -> {
                     store.openConnections(POOL_SIZE);
                     return null;
+                });
+            }
+            if (warmUp("detector_warmed_up", 3, () -> detector.tracker().current(null))) {
+                warmUp("scan_warmed_up", 1, () -> {
+                    var mail = "From: warm-up@example.com\r\n\r\nhello\r\n".getBytes(StandardCharsets.US_ASCII);
+                    var analysis = detector.analyze(mail, null);
+                    return detector.verdict(analysis.rulesVersion(), analysis.staticPart(), HistoryFact.ok(0), null);
                 });
             }
         });

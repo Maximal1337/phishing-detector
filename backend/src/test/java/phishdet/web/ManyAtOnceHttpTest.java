@@ -90,7 +90,7 @@ class ManyAtOnceHttpTest {
         @Primary
         DetectorClient patientDetectorClient() {
             var limit = Duration.ofMinutes(5);
-            return new DetectorClient(DETECTOR.url(), limit, limit, limit);
+            return new DetectorClient(DETECTOR.url(), limit, limit, limit, limit);
         }
     }
 
