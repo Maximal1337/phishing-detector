@@ -1,8 +1,10 @@
 package phishdet.account;
 
+import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -57,6 +59,17 @@ public final class TokenVerifier {
         ENDED,
         /** Genuine, but it names no session: the pool doesn't track them (Cognito.turnOnSessionTracking). */
         NO_SESSION
+    }
+
+    /**
+     * Fetches the pool's keys and checks one signature with them. People come to a new instance with cookies that another one
+     * gave them, all at once, and otherwise the first of them would fetch the keys while the rest wait for 2 s and get a 503.
+     * The made-up token names no key: a name that isn't in the key set would cost the second of two fetches in 30 s.
+     */
+    public void warmUp() throws KeysUnavailable {
+        var base64 = Base64.getUrlEncoder().withoutPadding();
+        check(base64.encodeToString("{\"alg\":\"RS256\"}".getBytes(StandardCharsets.US_ASCII)) + "."
+                + base64.encodeToString("{}".getBytes(StandardCharsets.US_ASCII)) + "." + base64.encodeToString(new byte[256]));
     }
 
     public Checked check(String token) throws KeysUnavailable {

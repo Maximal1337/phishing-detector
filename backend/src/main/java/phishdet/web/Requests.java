@@ -52,7 +52,7 @@ public final class Requests {
         return type == null ? "" : type.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
     }
 
-    /** The paths that hold data; every other one is /healthz, the UI's own files, or nothing. */
+    /** The paths that hold data; every other one is a health check, the UI's own files, or nothing. */
     public static boolean isApi(String path) {
         return path.equals("/api") || path.startsWith("/api/");
     }

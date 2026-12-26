@@ -1,5 +1,6 @@
 package phishdet.history;
 
+import java.sql.Connection;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -10,6 +11,7 @@ import javax.sql.DataSource;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import phishdet.account.Account;
@@ -41,10 +43,12 @@ public final class PostgresScanStore implements ScanStore {
 
     private static final JsonMapper JSON = JsonMapper.shared();
 
+    private final DataSource pool;
     private final JdbcClient jdbc;
     private final TransactionTemplate transaction;
 
     public PostgresScanStore(DataSource pool) {
+        this.pool = pool;
         this.jdbc = JdbcClient.create(pool);
         this.transaction = new TransactionTemplate(new DataSourceTransactionManager(pool));
     }
@@ -85,6 +89,19 @@ public final class PostgresScanStore implements ScanStore {
                     signalIds(rs.getString("signals")),
                     rs.getString("login"))).list();
         });
+    }
+
+    /** Holds them all until the last one is open; otherwise the pool would give out the same one again and again. */
+    @Override
+    public void openConnections(int count) {
+        var open = new ArrayList<Connection>();
+        try {
+            for (int i = 0; i < count; i++) {
+                open.add(DataSourceUtils.getConnection(pool));
+            }
+        } finally {
+            open.forEach(connection -> DataSourceUtils.releaseConnection(connection, pool));
+        }
     }
 
     /** The signals as JSON, keys in the order Python's json.dumps writes them ({"id": ..., "weight": ...}). */

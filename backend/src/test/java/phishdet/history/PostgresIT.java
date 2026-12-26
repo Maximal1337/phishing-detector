@@ -20,6 +20,7 @@ import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.output.MigrateResult;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 
 import com.zaxxer.hikari.HikariDataSource;
 
@@ -565,16 +566,29 @@ class PostgresIT {
         }
     }
 
-    /** The made-up person passes the policy, and the connection stays for the first request. */
+    /** The made-up person passes the policy, and the first burst of requests finds every connection open. */
     @Test
-    void theWarmUpAtStartReadsTheHistoryAndLeavesAConnection() throws Exception {
+    void theWarmUpAtStartReadsTheHistoryAndLeavesTheWholePoolOpen() throws Exception {
         try (var db = new TestDatabase()) {
             migrate(db);
             try (var pool = pool(db); var detector = new FakeDetector(); var log = EventLog.capture()) {
                 new AppConfig().warmUp(new PostgresScanStore(pool), new DetectorClient(detector.url())).join(Duration.ofSeconds(30));
                 assertThat(log.events("history_warmed_up")).singleElement().satisfies(e -> assertThat(e).containsEntry("error", null));
-                assertThat(pool.getHikariPoolMXBean().getIdleConnections()).isEqualTo(1);
+                assertThat(log.events("connections_opened")).singleElement().satisfies(e -> assertThat(e).containsEntry("error", null));
+                assertThat(pool.getHikariPoolMXBean().getIdleConnections()).isEqualTo(8);
             }
+        }
+    }
+
+    /** The pool has no ninth connection: that ends the opening after the pool's 3 s, and the eight are given back. */
+    @Test
+    void openingConnectionsStopsAtTheFirstThatFailsAndGivesTheOthersBack() throws Exception {
+        try (var db = new TestDatabase(); var pool = pool(db)) {
+            var store = new PostgresScanStore(pool);
+            long started = System.nanoTime();
+            assertThatThrownBy(() -> store.openConnections(20)).isInstanceOf(CannotGetJdbcConnectionException.class);
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(6));
+            assertThat(pool.getHikariPoolMXBean().getIdleConnections()).isEqualTo(8);
         }
     }
 

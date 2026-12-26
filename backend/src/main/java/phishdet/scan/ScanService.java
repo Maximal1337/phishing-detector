@@ -122,7 +122,8 @@ public final class ScanService {
         try {
             store.insert(person, row);
         } catch (RuntimeException error) { // the scan result still goes back to the user
-            EventLog.warn("history_write_failed", "error", EventLog.errorName(error), "request_id", requestId);
+            EventLog.warn("history_write_failed", "error", EventLog.errorName(error), "cause", EventLog.causeName(error),
+                    "request_id", requestId);
         }
         result.put("cached", cached);
         return new Outcome(result, row.verdict(), row.score(), cached);
@@ -139,7 +140,8 @@ public final class ScanService {
             return HistoryFact.ok(store.trustedFlagShas(person, domain.stringValue(),
                     staticPart.path("email_sha256").stringValue(null), ScanStore.FLAG_SHAS).size());
         } catch (RuntimeException error) { // the verdict then reports the history unavailable and stays cautious
-            EventLog.warn("history_read_failed", "error", EventLog.errorName(error), "request_id", requestId);
+            EventLog.warn("history_read_failed", "error", EventLog.errorName(error), "cause", EventLog.causeName(error),
+                    "request_id", requestId);
             return HistoryFact.unavailable();
         }
     }

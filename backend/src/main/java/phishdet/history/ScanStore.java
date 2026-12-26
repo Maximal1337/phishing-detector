@@ -29,6 +29,10 @@ public interface ScanStore {
     /** The latest scans the person may see, newest first: an employee's own, the whole organisation's for the others. */
     List<StoredScan> latest(Account person, int limit);
 
+    /** Opens this many connections before people come, for a store that has some. Gives up at the first that fails. */
+    default void openConnections(int count) {
+    }
+
     record Signal(String id, int weight) {
     }
 

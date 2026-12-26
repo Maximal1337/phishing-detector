@@ -1,7 +1,8 @@
 """The fault run: what a scan does while a dependency is down. scripts/contract.sh breaks the dependency (docker
 compose pause/stop), runs one phase here with FAULT set, and repairs it; no test here touches docker.
 
-    db_paused        history unavailable: the cautious raise, nothing cached, /api/history 503; signing in still works
+    db_paused        history unavailable: the cautious raise, nothing cached, /api/history 503; signing in still works,
+                     and the load balancer keeps the instance (/readyz 200)
     db_down          the same with the database stopped
     db_unroutable    the same with DB_HOST=10.0.0.5, an address nothing answers on
     db_repaired      the cookies of the outage read the history
@@ -118,6 +119,7 @@ def test_database_down_gives_the_cautious_verdict_and_caches_nothing():
     body_only = scan_text("Hello team, the notes from today's meeting are below.",
                           headers={"X-Request-Id": body_only_id})  # fmt: skip
     assert body_only.status == 200 and body_only.json()["history_status"] == "skipped"
+    assert request("GET", "/readyz", browser=None).status == 200  # no other instance would have the database either
     for request_id in (first_id, again_id):
         expect("history_read_failed", request_id)
         expect("history_write_failed", request_id)

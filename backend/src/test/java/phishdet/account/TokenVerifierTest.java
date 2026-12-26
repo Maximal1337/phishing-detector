@@ -186,11 +186,40 @@ class TokenVerifierTest {
         return new CognitoKeys(mint.url(), Duration.ofSeconds(3), Duration.ofSeconds(1), Duration.ofSeconds(1));
     }
 
+    /** The first person after the start finds the keys there, and the second fetch of the window is still to be had. */
+    @Test
+    void theWarmUpFetchesTheKeysOnceAndSaysNothing() throws Exception {
+        try (var mint = new TokenMint(); var log = EventLog.capture()) {
+            var verifier = verifier(new CognitoKeys(mint.url()), NOW, MAX_AGE);
+            verifier.warmUp();
+            assertThat(mint.fetches).hasValue(1);
+            assertThat(verifier.check(mint.sign(TokenMint.claims(NOW).build()))).isInstanceOf(SignedIn.class);
+            assertThat(mint.fetches).hasValue(1);
+
+            var newKey = TokenMint.newKey("kid-2");
+            mint.serve(newKey);
+            assertThat(verifier.check(TokenMint.sign(TokenMint.claims(NOW).build(), newKey))).isInstanceOf(SignedIn.class);
+            assertThat(mint.fetches).hasValue(2);
+            assertThat(log.lines()).isEmpty();
+        }
+    }
+
+    @Test
+    void theFirstFetchThatWorksRepairsAFailedWarmUp() throws Exception {
+        try (var mint = new TokenMint()) {
+            var verifier = verifier(new CognitoKeys(mint.url()), NOW, MAX_AGE);
+            mint.down = true;
+            assertThat(catchThrowableOfType(KeysUnavailable.class, verifier::warmUp)).isNotNull();
+            mint.down = false;
+            assertThat(verifier.check(mint.sign(TokenMint.claims(NOW).build()))).isInstanceOf(SignedIn.class);
+        }
+    }
+
     @Test
     void keysThatWereNeverLoadedRefuseNobody() {
         try (var mint = new TokenMint(); var log = EventLog.capture()) {
             var verifier = verifier(new CognitoKeys(mint.url()), NOW, MAX_AGE); // a window of 30 s: this takes less
-            assertThat(mint.fetches).as("nothing is fetched at start").hasValue(0);
+            assertThat(mint.fetches).as("nothing is fetched before the warm-up").hasValue(0);
             var token = mint.sign(TokenMint.claims(NOW).build());
             mint.down = true;
             for (int i = 0; i < 3; i++) {

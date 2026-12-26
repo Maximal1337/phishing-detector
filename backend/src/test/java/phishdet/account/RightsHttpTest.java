@@ -40,7 +40,7 @@ class RightsHttpTest {
     private static final Map<String, Needs> ENDPOINTS = Map.ofEntries(
             Map.entry("GET /", Needs.NOTHING), Map.entry("GET /history", Needs.NOTHING), Map.entry("GET /dashboard", Needs.NOTHING),
             Map.entry("GET /password", Needs.NOTHING), Map.entry("GET /accounts", Needs.NOTHING), // the page's files: no data
-            Map.entry("GET /healthz", Needs.NOTHING),
+            Map.entry("GET /healthz", Needs.NOTHING), Map.entry("GET /readyz", Needs.NOTHING),
             Map.entry("POST /api/session", Needs.NOTHING), Map.entry("DELETE /api/session", Needs.NOTHING),
             Map.entry("GET /api/session", Needs.EMPLOYEE), Map.entry("PUT /api/session/password", Needs.EMPLOYEE),
             Map.entry("POST /api/scan", Needs.EMPLOYEE), Map.entry("GET /api/history", Needs.EMPLOYEE),

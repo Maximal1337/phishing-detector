@@ -70,7 +70,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/session/**").authenticated()
                         .requestMatchers("/api/users/**").hasRole("ADMIN")
                         .requestMatchers("/api/**").hasRole("EMPLOYEE") // a new endpoint under /api/ is closed by default
-                        .anyRequest().permitAll()) // /healthz and the page's own files: no data
+                        .anyRequest().permitAll()) // the health checks and the page's own files: no data
                 .build();
     }
 

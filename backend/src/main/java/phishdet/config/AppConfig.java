@@ -1,7 +1,10 @@
 package phishdet.config;
 
 import java.time.Duration;
+import java.util.concurrent.Callable;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -11,6 +14,7 @@ import com.zaxxer.hikari.HikariDataSource;
 
 import phishdet.account.Account;
 import phishdet.account.Role;
+import phishdet.account.TokenVerifier;
 import phishdet.cache.Cache;
 import phishdet.cache.JedisCache;
 import phishdet.cache.NoCache;
@@ -28,12 +32,15 @@ import phishdet.scan.ScanService;
 @Profile("!migrate & !first-admin")
 public class AppConfig {
 
+    private static final int POOL_SIZE = 8;
+    private static final Duration WARM_UP_LIMIT = Duration.ofSeconds(20);
+
     @Bean
     DetectorClient detectorClient(Env env) {
         return new DetectorClient(env.get("DETECTOR_URL", "http://detector:8080"));
     }
 
-    /** Only the scan store uses it. The API starts while the database is down: nothing waits for a connection at start. */
+    /** Only the scan store uses it. The API starts without the database too: only readyWhenWarm waits for it, for a while. */
     @Bean(destroyMethod = "close")
     HikariDataSource pool(Env env) {
         return new HikariDataSource(hikari(env));
@@ -45,31 +52,69 @@ public class AppConfig {
     }
 
     /**
-     * Reads the history as a made-up person and asks the detector for its rules version while the API starts: on
-     * half a CPU the first connection and the first calls of a JVM can take longer than the 3 s and 2 s that a request
-     * waits for them. In the background, so that a database or a detector that is down neither stops nor delays the start.
+     * Reads the history as a made-up person, asks the detector for its rules version and opens the pool's connections while
+     * the API starts: on half a CPU the first connections and the first calls of a JVM can take longer than the 3 s and 2 s
+     * that a request waits for them. In the background, so that a database or a detector that is down doesn't stop the start.
      */
     @Bean
     public Thread warmUp(ScanStore store, DetectorClient detector) {
         return Thread.ofPlatform().daemon().name("warm-up").start(() -> {
-            warmUp("history_warmed_up", () -> store.latest(new Account("", "warm-up", "warm-up", Role.EMPLOYEE), 1));
-            warmUp("detector_warmed_up", () -> detector.tracker().current(null));
+            boolean database = warmUp("history_warmed_up", 3,
+                    () -> store.latest(new Account("", "warm-up", "warm-up", Role.EMPLOYEE), 1));
+            warmUp("detector_warmed_up", 3, () -> detector.tracker().current(null));
+            if (database) {
+                warmUp("connections_opened", 1, () -> {
+                    store.openConnections(POOL_SIZE);
+                    return null;
+                });
+            }
         });
     }
 
-    /** Up to three times: the first attempt can be too slow itself, and what it has loaded stays loaded. */
-    private static void warmUp(String event, Runnable call) {
+    /**
+     * Spring calls the instance ready (/readyz) when its runners are done. This one fetches Cognito's public keys, 2 s at
+     * most, and waits for warmUp. The keys come only now, because CognitoConfig's warm-up, which ends before the port opens,
+     * has to do the first TLS handshake: one within the 2 s would fail on half a CPU. In all not longer than the limit:
+     * scans work without the database, and with the detector or Cognito down no other instance would do better.
+     */
+    @Bean
+    ApplicationRunner readyWhenWarm(Thread warmUp, Env env, ObjectProvider<TokenVerifier> verifier) {
+        return arguments -> {
+            long start = System.nanoTime();
+            if (CognitoConfig.isConfigured(env)) {
+                warmUp("keys_fetched", 1, () -> {
+                    verifier.getObject().warmUp();
+                    return null;
+                });
+            }
+            waitFor(warmUp, WARM_UP_LIMIT.minusNanos(System.nanoTime() - start));
+        };
+    }
+
+    static void waitFor(Thread warmUp, Duration limit) {
+        try {
+            if (!warmUp.join(limit)) {
+                EventLog.warn("warm_up_unfinished");
+            }
+        } catch (InterruptedException stopped) { // thrown on, it would stop the API
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** True when it worked. The first of several attempts can be too slow itself, and what it has loaded stays loaded. */
+    private static boolean warmUp(String event, int attempts, Callable<?> step) {
         long start = System.nanoTime();
         String error = "none yet";
-        for (int i = 0; i < 3 && error != null; i++) {
+        for (int i = 0; i < attempts && error != null; i++) {
             try {
-                call.run();
+                step.call();
                 error = null;
-            } catch (RuntimeException failed) {
+            } catch (Exception failed) {
                 error = EventLog.errorName(failed);
             }
         }
         EventLog.info(event, "duration_ms", Math.round((System.nanoTime() - start) / 1e5) / 10.0, "error", error);
+        return error == null;
     }
 
     public static HikariConfig hikari(Env env) {
@@ -81,9 +126,10 @@ public class AppConfig {
         config.setUsername(env.get("DB_USER", ""));
         config.setPassword(env.get("DB_PASSWORD", ""));
         // At most 8 connections per instance for the 16 scans and history reads that work at once (web/ScanController); a
-        // scan holds one only for its queries.
-        config.setMaximumPoolSize(8);
-        config.setMinimumIdle(0); // connections open when they are needed, the first one for warmUp
+        // scan holds one only for its queries. More don't fit: six instances, and for a while twelve during a rollout, hold
+        // up to 96 of the database's 110. warmUp opens all 8, so that nobody in the first burst waits for a new one.
+        config.setMaximumPoolSize(POOL_SIZE);
+        config.setMinimumIdle(0); // start without the database; one that nobody used for ten minutes closes again
         // A scan waits at most 3 s for a connection (the default is 30 s), then reports the history unavailable.
         config.setConnectionTimeout(Duration.ofSeconds(3).toMillis());
         // Checking that a pooled connection is alive gives up after 1 s, well within the 3 s wait above.

@@ -81,7 +81,7 @@ Notes:
 flowchart LR
   user(["Browser, smoke_test.py, load_test.py"])
   subgraph stack["docker compose, project phishdet-triage"]
-    api["api: Spring Boot 4.2, Java 25<br/>sign-in, /api/*, /healthz, the React UI"]
+    api["api: Spring Boot 4.2, Java 25<br/>sign-in, /api/*, /healthz, /readyz, the React UI"]
     subgraph backend["network backend: internal, no route out"]
       det["detector: phishing_detector<br/>gunicorn, 4 sync workers, 10 s timeout"]
       db[("db: PostgreSQL 18<br/>volume phishdet-triage_pgdata")]
@@ -113,8 +113,11 @@ flowchart LR
   own that names the person's organisation. No retries on a timeout or a 5xx: a hostile
   input would cost twice. The detector being down or stuck gives 503 within about 11 s; its sync workers are killed
   after 10 s, so one slow input stalls one process, not the service.
-- **Bounded waits.** PostgreSQL: a connection within 3 s (the API reads the history and asks the detector once while it
-  starts, so that the first requests need not wait for that), statements 3 s, the socket 5 s; Valkey: 1 s, and after one
+- **A start in two steps.** `/healthz` says that the API answers, `/readyz` that people may come: its first slow calls are
+  over. While it starts it calls the sign-in service, fetches the public keys, reads the history, asks the detector and
+  opens all eight connections to the database. After 20 s it counts as ready in any case, and later nothing that fails
+  makes it unready again: no other instance would do better without the database.
+- **Bounded waits.** PostgreSQL: a connection within 3 s, statements 3 s, the socket 5 s; Valkey: 1 s, and after one
   failure a scan skips the cache for the rest of its steps; Cognito: 2 s a call, and a few calls at once. The rest is
   refused as busy, a sign-in with 429 and everything else with 503: a stranger's flood must not look like a fault of the
   service, whose alarm on 5xx answers rolls a deployment back. A database outage gives the cautious verdict in about 6
@@ -178,8 +181,8 @@ without its database, and with a sign-in that is at most 5 minutes old also with
 | PostgreSQL and Cognito | works, cautious; not saved | 503, the cookies stay | 503 | 503, but the cookies are cleared | 503 | 503 |
 | Detector | 503 | works | works | works | works | works |
 
-An API that starts while Cognito is down has no public keys to check a sign-in with, and answers 503 to every call until it
-gets them; one that has them keeps them for up to 10 hours.
+An API that starts while Cognito is down becomes ready without the public keys that a sign-in is checked with, and answers
+503 to every call until it gets them; one that has them keeps them for up to 10 hours.
 
 ### The AWS target
 
@@ -284,7 +287,7 @@ database.
   503; **without `CACHE_URL`** it caches nothing (same verdicts, slower); without any `COGNITO_*` and `COOKIE_KEY` it
   starts, but answers every `/api/` call with 503 `sign-in is not configured`. No setting turns the sign-in off.
 
-The API. `/healthz`, the pages, and `POST` and `DELETE /api/session` are open; every other `/api/` call needs a signed-in
+The API. `/healthz`, `/readyz`, the pages, and `POST` and `DELETE /api/session` are open; every other `/api/` call needs a signed-in
 person.
 
 | Call | What it does |
@@ -292,7 +295,8 @@ person.
 | `POST /api/scan` | scans the multipart field `email` or the form field `text`; the result as JSON plus `cached` |
 | `GET /api/history?limit=20` | the latest scans (1 to 100) with who made them: an employee's own ones, for an analyst or an admin the whole organisation's |
 | `GET /api/version` | the app's and the rules' version |
-| `GET /healthz` | exactly `{"status":"ok"}` |
+| `GET /healthz` | exactly `{"status":"ok"}` as soon as the API answers |
+| `GET /readyz` | the same once the first slow calls are over, 503 before that and during the shutdown |
 | `POST /api/session` | signs in: JSON `name`, `password` and, with a temporary password, `new_password` |
 | `GET /api/session` | who is signed in |
 | `DELETE /api/session` | signs this browser out |
@@ -515,8 +519,8 @@ The tests were run on Linux (containers) and on Windows (Git Bash with Docker De
 - **tests**: Python from the hash-locked files (`detector_service/requirements.lock` and `requirements-dev.lock`);
 - **images**: the API and the detector, each built for linux/amd64 and started with the hardening flags (read-only
   root, /tmp in memory, no capabilities, no privilege gain) and no database, cache or detector. The image's own user
-  must be 10001, for a runtime that passes no `--user`; `/healthz` must be exactly `{"status":"ok"}` and the container
-  healthy (`scripts/ci_image_check.sh`);
+  must be 10001, for a runtime that passes no `--user`; `/healthz` must be exactly `{"status":"ok"}`, the container
+  healthy, and the API ready although nothing it calls is there (`scripts/ci_image_check.sh`);
 - **backend**: the API image's `build` stage (`--target build`): the UI checks, the Java unit tests and the jar;
 - **integration**: `scripts/contract.sh all`;
 - **supply**: the repository rules (`scripts/check_repo.py`: every image pinned by digest, in Dockerfiles, compose files

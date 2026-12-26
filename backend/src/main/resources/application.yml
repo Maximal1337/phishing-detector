@@ -16,6 +16,9 @@ spring:
       # of a few threads that everybody shares.
       enabled: true
   mvc:
+    servlet:
+      # Spring's part of a request is set up while the API starts, not while the first person waits.
+      load-on-startup: 1
     formcontent:
       filter:
         # Off: Spring's FormContentFilter would read a whole PUT, PATCH or DELETE urlencoded body into memory, with no

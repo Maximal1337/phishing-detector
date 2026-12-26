@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -24,7 +25,7 @@ import phishdet.log.EventLog;
  * <li>keeps a caller's X-Request-Id only if it matches {@code ^[A-Za-z0-9._-]{1,64}$}, and otherwise makes a new
  * 32-hex id like uuid4().hex;</li>
  * <li>refuses a request with more than one Content-Type header with 400, before auth;</li>
- * <li>times the request and writes its "request" log line; a 200 on /healthz isn't logged;</li>
+ * <li>times the request and writes its "request" log line; a 200 on /healthz or /readyz isn't logged;</li>
  * <li>turns an exception nothing else handled into a JSON 500 and an {@code unhandled_error} line, unless the client is
  * gone.</li>
  * </ul>
@@ -37,6 +38,7 @@ public final class RequestContextFilter extends OncePerRequestFilter {
             "Referrer-Policy", "no-referrer",
             "Cache-Control", "no-store");
 
+    private static final Set<String> HEALTH_CHECKS = Set.of("/healthz", "/readyz");
     private static final Pattern REQUEST_ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
 
     @Override
@@ -64,7 +66,7 @@ public final class RequestContextFilter extends OncePerRequestFilter {
             }
         } finally {
             int status = response.getStatus();
-            if (!("/healthz".equals(path) && status == HttpServletResponse.SC_OK)) {
+            if (!(HEALTH_CHECKS.contains(path) && status == HttpServletResponse.SC_OK)) {
                 var fields = new ArrayList<Object>(List.of(
                         "request_id", requestId,
                         "method", request.getMethod(),

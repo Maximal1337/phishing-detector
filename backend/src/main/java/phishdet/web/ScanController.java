@@ -133,8 +133,8 @@ public class ScanController {
         try {
             rows = store.latest(person, limit);
         } catch (RuntimeException error) {
-            EventLog.warn("history_read_failed", "error", EventLog.errorName(error), "request_id",
-                    Requests.requestId(request));
+            EventLog.warn("history_read_failed", "error", EventLog.errorName(error), "cause", EventLog.causeName(error),
+                    "request_id", Requests.requestId(request));
             return error(HttpStatus.SERVICE_UNAVAILABLE, "the scan history is unavailable");
         } finally {
             work.release();

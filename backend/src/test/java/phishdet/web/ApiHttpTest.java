@@ -14,6 +14,8 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -114,26 +116,24 @@ class ApiHttpTest {
     @Test
     void readsTheHistoryAndAsksTheDetectorWhileItStarts() throws InterruptedException {
         assertThat(NotConfiguredHttpTest.errorsOfTheWarmUp(log)).containsExactly(null, null);
+        assertThat(log.events("keys_fetched")).singleElement().satisfies(e -> assertThat(e).containsEntry("error", null));
     }
 
     // --- health -----------------------------------------------------------------------------------------------------
 
     // test_healthz_needs_no_auth_and_no_database
-    @Test
-    void healthzIsExactlyStatusOkWithoutAuth() {
-        var response = http().get("/healthz", Map.of());
+    @ParameterizedTest
+    @ValueSource(strings = {"/healthz", "/readyz"})
+    void aHealthCheckIsExactlyStatusOkWithoutAuth(String path) {
+        var response = http().get(path, Map.of());
         assertThat(response.status()).isEqualTo(200);
         assertThat(response.text()).isEqualTo("{\"status\":\"ok\"}");
         assertThat(response.header("Content-Type")).startsWith("application/json");
         assertSecurityHeaders(response);
-        var head = http().send("HEAD", "/healthz", null, Map.of());
+        var head = http().send("HEAD", path, null, Map.of());
         assertThat(head.status()).isEqualTo(200);
         assertThat(head.body()).isEmpty();
-    }
-
-    @Test
-    void healthzOnlyReads() {
-        assertJsonError(http().send("POST", "/healthz", new byte[0], Map.of()), 405);
+        assertJsonError(http().send("POST", path, new byte[0], Map.of()), 405);
     }
 
     // test_successful_health_checks_are_not_logged
@@ -141,6 +141,7 @@ class ApiHttpTest {
     void successfulHealthChecksAreNotLogged() {
         var id = "health-check-1";
         http().get("/healthz", Map.of("X-Request-Id", id));
+        http().get("/readyz", Map.of("X-Request-Id", id));
         http().get("/no/such/path", Map.of("X-Request-Id", id));
         assertThat(log.events("request")).filteredOn(e -> id.equals(e.get("request_id"))).extracting(e -> e.get("path"))
                 .containsExactly("/no/such/path");

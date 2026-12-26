@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # CI job "images", and scripts/ci_local.sh: build one image, check that its own user is 10001, and start it with the
 # hardening flags (read-only root, /tmp in memory, no capabilities, no privilege gain) and with no database, cache or
-# detector. /healthz must answer exactly {"status":"ok"} and Docker's health status must become
-# healthy. The API's image must start with its JVM options and from unpacked jars, and without any setting it must refuse every call: sign-in
-# can't be left out by mistake.
+# detector. /healthz must answer exactly {"status":"ok"} and Docker's health status must become healthy. The API's image
+# must start with its JVM options and from unpacked jars, and call itself ready (/readyz) with nothing to warm up with.
+# Without any setting it must refuse every call: sign-in can't be left out by mistake.
 #
 #   scripts/ci_image_check.sh <name> <dockerfile> <container port>     (HOST_PORT overrides the published port)
 set -euo pipefail
@@ -90,6 +90,12 @@ fi
 
 # There is no way to run the API without sign-in: with nothing configured it is healthy, and refuses every call.
 if [[ $name == api ]]; then
+    for _ in $(seq 40); do
+        body=$(probe /readyz 2>/dev/null) || body="request failed or timed out"
+        [[ $body == *" 200" ]] && break
+        sleep 1
+    done
+    [[ $body == '{"status":"ok"} 200' ]] || fail "/readyz answered '$body': the load balancer would never send anybody"
     body=$(probe /api/version) || fail "/api/version request failed or timed out"
     if [[ $body != '{"error":"sign-in is not configured"} 503' ]]; then
         fail "/api/version answered '$body' without any sign-in settings"

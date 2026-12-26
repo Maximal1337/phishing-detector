@@ -65,6 +65,15 @@ public final class EventLog {
         return error.getClass().getSimpleName();
     }
 
+    /** The class name of what lies at the bottom of an error, or null when nothing does: what a failed call waited for. */
+    public static String causeName(Throwable error) {
+        var cause = error;
+        for (int i = 0; i < 20 && cause.getCause() != null; i++) { // a chain may close into a ring
+            cause = cause.getCause();
+        }
+        return cause == error ? null : errorName(cause);
+    }
+
     /**
      * No thread waits for another's line: the one that writes takes the lines that came meanwhile along. With a plain lock
      * hundreds of requests stood in line for it under load, because a virtual thread that gets a lock must still wait for

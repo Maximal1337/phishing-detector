@@ -32,6 +32,16 @@ class LogLinesTest {
         }
     }
 
+    @Test
+    void theCauseIsTheClassAtTheBottomAndNullWhenThereIsNone() {
+        var bottom = new IllegalArgumentException("db.internal");
+        assertThat(EventLog.causeName(new IllegalStateException(new RuntimeException(bottom)))).isEqualTo("IllegalArgumentException");
+        assertThat(EventLog.causeName(bottom)).isNull();
+        var ring = new RuntimeException();
+        ring.initCause(new IllegalStateException(ring));
+        EventLog.causeName(ring); // ends
+    }
+
     /** Stdout is stuck on the first line: the others go on at once, and their lines come out whole when it moves again. */
     @Test
     @Timeout(30)
