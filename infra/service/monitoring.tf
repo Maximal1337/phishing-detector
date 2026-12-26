@@ -21,25 +21,29 @@ locals {
     { SignInFailures = "{ ($.event = \"request\") && ($.method = \"POST\") && ($.path = \"/api/session\") && ($.status = 401) }" },
   )
 
-  # Whatever an alarm doesn't set: at or above the threshold once, and no data is fine.
+  # Whatever an alarm doesn't set: at or above the threshold once, and no data is fine. With "bad", that many of the last
+  # "periods" must be bad; without it all of them.
   alarm_defaults = {
     comparison = "GreaterThanOrEqualToThreshold"
     periods    = 1
+    bad        = null
     missing    = "notBreaching"
   }
 
   alarms = merge({
-    # Five in a minute is a fault; a single one can be one broken mail. With fewer scans than that, these stay silent even
-    # if all of them fail.
+    # The errors of requests count bad minutes, not single events: a burst of a few seconds is over before anybody could look,
+    # a fault lasts. All these numbers are guesses until a load test.
+    # Five in a minute is a bad one; a single 5xx can be one broken mail. With fewer requests than that, these stay silent
+    # even if all of them fail.
     alb_5xx = {
-      description = "The load balancer answered 5xx itself: no healthy api task, or none answered."
+      description = "The load balancer answered 5xx itself in two of three minutes: no healthy api task, or none answered."
       namespace   = "AWS/ApplicationELB", metric = "HTTPCode_ELB_5XX_Count", dimensions = local.alb_dimensions
-      statistic   = "Sum", period = 60, threshold = 5
+      statistic   = "Sum", period = 60, periods = 3, bad = 2, threshold = 5
     }
     target_5xx = {
-      description = "The api answered 5xx."
+      description = "The api answered 5xx in two of three minutes."
       namespace   = "AWS/ApplicationELB", metric = "HTTPCode_Target_5XX_Count", dimensions = local.alb_dimensions
-      statistic   = "Sum", period = 60, threshold = 5
+      statistic   = "Sum", period = 60, periods = 3, bad = 2, threshold = 5
     }
     # Three minutes in a row: replacing the detector's tasks fails some scans for a while, a broken one keeps failing.
     scan_errors = {
@@ -47,11 +51,11 @@ locals {
       namespace   = local.metrics_namespace, metric = "ScanErrors", dimensions = {}
       statistic   = "Sum", period = 60, periods = 3, threshold = 5
     }
-    # One is enough here: without the history a verdict leaves out what is known about the sender.
+    # One failure makes a bad minute here: without the history a verdict leaves out what is known about the sender.
     history_errors = {
-      description = "The scan history could not be read or written; verdicts are made without it."
+      description = "In three of five minutes the scan history could not be read or written; verdicts are made without it."
       namespace   = local.metrics_namespace, metric = "HistoryErrors", dimensions = {}
-      statistic   = "Sum", period = 300, threshold = 1
+      statistic   = "Sum", period = 60, periods = 5, bad = 3, threshold = 1
     }
     # The app goes on without its cache, so nothing else shows a wrong password or a refused command. Five: a failover
     # between the two nodes breaks a few requests and is no fault.
@@ -66,11 +70,12 @@ locals {
       namespace   = local.metrics_namespace, metric = "SignInFailures", dimensions = {}
       statistic   = "Sum", period = 300, threshold = 50
     }
-    # Whoever is signed in keeps working for up to 5 minutes, so nothing else shows it at first. The number is a guess.
+    # Whoever is signed in keeps working for up to 5 minutes, so nothing else shows it at first. Few people sign in within ten
+    # minutes, so one failure makes a bad minute.
     sign_in_service_errors = {
-      description = "Nobody can sign in: Cognito or its public keys can't be reached, session tracking is off (run first-admin without a name), or the pool asks for something the api doesn't know, such as a second factor."
+      description = "In three of ten minutes a sign-in failed, and not over a password. Either nobody can sign in: Cognito or its public keys can't be reached, session tracking is off (run first-admin without a name), or the pool asks for something the api doesn't know, such as a second factor. Or the api is overloaded and doesn't finish its calls to Cognito in time."
       namespace   = local.metrics_namespace, metric = "SignInServiceErrors", dimensions = {}
-      statistic   = "Sum", period = 300, threshold = 3
+      statistic   = "Sum", period = 60, periods = 10, bad = 3, threshold = 1
     }
     # Ten minutes, so that a maintenance job or one slow query doesn't ring.
     db_cpu = {
@@ -150,6 +155,7 @@ resource "aws_cloudwatch_metric_alarm" "main" {
   statistic           = each.value.statistic
   period              = each.value.period
   evaluation_periods  = each.value.periods
+  datapoints_to_alarm = each.value.bad
   threshold           = each.value.threshold
   comparison_operator = each.value.comparison
   treat_missing_data  = each.value.missing

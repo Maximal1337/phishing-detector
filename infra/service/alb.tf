@@ -31,8 +31,10 @@ resource "aws_lb_target_group" "api" {
   port                 = 8000
   deregistration_delay = 30
 
+  # /readyz, not /healthz: an instance gets people only when its first slow calls are done. A new one needs one good answer;
+  # after three bad ones in a row, which its start usually takes, two.
   health_check {
-    path                = "/healthz"
+    path                = "/readyz"
     matcher             = "200"
     interval            = 10
     timeout             = 5

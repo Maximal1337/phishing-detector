@@ -36,9 +36,9 @@ locals {
         COOKIE_KEY  = { name = "cookie_key", json_key = "" }
       }
       # As in backend/Dockerfile: ECS ignores the image's own HEALTHCHECK. The image has no curl. On half a CPU the api
-      # was healthy 28 to 67 s after its start (local runs).
+      # answered up to 91 s after its start (local runs).
       health_command = ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000 && printf 'GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"ok\"' <&3"]
-      health_start   = 90
+      health_start   = 120
     }
 
     detector = {

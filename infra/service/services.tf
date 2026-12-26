@@ -19,6 +19,10 @@ locals {
     api      = [for key in ["alb_5xx", "target_5xx", "scan_errors"] : aws_cloudwatch_metric_alarm.main[key].alarm_name]
     detector = [aws_cloudwatch_metric_alarm.main["scan_errors"].alarm_name]
   }
+
+  # How long ECS goes on watching them when the last old task is gone. By default less than 5 minutes: an alarm that needs
+  # three bad minutes, and the metrics' own delay, would leave hardly any time for a fault that shows late.
+  bake_minutes = 8
 }
 
 resource "aws_ecs_service" "api" {
@@ -31,9 +35,9 @@ resource "aws_ecs_service" "api" {
   desired_count          = 0
   enable_execute_command = false # a shell in a running task would need a writable disk and more rights
 
-  # The api was healthy 28 to 67 s after its start with half a CPU (local runs). Too long only delays stopping a task
-  # that never gets healthy.
-  health_check_grace_period_seconds = 120
+  # The api answered up to 91 s after its start with half a CPU (local runs). After that it may take 20 s to be ready, and
+  # the load balancer 20 s for two checks. Too long only delays stopping a task that never gets healthy.
+  health_check_grace_period_seconds = 180
 
   deployment_minimum_healthy_percent = 100
   deployment_maximum_percent         = 200
@@ -42,6 +46,11 @@ resource "aws_ecs_service" "api" {
   deployment_circuit_breaker {
     enable   = true
     rollback = true
+  }
+
+  deployment_configuration {
+    strategy             = "ROLLING" # the default, but without it the provider drops the next line silently
+    bake_time_in_minutes = local.bake_minutes
   }
 
   alarms {
@@ -87,6 +96,11 @@ resource "aws_ecs_service" "detector" {
   deployment_circuit_breaker {
     enable   = true
     rollback = true
+  }
+
+  deployment_configuration {
+    strategy             = "ROLLING" # the default, but without it the provider drops the next line silently
+    bake_time_in_minutes = local.bake_minutes
   }
 
   alarms {

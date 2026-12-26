@@ -103,16 +103,20 @@ Each root: copy `terraform.tfvars.example` to `terraform.tfvars`, then `terrafor
 4. Build `backend/Dockerfile` and `detector_service/Dockerfile` (linux/amd64), push to `repository_urls`; note the digests.
 5. `service`: apply with the two digests, confirm its own alarm e-mail. Both services start with **0 tasks**.
 6. Run the `release_commands` output in order: note the revisions, run `migrate` (its exit code must be 0), the detector,
-   the api. After each wait, look at the revision again: the wait reports success even when ECS has gone back.
+   the api, the smoke test. After each wait, look at the revision again: the wait reports success even when ECS has gone
+   back. A wait gives up after ten minutes with code 255; a rollout takes longer, so repeat it.
 7. `service`: add `autoscaling_enabled = true` to `terraform.tfvars`, keep it there, and apply again. Only this starts the
    first tasks, three of each, and it creates the alarms on their number. Until then the site answers 503.
 8. The first organisation and its admin: the next section.
 
 **A release** is steps 4 to 6. Terraform only registers the task definitions, so no version starts before its migration.
+The smoke test belongs to it: an api with a wrong database password becomes ready and scans, but saves nothing. On the
+first install it comes last, after the first sign-in.
 
 **A rollback** is `update-service` with the revision noted before the release; old ones stay active. ECS also goes back by
-itself when new tasks don't become healthy or an error alarm rings during the rollout (unless it was already ringing at
-the start). Going back works only if **each version also works with the one before it**: migrations and the detector's
+itself when new tasks don't become healthy, or when an error alarm rings during the rollout or in the 8 minutes after the
+last old task. If one of its alarms is ringing already at the start, ECS doesn't watch any of them for that rollout: an
+urgent fix goes out without this way back. Going back works only if **each version also works with the one before it**: migrations and the detector's
 answers add first and remove one release later. After any rollback put the old digests back into `terraform.tfvars` and
 apply: the release commands always name the newest revision, so a later password change would start the bad version again.
 
