@@ -153,15 +153,17 @@ function AddPerson({ organisation, busy, onAdd }: {
     });
   };
   return (
-    <form onSubmit={submit} className="flex flex-wrap items-start gap-4">
-      <Field label="Login" autoComplete="off" value={login} onChange={setLogin} hint={`They sign in as login@${organisation}.`} />
-      <div>
-        <p className="mb-1 text-sm font-medium text-slate-800" aria-hidden="true">Role</p>
-        <Select label="Role" value={role} options={ROLES} onChange={setRole} />
-      </div>
-      <div className="pt-6">
-        <Button type="submit" disabled={busy}>Add</Button>
-      </div>
+    <form onSubmit={submit}>
+      <fieldset disabled={busy} className="flex flex-wrap items-start gap-4">
+        <Field label="Login" autoComplete="off" value={login} onChange={setLogin} hint={`They sign in as login@${organisation}.`} />
+        <div>
+          <p className="mb-1 text-sm font-medium text-slate-800" aria-hidden="true">Role</p>
+          <Select label="Role" value={role} options={ROLES} onChange={setRole} />
+        </div>
+        <div className="pt-6">
+          <Button type="submit" disabled={busy}>Add</Button>
+        </div>
+      </fieldset>
     </form>
   );
 }

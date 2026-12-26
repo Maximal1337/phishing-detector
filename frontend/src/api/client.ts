@@ -33,40 +33,39 @@ export function newRequestId(): string {
  * The error text: the server's message; "Error <status>" for JSON
  * without one; "The request failed." for a body that isn't JSON, such as a proxy's HTML error page.
  */
-async function failure(response: Response): Promise<ApiError> {
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    return new ApiError(response.status, "The request failed.");
-  }
+function failure(response: Response, body: unknown): ApiError {
   if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" && body.error) {
     return new ApiError(response.status, body.error);
   }
   return new ApiError(response.status, `Error ${response.status}`);
 }
 
-async function call(path: string, init: { method?: string; body?: FormData; json?: unknown; signal?: AbortSignal } = {}): Promise<unknown> {
-  const { json, ...rest } = init;
+async function call(path: string, init: { method?: string; body?: FormData; json?: unknown; timeoutMs?: number } = {}): Promise<unknown> {
+  const { json, timeoutMs = 60_000, ...rest } = init;
   const sent = json === undefined ? rest : { ...rest, body: JSON.stringify(json) };
-  let response: Response;
+  // Keep the deadline active through the response body. A timed-out write may already have succeeded.
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  let response: Response | undefined;
+  let body: unknown;
   try {
     response = await fetch(path, {
       ...sent,
+      signal: controller.signal,
       credentials: "same-origin",
       headers: { "X-Request-Id": newRequestId(), ...(json === undefined ? {} : { "Content-Type": "application/json" }) },
     });
+    body = await response.json();
   } catch {
-    throw new ApiError(0, "The request failed.");
+    const message = controller.signal.aborted ? "The request timed out." : "The request failed.";
+    throw new ApiError(response?.status ?? 0, message);
+  } finally {
+    window.clearTimeout(timer);
   }
   if (!response.ok) {
-    throw await failure(response);
+    throw failure(response, body);
   }
-  try {
-    return (await response.json()) as unknown;
-  } catch {
-    throw new ApiError(response.status, "The request failed.");
-  }
+  return body;
 }
 
 function unexpected(): ApiError {
@@ -137,7 +136,7 @@ export async function signIn(name: string, password: string, newPassword?: strin
 
 /** Signs this browser out. The API answers within a few seconds even when Cognito doesn't; after 10 nobody will. */
 export async function signOut(): Promise<void> {
-  await call("/api/session", { method: "DELETE", signal: AbortSignal.timeout(10_000) });
+  await call("/api/session", { method: "DELETE", timeoutMs: 10_000 });
 }
 
 /** Everybody in the admin's own organisation. */
