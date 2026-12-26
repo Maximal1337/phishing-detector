@@ -31,7 +31,8 @@ FAILURE_EVENTS = {"history_read_failed", "history_write_failed", "cache_failed",
                   "analysis_failed", "unhandled_error", "idp_unavailable", "idp_busy", "jwks_unavailable",
                   "session_tracking_off"}  # fmt: skip
 # The API's first calls. None of them may fail while everything they call is there: a start doesn't show it.
-WARM_UP_EVENTS = {"history_warmed_up", "connections_opened", "detector_warmed_up", "scan_warmed_up", "keys_fetched"}
+WARM_UP_EVENTS = {"sign_in_warmed_up", "history_warmed_up", "connections_opened", "detector_warmed_up", "scan_warmed_up",
+                  "keys_fetched"}  # fmt: skip
 FAILURE_KEYS = {"event", "error", "cause", "request_id", "ts", "level", "operation", "reason"}
 
 # The least each phase's log holds: (event, status or None) -> lines. Counted from what the phase sends.
@@ -106,6 +107,8 @@ def check(lines, name: str, phase: str | None = None, events_file: str | None = 
             problems.append(f"line {number}: {record['event']} has more than a class name in its error or cause field")
         if phase == "contract" and record["event"] in WARM_UP_EVENTS and record.get("error") is not None:
             problems.append(f"line {number}: {record['event']} failed: {record['error']}")
+        if phase == "contract" and record["event"] == "warm_up_unfinished":
+            problems.append(f"line {number}: the first calls took longer than they may")
     requests = {status: n for (event, status), n in sorted(statuses.items(), key=str) if event == "request"}
     print(f"{name}: {sum(events.values())} JSON lines, events {dict(sorted(events.items()))}; "
           f"request statuses {requests}")

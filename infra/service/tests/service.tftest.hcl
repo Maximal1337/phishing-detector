@@ -542,6 +542,11 @@ run "https_only_behind_cloudfront" {
   }
 
   assert {
+    condition     = one(aws_cloudfront_distribution.main.origin).vpc_origin_config[0].origin_read_timeout == 60 && aws_lb.main.idle_timeout == 60
+    error_message = "CloudFront waits for an answer as long as the load balancer does."
+  }
+
+  assert {
     condition = alltrue([
       for rule in concat(values(aws_vpc_security_group_ingress_rule.in), [aws_vpc_security_group_egress_rule.alb_to_api]) :
       rule.cidr_ipv4 == null && rule.cidr_ipv6 == null

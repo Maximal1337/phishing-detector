@@ -84,7 +84,8 @@ resource "aws_cloudfront_distribution" "main" {
     domain_name = aws_lb.main.dns_name
 
     vpc_origin_config {
-      vpc_origin_id = aws_cloudfront_vpc_origin.alb.id
+      vpc_origin_id       = aws_cloudfront_vpc_origin.alb.id
+      origin_read_timeout = 60 # as long as the load balancer waits; the default of 30 s would cut off a slow scan
     }
   }
 

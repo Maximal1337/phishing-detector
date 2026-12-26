@@ -124,8 +124,9 @@ flowchart LR
   everything else with 503: a stranger's flood must not look like a fault of the service, whose alarm on 5xx answers
   rolls a deployment back. A database outage gives the cautious verdict in about 6 s, and a scan with the cache down
   stays under 5 s (the fault runs check both). Calculated, with everything at its limit: the detector 32 s, if the rules
-  change in the middle and the scan is redone, and a silent database 8 s for each of two reads and the write. That makes
-  56 s, without the wait for a turn: within the load balancer's 60 s, but not within the 25 s that a stop waits.
+  change in the middle and the scan is redone, a silent database 8 s for each of two reads and the write, the renewal of
+  the sign-in 2 s and a silent cache 1 s. That makes 59 s, without the wait for a turn. CloudFront and the load balancer
+  give up after 60 s, and the person then gets a 504; a stop waits only 25 s.
 - **Slow clients.** Every request has a virtual thread, so a client that sends or reads byte by byte holds a connection and
   some memory, not one of a few threads that everybody shares. A client that falls silent in the middle of a request is
   given up after 15 s, or up to 30 s inside a multipart form. If its body is missing it gets 408, if its headers are, no
@@ -713,9 +714,10 @@ only in part. All this was the same in the submitted version.
   opened, 1 of 12 instances did so, for three reads of the history; after 3 s 6 of 30 did, for scans too (half a
   processor, 1 GB, three instances at a time on the same two processors). These people had signed in on the same instance,
   so it had the public keys already: a real rollout was worse. One such burst sets off no alarm: failed reads of the
-  history ring after three bad minutes of five, and 5xx answers take a running release back after two of three
+  history ring after three bad minutes of five, and 5xx answers take a running release back after two of three, each with
+  five of them, which a single burst reaches only with ten or more across the turn of a minute
   (`infra/service/monitoring.tf`). An alarm that already rings when a release starts makes ECS ignore the alarms for it:
-  an urgent fix goes out without the automatic way back.
+  then only new tasks that don't get healthy bring the old version back.
 - A burst makes `/healthz` slow for some seconds, whether the detector works or not. With 72 requests at once and a silent
   detector it took up to 4.7 s in three runs, with a working one up to 7 s, and in an earlier run with a silent one 7.8 s;
   the container's check waits 3 s and gives up after three failures in a row. In the three runs it never had more than one
@@ -751,8 +753,9 @@ only in part. All this was the same in the submitted version.
 - CloudFront closes slow connections too, but AWS names no threshold, so the API doesn't rely on it.
 - An instance that has never had an answer from the detector asks it for its rules version first, for one scan or history
   read after the other, 2 s each. If the detector takes the connections and stays silent from the instance's start on,
-  many scans at once get their 503 after 42 to 72 s and the history waits for 43 s, not the 11 s from above. The health
-  check goes on answering, and a detector that refuses connections gives 503 quickly.
+  many scans at once get their 503 after 42 to 72 s and the history waits for 43 s, not the 11 s from above; on AWS a wait
+  of more than 60 s ends with a 504 from CloudFront or the load balancer. The health check goes on answering, and a
+  detector that refuses connections gives 503 quickly.
 
 ## Assumptions
 
