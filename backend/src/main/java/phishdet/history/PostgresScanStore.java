@@ -31,8 +31,18 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class PostgresScanStore implements ScanStore {
 
-    static final String TRUSTED_FLAGS_SQL = "SELECT email_sha256 FROM scans WHERE org = ? AND sender_domain = ?"
-            + " AND verdict = 'phishing' AND trusted AND email_sha256 <> ? ORDER BY email_sha256 LIMIT ?";
+    // A single <> filters every repeat of the current email. Seek to either side of it instead.
+    // Inline the shared predicate so both bounds reach the index. Match the column type even for JDBC varchar binds.
+    static final String TRUSTED_FLAGS_SQL = """
+            WITH flags AS NOT MATERIALIZED (
+                SELECT email_sha256 FROM scans
+                WHERE org = ? AND sender_domain = ? AND verdict = 'phishing' AND trusted
+            )
+            (SELECT email_sha256 FROM flags WHERE email_sha256 < CAST(? AS char(64)) ORDER BY email_sha256 LIMIT ?)
+            UNION ALL
+            (SELECT email_sha256 FROM flags WHERE email_sha256 > CAST(? AS char(64)) ORDER BY email_sha256 LIMIT ?)
+            ORDER BY email_sha256 LIMIT ?
+            """;
     private static final String LATEST = "SELECT scanned_at, email_sha256, sender_domain, verdict, score, signals, login FROM scans";
     static final String LATEST_OF_ORG_SQL = LATEST + " WHERE org = ? ORDER BY id DESC LIMIT ?";
     static final String LATEST_OF_LOGIN_SQL = LATEST + " WHERE org = ? AND login = ? ORDER BY id DESC LIMIT ?";
@@ -61,7 +71,8 @@ public final class PostgresScanStore implements ScanStore {
     @Override
     public List<String> trustedFlagShas(Account person, String senderDomain, String excludeSha256, int limit) {
         return inOrg(person.org(), () -> jdbc.sql(TRUSTED_FLAGS_SQL)
-                .params(person.org(), senderDomain, excludeSha256, limit).query(String.class).list());
+                .params(person.org(), senderDomain, excludeSha256, limit, excludeSha256, limit, limit)
+                .query(String.class).list());
     }
 
     @Override

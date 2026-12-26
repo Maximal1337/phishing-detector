@@ -304,6 +304,9 @@ class PostgresIT {
                     flags.setString(1, "bank.test");
                     flags.setString(2, sha('f'));
                     flags.setInt(3, 5);
+                    flags.setString(4, sha('f'));
+                    flags.setInt(5, 5);
+                    flags.setInt(6, 5);
                     assertThat(shas(flags)).containsExactly(sha('a'));
                 }
                 assertThatThrownBy(() -> app.createStatement().execute("INSERT INTO scans (org, login, email_sha256, verdict, score,"
@@ -543,6 +546,35 @@ class PostgresIT {
     }
 
     @Test
+    void repeatedScansOfTheExcludedEmailAreSkippedByTheIndex() throws SQLException {
+        try (var db = new TestDatabase()) {
+            migrate(db);
+            db.execute("""
+                    INSERT INTO scans (org, login, email_sha256, sender_domain, verdict, score, signals)
+                    SELECT 'acme', 'anna', repeat(CASE WHEN g = 1 THEN 'a' WHEN g <= 20001 THEN 'b' ELSE 'c' END, 64),
+                           'repeat.test', 'phishing', 70, '[{"id":"sender.lookalike_domain","weight":35}]'::jsonb
+                    FROM generate_series(1, 20011) g
+                    """, "ANALYZE scans");
+            try (var pool = pool(db); var app = db.app()) {
+                var store = new PostgresScanStore(pool);
+                assertThat(store.trustedFlagShas(ANNA, "repeat.test", sha('b'), 3))
+                        .containsExactly(sha('a'), sha('c'), sha('c'));
+                inOrg(app, "acme");
+                var plan = explain(app, PostgresScanStore.TRUSTED_FLAGS_SQL, "acme", "repeat.test", sha('b'), 3, sha('b'), 3, 3);
+                assertThat(filteredRows(plan.path("Plan"))).isZero();
+            }
+        }
+    }
+
+    private static long filteredRows(JsonNode node) {
+        long count = node.path("Rows Removed by Filter").asLong(0);
+        for (var child : node.path("Plans")) {
+            count += filteredRows(child);
+        }
+        return count;
+    }
+
+    @Test
     void thePoolSetsItsSessionSettingsAndReportsADownDatabaseWithinSeconds() throws SQLException {
         try (var db = new TestDatabase(); var pool = pool(db); var connection = pool.getConnection()) {
             for (var setting : Map.of("statement_timeout", "3s", "plan_cache_mode", "force_custom_plan").entrySet()) {
@@ -574,7 +606,7 @@ class PostgresIT {
                     try (var app = db.app()) {
                         inOrg(app, org);
                         for (var domain : List.of("hot.test", "spoofed.test", "quiet7.test", "unknown.test")) {
-                            assertThat(plan(app, PostgresScanStore.TRUSTED_FLAGS_SQL, org, domain, sha('f'), 5))
+                            assertThat(plan(app, PostgresScanStore.TRUSTED_FLAGS_SQL, org, domain, sha('f'), 5, sha('f'), 5, 5))
                                     .as("%s, %s, %s", state, org, domain).contains("Index Only Scan scans_org_flags");
                         }
                         if (org.equals("big")) {
@@ -598,7 +630,7 @@ class PostgresIT {
     }
 
     private static JsonNode explain(Connection connection, String sql, Object... params) throws SQLException {
-        try (var statement = connection.prepareStatement("EXPLAIN (FORMAT JSON) " + sql)) {
+        try (var statement = connection.prepareStatement("EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) " + sql)) {
             for (int i = 0; i < params.length; i++) {
                 statement.setObject(i + 1, params[i]);
             }

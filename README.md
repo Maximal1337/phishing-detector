@@ -779,18 +779,18 @@ database was the limit ("The submitted version" has the numbers).
 - **The poisoning rule is a column PostgreSQL computes itself:**
   `trusted boolean GENERATED ALWAYS AS (signals @> '[{"id":"sender.lookalike_domain"}]' AND score >= 50 AND NOT signals @> '[{"id":"history.domain_flagged"}]') STORED`
   (migration V4). Every writer fills it, so the API needs no copy of the rule.
-- **One partial index holds only the rows the check can count.** The check reads at most 5 of them and never the table
-  (an index-only scan): it only needs to know that some exist.
+- **One partial index holds only the rows the check can count.** The check returns at most 5 earlier scans.
+  PostgreSQL can use an index-only scan, though it may still visit the table to check row visibility.
 
 | Query | Index | Why |
 |---|---|---|
-| History check: `WHERE org = $1 AND sender_domain = $2 AND verdict = 'phishing' AND trusted AND email_sha256 <> $3 ORDER BY email_sha256 LIMIT 5` | `scans_org_flags`: `(org, sender_domain, email_sha256) WHERE verdict = 'phishing' AND trusted` | At most 5 index entries, whatever the table size. The query repeats the index's condition word for word, so the planner can use it, and only this index returns rows in that order (see the lesson below). |
+| History check for one organisation and domain, ordered by `email_sha256` | `scans_org_flags`: `(org, sender_domain, email_sha256) WHERE verdict = 'phishing' AND trusted` | Two index ranges skip all copies of the current email. Each returns up to 5 rows and the final limit keeps the first 5 overall. |
 | Latest scans (`/api/history`): `WHERE org = $1 ORDER BY id DESC LIMIT n`, for one person also `AND login = $2` | `scans_org_latest`: `(org, id)`; `scans_login_latest`: `(org, login, id)`, read backwards | A small organisation's or a quiet person's latest rows are found without reading everybody else's; for an organisation with most of the rows the planner reads the primary key backwards instead. |
 | Insert a scan | the primary key and the two indexes above; the partial index only for a trusted phishing row | Three entries for every row. |
 
-**Campaigns.** A campaign is one hot domain: thousands of phishing scans from the same sender within hours. That was
-the worst case for the first count, which read all of them on every scan. Now a hot domain costs the same as a quiet
-one: the first 5 entries end the lookup. A spoofed domain (phishing but never trusted) has no entries at all.
+**Repeated scans.** With `email_sha256 <> ?`, PostgreSQL could walk every copy of the current email before finding
+five other scans. The two ordered ranges (`<` and `>`) let it seek past those copies. `UNION ALL` keeps repeated
+scans of other messages. The regression test checks the actual plan with 20,000 copies of the excluded email.
 
 **A lesson about the planner.** The first version of the index-only query (`... LIMIT 5`, no `ORDER BY`, index
 `(sender_domain) INCLUDE (email_sha256)`) passed its local plan test, but on RDS it ran as a sequential scan. The
@@ -800,9 +800,8 @@ missed it: its quiet domains had no trusted rows, and it ran `VACUUM ANALYZE` fi
 look cheap. Extended statistics and `ORDER BY id DESC` each moved the problem to another domain. **The fix is the
 query's shape:** `email_sha256` is in the index key and the query orders by it, so only this index can return the rows
 in that order and stop after 5; any other plan has to read and sort every match, whatever the statistics say.
-**The plan test** (`PostgresIT`) makes `trusted` common (20,000 rows of a lookalike campaign after 20,000 others) and
-checks the plans for a hot, a spoofed, a quiet and an unknown domain, with an empty visibility map and after `VACUUM`,
-for the custom plans and for the generic plan of a prepared statement.
+**The plan test** (`PostgresIT`) adds 20,000 campaign rows to 100,000 other scans and checks the plans for a hot,
+a spoofed, a quiet and an unknown domain before and after `VACUUM`.
 
 **Next steps:** a retention policy for scans (the check only needs recent history), or monthly partitions so old scans
 are dropped a partition at a time.
