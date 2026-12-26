@@ -123,7 +123,9 @@ flowchart LR
   of its steps; Cognito: 2 s a call, and a few calls at once. The rest is refused as busy, a sign-in with 429 and
   everything else with 503: a stranger's flood must not look like a fault of the service, whose alarm on 5xx answers
   rolls a deployment back. A database outage gives the cautious verdict in about 6 s, and a scan with the cache down
-  stays under 5 s (the fault runs check both).
+  stays under 5 s (the fault runs check both). Calculated, with everything at its limit: the detector 32 s, if the rules
+  change in the middle and the scan is redone, and a silent database 8 s for each of two reads and the write. That makes
+  56 s, without the wait for a turn: within the load balancer's 60 s, but not within the 25 s that a stop waits.
 - **Slow clients.** Every request has a virtual thread, so a client that sends or reads byte by byte holds a connection and
   some memory, not one of a few threads that everybody shares. A client that falls silent in the middle of a request is
   given up after 15 s, or up to 30 s inside a multipart form. If its body is missing it gets 408, if its headers are, no
@@ -298,7 +300,7 @@ person.
 | `GET /api/history?limit=20` | the latest scans (1 to 100) with who made them: an employee's own ones, for an analyst or an admin the whole organisation's |
 | `GET /api/version` | the app's and the rules' version |
 | `GET /healthz` | exactly `{"status":"ok"}` as soon as the API answers |
-| `GET /readyz` | the same once the first slow calls are over, 503 before that and during the shutdown |
+| `GET /readyz` | the same once the first slow calls are over, 503 before that; an instance that stops takes no new connections |
 | `POST /api/session` | signs in: JSON `name`, `password` and, with a temporary password, `new_password` |
 | `GET /api/session` | who is signed in |
 | `DELETE /api/session` | signs this browser out |
@@ -393,8 +395,8 @@ What a client notices, each pinned by the contract suite (`contract_tests/test_c
   doesn't. A name that comes out empty, or is nothing but spaces and tabs, counts as no file chosen: the `text` field is
   scanned.
 - **Errors** are JSON `{"error": ...}`, 404, 405 and 500 too, with the security headers and a request id. The detector
-  down or stuck gives 503 `{"error": "the analysis service is unavailable"}` within about 11 s; a crash in the rules
-  gives 500 `{"error": "the analysis failed"}`.
+  down or stuck gives 503 `{"error": "the analysis service is unavailable"}` within about 11 s, or 16 s if it falls silent
+  between its two calls; a crash in the rules gives 500 `{"error": "the analysis failed"}`.
 - **Tomcat answers some requests itself**, before the sign-in check and without the API's JSON or headers: 400 for a raw
   character that must be percent-encoded (such as `|` in the query), or a repeated `Host` or `Content-Length`. `TRACE`
   (405) and a repeated `Content-Type` (400) are refused before the sign-in check too, but with the API's JSON and headers.
@@ -706,12 +708,18 @@ only in part. All this was the same in the submitted version.
   replaces the instance. On AWS the web firewall stops an address after about 500 requests in 5 minutes
   (`infra/service/waf.tf`). For one minute each of the two attacks therefore takes 3 to 9 addresses, for as long as the
   attacker likes more than ten; half a minute is enough for three failed checks. That has not been tried on AWS.
-- An instance that has just started can answer 503 for a moment. The load balancer sends it people after two checks 10 s
-  apart. With 72 requests of two people at once 15 s after the port opened, 1 of 12 instances did so, for three reads of
-  the history; after 3 s 6 of 30 did, for scans too (half a processor, 1 GB, three instances at a time on the same two
-  processors). So a release can set off the alarm on failed history reads without a fault. And five 5xx answers within a
-  minute take a running release back (`target_5xx` in `infra/service/services.tf`): a burst after 3 s got eight from one
-  instance, one after 15 s three.
+- An instance that has just started can answer 503 for a moment. The load balancer sends it people after two good answers
+  of `/readyz`, 10 s apart. Before there was a `/readyz`, with 72 requests of two people at once 15 s after the port
+  opened, 1 of 12 instances did so, for three reads of the history; after 3 s 6 of 30 did, for scans too (half a
+  processor, 1 GB, three instances at a time on the same two processors). These people had signed in on the same instance,
+  so it had the public keys already: a real rollout was worse. One such burst sets off no alarm: failed reads of the
+  history ring after three bad minutes of five, and 5xx answers take a running release back after two of three
+  (`infra/service/monitoring.tf`). An alarm that already rings when a release starts makes ECS ignore the alarms for it:
+  an urgent fix goes out without the automatic way back.
+- A burst makes `/healthz` slow for some seconds, whether the detector works or not. With 72 requests at once and a silent
+  detector it took up to 4.7 s in three runs, with a working one up to 7 s, and in an earlier run with a silent one 7.8 s;
+  the container's check waits 3 s and gives up after three failures in a row. In the three runs it never had more than one
+  in a row, and from the 15th second on `/healthz` took 1 s at most.
 - A burst of 202 requests is too much for sign-ins on half a processor, and not only just after the start. Two of the 202
   were sign-ins, and an instance answers 503 when its call to the sign-in service takes longer than 2 s. The first burst
   came 15 s after the port opened; every instance was new and had a limit of half a processor and 1 GB:

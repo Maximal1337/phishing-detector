@@ -25,7 +25,8 @@ import tools.jackson.databind.node.ObjectNode;
  * <ul>
  * <li>A connection within 3 s. An answer within 11 s for /analysis, longer than gunicorn's 10 s kill, so the CPU bound is
  * the process kill and no work is orphaned; within 5 s for /verdict and 2 s for /version. The detector needs milliseconds for
- * these two: the rest is for an API whose own processor is busy (measured with 72 requests at once on half a CPU).</li>
+ * these two: the rest is for an API whose own processor is busy (measured with 72 requests at once on half a CPU). The
+ * 2 s end before the 3 s, so a /version that gets no connection is logged as "timeout", not as "connect".</li>
  * <li>No retries on a timeout or a 5xx: a hostile input would cost double. The pipeline's single redo after a 409 or a
  * 422 is ScanService's.</li>
  * <li>{@code static} and {@code result} stay Jackson nodes and are passed on verbatim: no key renaming, no dropped

@@ -74,6 +74,7 @@ services:
         APP_VERSION: test
     image: phishdet-test-api
     mem_limit: 2g  # as on ECS (infra/service/tasks.tf)
+    memswap_limit: 2g  # no swap, as on Fargate
     stop_grace_period: 30s
     environment:
       DB_HOST: db-java

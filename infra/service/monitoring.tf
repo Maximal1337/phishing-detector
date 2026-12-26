@@ -22,7 +22,7 @@ locals {
   )
 
   # Whatever an alarm doesn't set: at or above the threshold once, and no data is fine. With "bad", that many of the last
-  # "periods" must be bad; without it all of them.
+  # "periods" must be bad; without it all of them. Roughly: when minutes have no data, CloudWatch also looks at a few older ones.
   alarm_defaults = {
     comparison = "GreaterThanOrEqualToThreshold"
     periods    = 1
@@ -73,7 +73,7 @@ locals {
     # Whoever is signed in keeps working for up to 5 minutes, so nothing else shows it at first. Few people sign in within ten
     # minutes, so one failure makes a bad minute.
     sign_in_service_errors = {
-      description = "In three of ten minutes a sign-in failed, and not over a password. Either nobody can sign in: Cognito or its public keys can't be reached, session tracking is off (run first-admin without a name), or the pool asks for something the api doesn't know, such as a second factor. Or the api is overloaded and doesn't finish its calls to Cognito in time."
+      description = "In three of ten minutes a call to Cognito, or for its public keys, failed, and not over a password. Either nobody can sign in: Cognito or its public keys can't be reached, session tracking is off (run first-admin without a name), or the pool asks for something the api doesn't know, such as a second factor. Or the api is overloaded and doesn't finish its calls to Cognito in time."
       namespace   = local.metrics_namespace, metric = "SignInServiceErrors", dimensions = {}
       statistic   = "Sum", period = 60, periods = 10, bad = 3, threshold = 1
     }
@@ -97,8 +97,9 @@ locals {
       statistic   = "Minimum", period = 300, threshold = 1024 * 1024 * 1024
       comparison  = "LessThanThreshold", missing = "breaching" # no data at all means no database
     }
-    # The limit is 110. Each api task opens its 8 connections at start: 24 for three tasks, 48 for six, and twice that during a
-    # rollout, so one at full scale rings this without a fault.
+    # The limit is 110. Each api task opens its 8 connections at start: 24 for three tasks, 48 for six. In a rollout at full
+    # scale old and new ones hold up to 96 for about two minutes (calculated, not tried): two good checks, 30 s for the old
+    # targets to drain and up to 25 s for their stop. Five minutes mean that the rollout hangs.
     db_connections = {
       description = "80 of the database's 110 connections are in use."
       namespace   = "AWS/RDS", metric = "DatabaseConnections", dimensions = local.db_dimensions

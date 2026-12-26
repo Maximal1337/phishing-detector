@@ -47,8 +47,8 @@ BODY = 1024 * 1024 - 1  # the largest form that is read
 FORM = "multipart/form-data; boundary=x"
 START = 15  # the attack's first seconds, reported on their own: opening many connections costs time by itself
 PROBE_EVERY = 0.5
-# Seconds. Two checks ask for /healthz each 10 s and give up after three failures: the load balancer's waits 5 s for an
-# answer (infra/service/alb.tf), the container's own on ECS 3 s (tasks.tf). The stricter one counts here.
+# Seconds. The container's own check on ECS asks for /healthz each 10 s, waits 3 s for an answer and gives up after three
+# failures (infra/service/tasks.tf). The load balancer's is milder: it asks for /readyz and waits 5 s (alb.tf).
 CHECK_EVERY, CHECK_LIMIT = 10, 3
 SIGN_IN_EVERY = 20  # seconds; the test stack's access tokens live for 30
 

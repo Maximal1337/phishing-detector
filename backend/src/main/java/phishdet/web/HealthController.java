@@ -27,8 +27,9 @@ public class HealthController {
     }
 
     /**
-     * May people come? The load balancer asks this: 503 until its own first calls are done (AppConfig.readyWhenWarm), and again
-     * once the instance is told to stop. On the same port and threads as people's requests: if those hang, this does too.
+     * May people come? The load balancer asks this: 503 until its own first calls are done (AppConfig.readyWhenWarm). An
+     * instance that is told to stop takes no new connections at all. On the same port and threads as people's requests: if
+     * those hang, this does too.
      */
     @GetMapping("/readyz")
     public ResponseEntity<Map<String, String>> readyz() {

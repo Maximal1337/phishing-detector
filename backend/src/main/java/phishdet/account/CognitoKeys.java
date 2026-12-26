@@ -33,7 +33,8 @@ import phishdet.log.EventLog;
 /**
  * Checks a token's RS256 signature with the user pool's public keys. The keys come from the one configured URL; what a
  * token's header says about where to find a key is never read. They are fetched at start (TokenVerifier.warmUp), kept for
- * an hour, and in an outage for up to 10 hours (longer than a sign-in lasts), at most two fetches per window.
+ * an hour, and in an outage for up to 10 hours (longer than a sign-in lasts), at most two fetches per window. When the
+ * timer's fetch fails, the old keys count for one more hour, and only a token with an unknown key makes a request fetch.
  */
 public final class CognitoKeys implements AutoCloseable {
 
