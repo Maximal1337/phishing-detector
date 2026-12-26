@@ -17,7 +17,7 @@ import phishdet.history.ScanStore;
  * The scan store without a database, for unit tests: the same rows per organisation and person, the same cap and the
  * same poisoning rule, which PostgreSQL computes in V4__lookalike_flags_only.sql.
  */
-public final class MemoryScanStore implements ScanStore {
+public class MemoryScanStore implements ScanStore {
 
     private static final int FLAG_SCORE = 50; // phishing_detector/checks/history.py
 

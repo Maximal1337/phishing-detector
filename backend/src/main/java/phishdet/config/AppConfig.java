@@ -65,7 +65,7 @@ public class AppConfig {
             boolean database = warmUp("history_warmed_up", 3,
                     () -> store.latest(new Account("", "warm-up", "warm-up", Role.EMPLOYEE), 1));
             if (database) {
-                warmUp("connections_opened", 1, () -> {
+                warmUp("connections_opened", 3, () -> { // those that a failed attempt opened stay in the pool
                     store.openConnections(POOL_SIZE);
                     return null;
                 });
@@ -83,8 +83,9 @@ public class AppConfig {
     /**
      * Spring calls the instance ready (/readyz) when its runners are done. This one fetches Cognito's public keys, 2 s at
      * most, and waits for warmUp. The keys come only now, because CognitoConfig's warm-up, which ends before the port opens,
-     * has to do the first TLS handshake: one within the 2 s would fail on half a CPU. In all not longer than the limit:
-     * scans work without the database, and with the detector or Cognito down no other instance would do better.
+     * has to do the first TLS handshake: one within the 2 s would fail on half a CPU. One attempt only: two fetches in 30 s
+     * are allowed, and the first people may need the second. In all not longer than the limit: scans work without the
+     * database, and with the detector or Cognito down no other instance would do better.
      */
     @Bean
     ApplicationRunner readyWhenWarm(Thread warmUp, Env env, ObjectProvider<TokenVerifier> verifier) {
