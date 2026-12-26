@@ -159,12 +159,38 @@ type Who = { person: Person } | { notice: string } | null;
 export function Visits({ reload = loadAnew }: { reload?: () => void }) {
   const [visit, setVisit] = useState<{ number: number; who: Who }>({ number: 0, who: null });
   const latest = useRef(0);
-  const otherTabs = useRef<BroadcastChannel | null>(null);
+  const notifyTabs = useRef<(() => void) | null>(null);
   useEffect(() => {
-    const channel = new BroadcastChannel("phishdet-visits");
+    const key = "phishdet-visits";
+    let channel: BroadcastChannel;
+    try {
+      channel = new BroadcastChannel(key);
+    } catch {
+      // Older browsers and restricted contexts can lack the channel or refuse its creation.
+      // Only the other tabs receive storage events. Ignore the removal to avoid a second reload.
+      const changed = (event: StorageEvent) => {
+        if (event.key === key && event.newValue === "changed") reload();
+      };
+      window.addEventListener("storage", changed);
+      notifyTabs.current = () => {
+        try {
+          localStorage.setItem(key, "changed");
+          localStorage.removeItem(key);
+        } catch {
+          // Storage may also be blocked. The current tab must still finish signing in or out.
+        }
+      };
+      return () => {
+        notifyTabs.current = null;
+        window.removeEventListener("storage", changed);
+      };
+    }
     channel.onmessage = reload;
-    otherTabs.current = channel;
-    return () => channel.close();
+    notifyTabs.current = () => channel.postMessage("a visit began or ended");
+    return () => {
+      notifyTabs.current = null;
+      channel.close();
+    };
   }, [reload]);
   const { number, who } = visit;
   const become: Become = (next) => {
@@ -173,7 +199,7 @@ export function Visits({ reload = loadAnew }: { reload?: () => void }) {
     }
     latest.current = number + 1;
     setVisit({ number: number + 1, who: next });
-    otherTabs.current?.postMessage("a visit began or ended");
+    notifyTabs.current?.();
   };
   return <Visit key={number} who={who} become={become} />;
 }
