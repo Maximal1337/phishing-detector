@@ -19,6 +19,7 @@ function json(body: unknown, status = 200): Response {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -64,6 +65,20 @@ describe("the scan form", () => {
 });
 
 describe("the client", () => {
+  it.each([200, 401])("keeps the deadline and HTTP status if a %s response stalls after headers", async (status) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>((_, init) => {
+      const response = json({}, status);
+      vi.spyOn(response, "json").mockImplementation(() => new Promise((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      }));
+      return Promise.resolve(response);
+    }));
+    const result = expect(history()).rejects.toMatchObject({ status, message: "The request timed out." });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await result;
+  });
+
   it("posts multipart with a request id and returns the result", async () => {
     const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(json(fixture("scan_phishing_spoofed_bank"))));
     vi.stubGlobal("fetch", fetchMock);

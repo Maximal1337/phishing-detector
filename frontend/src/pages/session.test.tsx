@@ -79,6 +79,7 @@ async function signInAs(name: string, password = "a password") {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -129,6 +130,14 @@ describe("the sign-in form", () => {
     expect(await screen.findByText(/^The latest 100 scans of acme$/)).toBeTruthy();
     expect(of("POST /api/session").map((made) => made.body)).toEqual([
       { name: "anna@acme", password: "wrong" }, { name: "anna@acme", password: "right" }]);
+  });
+
+  it("keeps the submitted credentials together until sign-in finishes", async () => {
+    server({ "GET /api/session": [NOBODY], "POST /api/session": [SILENCE] });
+    open();
+    await signInAs("ben@acme", "temporary");
+    await waitFor(() => expect(screen.getByLabelText("Name").matches(":disabled")).toBe(true));
+    expect(screen.getByLabelText("Password").matches(":disabled")).toBe(true);
   });
 
   it("asks for an own password in place of a temporary one", async () => {
@@ -208,21 +217,32 @@ describe("signing out", () => {
   });
 
   it("gives up after 10 seconds without an answer", async () => {
-    const stop = new AbortController();
-    const limit = vi.spyOn(AbortSignal, "timeout").mockReturnValue(stop.signal);
-    try {
-      server({ "GET /api/session": [person("anna")], "DELETE /api/session": [SILENCE] });
-      open();
-      await screen.findByText("anna@acme");
-      expect(limit).not.toHaveBeenCalled();
-      press("Sign out");
-      await waitFor(() => expect(limit).toHaveBeenCalledExactlyOnceWith(10_000));
-      expect(screen.queryByRole("alert")).toBeNull();
-      act(() => stop.abort());
-      expect((await screen.findByRole("alert")).textContent).toBe(STILL_HERE);
-    } finally {
-      limit.mockRestore();
-    }
+    server({ "GET /api/session": [person("anna")], "DELETE /api/session": [SILENCE] });
+    open();
+    await screen.findByText("anna@acme");
+    vi.useFakeTimers();
+    press("Sign out");
+    await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5); });
+    expect(screen.getByRole("alert").textContent).toBe(STILL_HERE);
+  });
+
+  it("unlocks Scan after a timeout without losing the email or resending it", async () => {
+    const { of } = server({ "GET /api/session": [person("anna")], "POST /api/scan": [SILENCE] });
+    open();
+    const text = await screen.findByLabelText<HTMLTextAreaElement>(/Raw email/);
+    fireEvent.change(text, { target: { value: "a pasted mail" } });
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Scan" });
+    vi.useFakeTimers();
+    fireEvent.click(button);
+    await act(async () => { await vi.advanceTimersByTimeAsync(59_999); });
+    expect(button.disabled).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5); });
+    expect(screen.getByText("The request timed out.")).toBeTruthy();
+    expect(button.disabled).toBe(false);
+    expect(text.value).toBe("a pasted mail");
+    expect(of("POST /api/scan")).toHaveLength(1);
   });
 
   it("is tried, and a pasted mail stays, although the browser says it is offline", async () => {
@@ -499,6 +519,14 @@ describe("the accounts page", () => {
     press("Reset the password of cy@acme");
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("reset it again"));
     expect(said()).toBe("");
+  });
+
+  it("locks the login and role while a new account is being created", async () => {
+    await openAccounts({ "POST /api/users": [SILENCE] });
+    type("Login", "cy");
+    press("Add");
+    await waitFor(() => expect(screen.getByLabelText("Login").matches(":disabled")).toBe(true));
+    expect(screen.getByLabelText("Role").matches(":disabled")).toBe(true);
   });
 
   it("switches every button off while an action runs", async () => {
