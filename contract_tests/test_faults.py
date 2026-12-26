@@ -345,14 +345,15 @@ def test_a_slow_input_is_cut_off_while_other_scans_keep_answering():
             results.append(scan_file((SAMPLES / "legit_receipt.eml").read_bytes()).status)
 
     done = threading.Event()
-    workers = [threading.Thread(target=normal) for _ in range(2)]
-    for w in workers:
-        w.start()
     request_id = new_id()
-    slow = scan_file(_slow_input(), headers={"X-Request-Id": request_id})
-    done.set()
-    for w in workers:
-        w.join()
+    with ThreadPoolExecutor(2) as pool:
+        try:
+            workers = [pool.submit(normal) for _ in range(2)]
+            slow = scan_file(_slow_input(), headers={"X-Request-Id": request_id})
+        finally:
+            done.set()
+        for worker in workers:
+            worker.result()
     print(f"slow input: {slow.status} in {slow.seconds:.1f} s; {len(results)} parallel scans, statuses {sorted(set(results))}")
     assert slow.status == 503 and 9 <= slow.seconds <= 13
     assert results and set(results) == {200}
@@ -413,11 +414,9 @@ def test_scans_in_flight_while_the_api_stops_all_complete():
             finally:
                 connection.close()
 
-    threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    # Propagate unexpected client exceptions to pytest, even if other clients succeeded.
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(worker, range(8)))
     (RESULTS / "graceful.json").write_text(json.dumps({"completed": [r for r, _ in completed], "failed": failed}), encoding="utf-8")
     counts = f"{len(completed)} completed, {len(failed)} failed {_reasons(failed)}, {len(refused)} refused {_reasons(refused)}"
     print(f"graceful stop: {counts} (check_graceful.py compares the failed ones with the API's and the detector's logs)")

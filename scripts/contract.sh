@@ -24,6 +24,8 @@ ROOT="$(pwd -W 2>/dev/null || pwd)"
 COMPOSE=(docker compose -p phishdet-test -f "$ROOT/compose.test.yml")
 
 STEP=start
+GRACEFUL_OUTPUT=
+GRACEFUL_PID=
 say() { STEP=$*; printf '\n== %s\n' "$*"; }
 
 # The unroutable phases' containers come from `compose run --name`, which `down` leaves behind: removed by name.
@@ -46,6 +48,14 @@ container_states() {
 # as written here: its variables' names, not their values). Then the stacks are removed either way.
 finish() {
     local code=$? command=$BASH_COMMAND states
+    if [[ -n $GRACEFUL_PID ]]; then
+        kill "$GRACEFUL_PID" 2>/dev/null || true
+        docker rm -f phishdet-test-graceful >/dev/null 2>&1 || true
+    fi
+    if [[ -n $GRACEFUL_OUTPUT ]]; then
+        tail -n 30 "$GRACEFUL_OUTPUT" || true
+        rm -f "$GRACEFUL_OUTPUT" || true
+    fi
     if (( code != 0 )) && [[ ${CONTRACT_LOGS_ON_FAILURE:-} == 1 ]]; then
         "${COMPOSE[@]}" --profile tools logs --no-color --tail 100 || true
         states=$(container_states) || true
@@ -152,6 +162,38 @@ reset_java_nocache() {  # the API recreated with CACHE_URL empty (compose reads 
     JAVA_CACHE_URL= "${COMPOSE[@]}" up -d --wait api >/dev/null
 }
 
+# Bound both runner startup and shutdown. A stalled Compose client must not block the job until CI kills it.
+graceful_stop() {
+    local deadline=$((SECONDS + 60)) phase=0 stopped=0
+    GRACEFUL_OUTPUT=$(mktemp)
+    "${COMPOSE[@]}" run --rm -T --name phishdet-test-graceful -e FAULT=graceful_stop runner \
+        python -m pytest -q -rs -p no:cacheprovider contract_tests/test_faults.py -s >"$GRACEFUL_OUTPUT" &
+    GRACEFUL_PID=$!
+    while kill -0 "$GRACEFUL_PID" 2>/dev/null; do
+        if (( SECONDS >= deadline )); then
+            echo "Timed out waiting for graceful stop (API stop requested: $stopped)" >&2
+            return 1
+        fi
+        if (( !stopped )) && grep -qx "graceful stop: the first scan is answered" "$GRACEFUL_OUTPUT"; then
+            sleep 2
+            "${COMPOSE[@]}" stop api >/dev/null
+            stopped=1
+            deadline=$((SECONDS + 60))
+        fi
+        sleep 0.2
+    done
+    wait "$GRACEFUL_PID" || phase=$?
+    GRACEFUL_PID=
+    cat "$GRACEFUL_OUTPUT"
+    rm -f "$GRACEFUL_OUTPUT"
+    GRACEFUL_OUTPUT=
+    {
+        "${COMPOSE[@]}" logs --no-color --no-log-prefix api
+        "${COMPOSE[@]}" logs --no-color --no-log-prefix detector
+    } | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_graceful.py
+    (( phase == 0 && stopped == 1 ))
+}
+
 cmd_java() {
     # Nothing here starts docker-compose.yml, so stale ids of the stand-in would only fail for whoever follows the README.
     diff <(grep '^  COGNITO_' docker-compose.yml) <(grep '^  COGNITO_' compose.test.yml)
@@ -249,30 +291,21 @@ cmd_java() {
     same_container detector "$detector"  # one worker was killed, and nothing else: its log alone wouldn't tell
     # The detector's part: gunicorn's WORKER TIMEOUT line, the kill at 10 s, written during this phase.
     SINCE=$since check_events slow_input api detector
+    say "detector health after slow input"
+    "${COMPOSE[@]}" exec -T detector python - <<'PY'
+import json
+from urllib.request import urlopen
+
+with urlopen("http://127.0.0.1:8080/healthz", timeout=3) as response:
+    if response.status != 200 or json.load(response) != {"status": "ok"}:
+        raise SystemExit("Unexpected detector health response after slow input")
+PY
     # The API stops (SIGTERM, graceful) while the phase keeps 8 clients scanning; it starts again afterwards. The
     # detector's log shows which of the requests that failed on the client had reached the API (check_graceful.py).
-    # The stop waits for the phase's first answer, however long the runner takes to start, and 2 s more, so every
+    # The stop waits up to 60 s for the first answer, and 2 s more, so every
     # client is in the middle of a scan. Without an answer nothing is stopped, and check_graceful.py says why it failed.
-    local load output phase=0
-    output=$(mktemp)
-    runner -e FAULT=graceful_stop contract_tests/test_faults.py -s >"$output" &
-    load=$!
-    while kill -0 "$load" 2>/dev/null; do  # while the phase runs; -x because a failure prints the test's source too
-        if grep -qx "graceful stop: the first scan is answered" "$output"; then
-            sleep 2
-            "${COMPOSE[@]}" stop api >/dev/null
-            break
-        fi
-        sleep 0.2
-    done
-    wait "$load" || phase=$?
-    cat "$output"
-    rm -f "$output"
-    {
-        "${COMPOSE[@]}" logs --no-color --no-log-prefix api
-        "${COMPOSE[@]}" logs --no-color --no-log-prefix detector
-    } | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_graceful.py
-    (( phase == 0 ))  # the phase's own result, after its logs have been read
+    say "graceful stop"
+    graceful_stop
     "${COMPOSE[@]}" up -d --wait api >/dev/null
 
     say "slow clients: 40 connections for 20 s next to a normal person (contract_tests/slow_clients.py has the longer runs)"
