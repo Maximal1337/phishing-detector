@@ -1,5 +1,6 @@
 package phishdet.account;
 
+import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
@@ -13,6 +14,7 @@ import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.KeySourceException;
 import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.source.JWKSetBasedJWKSource;
 import com.nimbusds.jose.jwk.source.JWKSetCacheRefreshEvaluator;
 import com.nimbusds.jose.jwk.source.JWKSetRetrievalException;
 import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
@@ -33,7 +35,7 @@ import phishdet.log.EventLog;
  * token's header says about where to find a key is never read. They are fetched at start (TokenVerifier.warmUp), kept for
  * an hour, and in an outage for up to 10 hours (longer than a sign-in lasts), at most two fetches per window.
  */
-public final class CognitoKeys {
+public final class CognitoKeys implements AutoCloseable {
 
     private static final int CONNECT_MS = 1_000;
     private static final int READ_MS = 1_000;
@@ -45,6 +47,7 @@ public final class CognitoKeys {
 
     private final DefaultJWTProcessor<SecurityContext> processor = new DefaultJWTProcessor<>();
     private final KeySet keySet;
+    private final JWKSetBasedJWKSource<SecurityContext> keys;
 
     public CognitoKeys(String url) {
         this(url, Duration.ofHours(1), Duration.ofSeconds(30), Duration.ofSeconds(30));
@@ -54,9 +57,9 @@ public final class CognitoKeys {
     CognitoKeys(String url, Duration cacheLife, Duration refreshAhead, Duration window) {
         try {
             keySet = new KeySet(URI.create(url).toURL());
-            var keys = JWKSourceBuilder.create(keySet)
+            keys = (JWKSetBasedJWKSource<SecurityContext>) JWKSourceBuilder.create(keySet)
                     .cache(cacheLife.toMillis(), WAIT_MS)
-                    .refreshAheadCache(refreshAhead.toMillis(), false) // on a request shortly before the end, not on a timer
+                    .refreshAheadCache(refreshAhead.toMillis(), true) // by a timer, so that nobody waits for it after a quiet hour
                     .rateLimited(window.toMillis())
                     .outageTolerant(true) // the last good keys, for ten cache lives
                     .build();
@@ -65,6 +68,12 @@ public final class CognitoKeys {
             throw new IllegalArgumentException("COGNITO_JWKS_URL is not a URL", malformed);
         }
         processor.setJWTClaimsSetVerifier((claims, context) -> { }); // TokenVerifier checks every claim
+    }
+
+    /** Stops the timer. Spring calls it when the API stops. */
+    @Override
+    public void close() throws IOException {
+        keys.close();
     }
 
     /** The claims of a token that one of the pool's keys signed; empty for any other text. */

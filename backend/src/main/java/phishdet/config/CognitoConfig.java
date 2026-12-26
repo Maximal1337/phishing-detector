@@ -128,9 +128,13 @@ public class CognitoConfig {
     }
 
     @Bean
-    TokenVerifier tokenVerifier(Env env) {
-        return new TokenVerifier(new CognitoKeys(env.get("COGNITO_JWKS_URL", "")), env.get("COGNITO_ISSUER", ""),
-                env.get("COGNITO_CLIENT_ID", ""),
+    CognitoKeys cognitoKeys(Env env) {
+        return new CognitoKeys(env.get("COGNITO_JWKS_URL", ""));
+    }
+
+    @Bean
+    TokenVerifier tokenVerifier(CognitoKeys keys, Env env) {
+        return new TokenVerifier(keys, env.get("COGNITO_ISSUER", ""), env.get("COGNITO_CLIENT_ID", ""),
                 Duration.ofSeconds(Integer.parseInt(env.get("ACCESS_TOKEN_MAX_AGE", "300"))), Clock.systemUTC());
     }
 

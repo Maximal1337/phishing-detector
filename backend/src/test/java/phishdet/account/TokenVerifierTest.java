@@ -250,6 +250,17 @@ class TokenVerifierTest {
         }
     }
 
+    /** The timer fetches them 1 s after the first time: the cache's 4 s less the 1 s ahead and the 2 s that a request waits. */
+    @Test
+    void theKeysAreFetchedAgainThoughNobodyAsks() throws Exception {
+        try (var mint = new TokenMint(); var keys = new CognitoKeys(mint.url(), Duration.ofSeconds(4), Duration.ofSeconds(1),
+                Duration.ofSeconds(1))) {
+            verifier(keys, NOW, MAX_AGE).warmUp();
+            Thread.sleep(3_900);
+            assertThat(mint.fetches).hasValueGreaterThan(1);
+        }
+    }
+
     /** Cognito has a new key, and just then the key set can't be fetched: only the old keys are at hand. */
     @Test
     void aNewKeyIsNotTakenForAForgeryWhileTheKeySetIsDown() throws Exception {
