@@ -28,9 +28,11 @@ GRACEFUL_OUTPUT=
 GRACEFUL_PID=
 say() { STEP=$*; printf '\n== %s\n' "$*"; }
 
-# The unroutable phases' containers come from `compose run --name`, which `down` leaves behind: removed by name.
+# The containers of the unroutable phases and of the graceful stop come from `compose run --name`, which `down` leaves
+# behind: removed by name.
 down() {
-    docker rm -f phishdet-test-api-unroutable phishdet-test-migrate-unroutable phishdet-test-api-no-idp >/dev/null 2>&1 || true
+    docker rm -f phishdet-test-api-unroutable phishdet-test-migrate-unroutable phishdet-test-api-no-idp \
+        phishdet-test-graceful >/dev/null 2>&1 || true
     "${COMPOSE[@]}" --profile tools down -v --timeout 10 >/dev/null 2>&1 || true
 }
 
@@ -162,17 +164,22 @@ reset_java_nocache() {  # the API recreated with CACHE_URL empty (compose reads 
     JAVA_CACHE_URL= "${COMPOSE[@]}" up -d --wait api >/dev/null
 }
 
-# Bound both runner startup and shutdown. A stalled Compose client must not block the job until CI kills it.
+# The phase has 90 s until its first answer, the start of its container included, and 60 s after the API's stop: a stalled
+# Compose client must not block the job until CI kills it. `compose stop` itself has no limit here: the time is looked at
+# only before and after it. When it is up, the phase ends as failed, but its output and check_graceful.py still say why.
 graceful_stop() {
-    local deadline=$((SECONDS + 60)) phase=0 stopped=0
+    local deadline=$((SECONDS + 90)) phase=0 stopped=0 late=0
     GRACEFUL_OUTPUT=$(mktemp)
     "${COMPOSE[@]}" run --rm -T --name phishdet-test-graceful -e FAULT=graceful_stop runner \
         python -m pytest -q -rs -p no:cacheprovider contract_tests/test_faults.py -s >"$GRACEFUL_OUTPUT" &
     GRACEFUL_PID=$!
     while kill -0 "$GRACEFUL_PID" 2>/dev/null; do
         if (( SECONDS >= deadline )); then
-            echo "Timed out waiting for graceful stop (API stop requested: $stopped)" >&2
-            return 1
+            late=1
+            echo "::error title=graceful stop::the time is up; the API's stop was $( ((stopped)) || echo "not ")requested"
+            kill "$GRACEFUL_PID" 2>/dev/null || true
+            docker rm -f phishdet-test-graceful >/dev/null 2>&1 || true
+            break
         fi
         if (( !stopped )) && grep -qx "graceful stop: the first scan is answered" "$GRACEFUL_OUTPUT"; then
             sleep 2
@@ -191,7 +198,7 @@ graceful_stop() {
         "${COMPOSE[@]}" logs --no-color --no-log-prefix api
         "${COMPOSE[@]}" logs --no-color --no-log-prefix detector
     } | "${COMPOSE[@]}" run --rm -T runner python contract_tests/check_graceful.py
-    (( phase == 0 && stopped == 1 ))
+    (( phase == 0 && stopped == 1 && late == 0 ))
 }
 
 cmd_java() {
@@ -302,7 +309,7 @@ with urlopen("http://127.0.0.1:8080/healthz", timeout=3) as response:
 PY
     # The API stops (SIGTERM, graceful) while the phase keeps 8 clients scanning; it starts again afterwards. The
     # detector's log shows which of the requests that failed on the client had reached the API (check_graceful.py).
-    # The stop waits up to 60 s for the first answer, and 2 s more, so every
+    # The stop waits up to 90 s for the first answer, and 2 s more, so every
     # client is in the middle of a scan. Without an answer nothing is stopped, and check_graceful.py says why it failed.
     say "graceful stop"
     graceful_stop
