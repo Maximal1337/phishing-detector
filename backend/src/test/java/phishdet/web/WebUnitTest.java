@@ -9,6 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
 
 import org.apache.catalina.connector.ClientAbortException;
 import org.junit.jupiter.api.Test;
@@ -88,6 +90,20 @@ class WebUnitTest {
                 .isEqualTo("2026-12-18T10:01:02+00:00");
         assertThat(ScanController.isoformat(OffsetDateTime.of(2026, 12, 18, 12, 1, 2, 5_000, ZoneOffset.ofHours(2))))
                 .isEqualTo("2026-12-18T10:01:02.000005+00:00");
+    }
+
+    @Test
+    void newRequestIdsDifferAlsoBetweenThreads() throws Exception {
+        var ids = ConcurrentHashMap.<String>newKeySet();
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor()) { // each request has a thread of its own
+            for (int i = 0; i < 10_000; i++) {
+                threads.submit(() -> {
+                    ids.add(RequestContextFilter.requestId(null));
+                    ids.add(RequestContextFilter.requestId("bad id!"));
+                });
+            }
+        }
+        assertThat(ids).hasSize(20_000).allMatch(id -> id.matches("[0-9a-f]{32}"));
     }
 
     @Test

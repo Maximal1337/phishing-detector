@@ -2,10 +2,11 @@ package phishdet.web;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
 
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -23,7 +24,7 @@ import phishdet.log.EventLog;
  * <li>sets the four security headers and X-Request-Id before anything else runs, so
  * 401, 403, 404, 405, 413 and 5xx carry them too;</li>
  * <li>keeps a caller's X-Request-Id only if it matches {@code ^[A-Za-z0-9._-]{1,64}$}, and otherwise makes a new
- * 32-hex id like uuid4().hex;</li>
+ * random one of 32 hex digits;</li>
  * <li>refuses a request with more than one Content-Type header with 400, before auth;</li>
  * <li>times the request and writes its "request" log line; a 200 on /healthz or /readyz isn't logged;</li>
  * <li>turns an exception nothing else handled into a JSON 500 and an {@code unhandled_error} line, unless the client is
@@ -44,11 +45,11 @@ public final class RequestContextFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
+        long started = System.nanoTime();
         var requestId = requestId(request.getHeader("X-Request-Id"));
         request.setAttribute(Requests.REQUEST_ID, requestId);
         setHeaders(response, requestId);
         var path = Requests.path(request);
-        long started = System.nanoTime();
         try {
             if (repeated(request, "Content-Type")) { // 400 before auth, as gunicorn answers before Flask runs
                 Requests.writeError(response, HttpServletResponse.SC_BAD_REQUEST, "bad request");
@@ -107,8 +108,16 @@ public final class RequestContextFilter extends OncePerRequestFilter {
         response.setHeader("X-Request-Id", requestId);
     }
 
+    /**
+     * The id is no secret, it only has to be different each time. UUID.randomUUID() takes the lock of one SecureRandom that
+     * all requests share: next to 500 slow connections, up to 398 threads waited there, the health check too.
+     */
     static String requestId(String given) {
-        return given != null && REQUEST_ID.matcher(given).matches() ? given : UUID.randomUUID().toString().replace("-", "");
+        if (given != null && REQUEST_ID.matcher(given).matches()) {
+            return given;
+        }
+        var random = ThreadLocalRandom.current();
+        return HexFormat.of().toHexDigits(random.nextLong()) + HexFormat.of().toHexDigits(random.nextLong());
     }
 
     private static Throwable rootCause(Throwable error) {
