@@ -39,7 +39,7 @@ services:
     build: *commit
     image: phishdet-load-detector
     pull_policy: never
-    cpus: 2
+    cpus: 2.75
   cognito:
     <<: *ours
     build: *commit
@@ -47,24 +47,24 @@ services:
     pull_policy: never
     mem_limit: 2g  # it forgets no token: about 2.6 KB for each renewal, a night long
     memswap_limit: 2g
-    cpus: 0.75
+    cpus: 1
     healthcheck: *check
   db-java:
     <<: *store
     user: postgres
     tmpfs: !override ["/var/lib/postgresql:uid=999,gid=999", "/var/run/postgresql:uid=999,gid=999"]
-    cpus: 1
+    cpus: 0.5
   cache-java:
     <<: *store
     user: valkey
     tmpfs: !override ["/data:uid=999,gid=999"]
-    cpus: 0.5
+    cpus: 0.25
   runner:  # stays up, so that its processor time can be read; load.sh starts load_test.py in it
     <<: *ours
     build: *commit
     image: phishdet-load-runner
     pull_policy: never
-    cpus: 0.75
+    cpus: 0.5
     profiles: !reset []
     init: true
     command: ["sleep", "infinity"]

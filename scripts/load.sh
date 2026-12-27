@@ -142,26 +142,26 @@ keep() { timeout 30 docker logs $P-api-1 2>/dev/null | gzip >"$DIR/$1.$(date +%H
 
 # --- one step ---
 
-counters() {  # the machine's times, the whole stack's microseconds, then each container's, its periods and those at its limit
+counters() {  # the machine's times, the stack's microseconds, then each container's, its periods, those at its limit, its limit
     local name
     head -n 1 /proc/stat; echo "own $(own)"
     for name in "${!GROUP[@]}"; do
         [[ -r ${GROUP[$name]}/cpu.stat ]] || continue  # a container that died has no group any more
-        awk -v name="$name" '{v[$1] = $2} END {print name, v["usage_usec"], v["nr_periods"], v["nr_throttled"]}' \
-            "${GROUP[$name]}/cpu.stat" 2>/dev/null || true
+        awk -v name="$name" 'FILENAME ~ /max$/ {limit = $1 / $2; next} {v[$1] = $2}
+            END {print name, v["usage_usec"], v["nr_periods"], v["nr_throttled"], limit}' \
+            "${GROUP[$name]}"/cpu.{max,stat} 2>/dev/null || true
     done
 }
 
 # From the counters before and after: a piece of JSON, then the API's processors and what makes the step not valid.
 measured() {
-    awk -v cpus="$(nproc)" 'BEGIN {most["detector"] = 2; most["db-java"] = 1; most["cognito"] = most["cache-java"] = most["runner"] = 0.5}
-        $1 == "cpu" {all = -all0; for (i = 2; i <= 9; i++) all += $i; idle = $5 + $6 - idle0; all0 = all; idle0 = idle; next}
+    awk -v cpus="$(nproc)" '$1 == "cpu" {all = -all0; for (i = 2; i <= 9; i++) all += $i; idle = $5 + $6 - idle0; all0 = all; idle0 = idle; next}
         !($1 in used) {used[$1] = $2; periods[$1] = $3; held[$1] = $4; next}
         {use = ($2 - used[$1]) / 1e4 / (all / cpus)}
         $1 == "own" {others = (all - idle) / (all / cpus) - use; if (others > 0.5) bad = bad " others"; next}
         {share = $3 > periods[$1] ? ($4 - held[$1]) / ($3 - periods[$1]) : 0
             cpu = cpu comma sprintf("\"%s\": %.3f", $1, use); at_limit = at_limit comma sprintf("\"%s\": %.3f", $1, share); comma = ", "
-            if ($1 == "api") api = use; else {if (use >= most[$1]) bad = bad " " $1; if (share > 0.05) bad = bad " " $1 "-at-its-limit"}}
+            if ($1 == "api") api = use; else {if (use >= 0.8 * $5) bad = bad " " $1; if (share > 0.05) bad = bad " " $1 "-at-its-limit"}}
         END {printf "\"others\": %.2f, \"cpu\": {%s}, \"at_limit\": {%s}\n%.3f%s\n", others, cpu, at_limit, api, bad}'
 }
 
