@@ -833,7 +833,7 @@ class SessionHttpTest {
                 for (int i = 0; i < 20; i++) {
                     answers.add(threads.submit(() -> get("/api/version", cookie)));
                 }
-                while (answers.stream().filter(Future::isDone).count() < 4) {
+                while (answers.stream().filter(Future::isDone).count() < 4 || cognito.calls.size() < 16) {
                     Thread.sleep(10);
                 }
                 for (var answer : answers.stream().filter(Future::isDone).toList()) {

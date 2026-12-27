@@ -15,6 +15,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import load_test  # noqa: E402
 
+from phishing_detector.parser import parse  # noqa: E402
+
 PEOPLE = [{"first": {"access": "a"}, "now": {"access": "b"}}] * 3
 
 
@@ -96,6 +98,14 @@ def test_the_plan_depends_on_the_seed_and_the_rate_only():
     assert first == load_test.plan(20, 100, "1", 15, 100, 0.52) != load_test.plan(20, 100, "2", 15, 100, 0.52)
     share = [sum(kind == name for _, kind, *_ in first) / len(first) for name in ("scan", "history", "page")]
     assert share == pytest.approx([8 / 11, 2 / 11, 1 / 11], abs=0.04) and len(first) == pytest.approx(2000, rel=0.1)
+
+
+@pytest.mark.parametrize("sample", sorted(load_test.SAMPLES.iterdir()), ids=lambda path: path.name)
+def test_the_detector_reads_each_mail_as_a_mail_and_not_as_pasted_text(sample):
+    head, tail, _ = load_test.mail(sample.read_bytes(), 15_000, random.Random(1))
+    mail = (head + b"0" * 32 + tail).split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n--", 1)[0]  # without the form around it
+    parsed = parse(mail)
+    assert parsed.input_type == "email" and len(parsed.attachments) == 1
 
 
 @pytest.mark.parametrize("size", load_test.SIZES)

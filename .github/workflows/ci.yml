@@ -37,9 +37,9 @@ jobs:
       - name: Tests
         run: |
           code=0
-          .venv/bin/python -m pytest -q -rfs >pytest.out 2>&1 || code=$?
+          .venv/bin/python -m pytest -q -rfEs >pytest.out 2>&1 || code=$?
           cat pytest.out
-          grep -E '^(FAILED|ERROR|E  )' pytest.out | head -n 9 | sed 's/^/::error title=tests::/' || true
+          { grep -E '^(FAILED|ERROR)' pytest.out; grep '^E  ' pytest.out; } | head -n 9 | sed 's/^/::error title=tests::/' || true
           exit "$code"
 
   images:

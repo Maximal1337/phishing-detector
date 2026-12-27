@@ -120,7 +120,7 @@ flowchart LR
   database.
 - **Bounded waits.** PostgreSQL: a connection within 3 s, statements 3 s, the socket 5 s; the detector: a connection
   within 3 s, the analysis 11 s, the verdict 5 s; Valkey: 1 s, and after one failure a scan skips the cache for the rest
-  of its steps; Cognito: 2 s a call, and a few calls at once. The rest is refused as busy, a sign-in with 429 and
+  of its steps; Cognito: 2 s a call, and calls for 20 requests at once. The rest is refused as busy, a sign-in with 429 and
   everything else with 503: a stranger's flood must not look like a fault of the service, whose alarm on 5xx answers
   rolls a deployment back. A database outage gives the cautious verdict in about 6 s, and a scan with the cache down
   stays under 5 s (the fault runs check both). Calculated, with everything at its limit: the detector 32 s, if the rules

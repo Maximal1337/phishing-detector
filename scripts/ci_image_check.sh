@@ -27,7 +27,10 @@ trap 'rm -f "$log"' EXIT
 if ! docker build --progress=plain --platform linux/amd64 --provenance=false --sbom=false --build-arg APP_VERSION=ci -f "$dockerfile" \
         -t "$image" . 2>&1 | tee "$log"; then
     tests=$(grep -E ' FAILED$| FAIL ' "$log" | head -n 5 | tr '\n' ';') || true
-    fail "the image doesn't build: ${tests:-see the log}"
+    # What went wrong, then the step; the query of an address may hold a key.
+    why=$(grep -E 'ERROR|failed to|Could not|npm error' "$log" | sed -E 's#://[^/@ ]*@#://#g; s#\?[^ "]*##g' | cut -c1-300) || true
+    why="$(grep -v 'did not complete' <<<"$why" | tail -n 1) $(grep 'did not complete' <<<"$why" | tail -n 1)" || true
+    fail "the image doesn't build: $tests ${why:0:300}"
 fi
 rm -f "$log"
 trap - EXIT

@@ -1,4 +1,4 @@
-# The test stack (project phishdet-test), driven only by scripts/contract.sh:
+# The test stack (project phishdet-test), driven by scripts/contract.sh; scripts/load.sh has a stack of its own from it:
 #   api, migrate  the Spring Boot API and its one-shot Flyway job (backend/Dockerfile), with their own PostgreSQL and Valkey
 #   api-b         a second instance of the API, as behind a load balancer: only for the sign-in tests
 #   detector      the Python detector as an internal service (detector_service/Dockerfile)

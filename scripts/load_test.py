@@ -10,8 +10,9 @@ The moments (Poisson), the kinds of action, the mails' sizes and the people are 
 200 threads send at these moments, whether or not earlier answers have come, and every time counts from the planned
 moment: an API that stands still makes all the requests of that time slow, not only one. When all the threads wait for the
 API, that wait counts too. "sent_in_50ms" is about the generator alone: whether it handed its actions out in time. Each
-mail is new, so no answer comes from the cache. RENEW of the actions carry the person's first access cookie, older than 5 minutes, and make the API
-renew the sign-in: with 11 actions an hour at random moments so many come more than 5 minutes after the last renewal.
+mail is new, so no answer comes from the cache. RENEW of the actions carry the person's first access cookie, older than
+5 minutes, and make the API renew the sign-in: with 11 actions an hour at random moments so many come more than 5 minutes
+after the last renewal.
 
 A step has passed (exit 0, else 1) when 95 % of the scans were answered whole within 1 s and at most 0.5 % of the actions
 failed. Failed is every status but 200, a history that is "unavailable", and no whole answer within 10 s.
@@ -54,11 +55,14 @@ NEVER = float("-inf")
 
 def mail(sample: bytes, size: int, rng: random.Random) -> tuple[bytes, bytes, str]:
     """A sample's sender, subject and text, with an HTML part and an attachment of random bytes up to the size: the form
-    before and after the place of a random header, and its content type."""
+    before and after the place of a random header, and its content type. A sample that is only a text gets a sender: without
+    one the detector takes the whole mail, the attachment too, for pasted text and reads all of it."""
     old, new = email.message_from_bytes(sample, policy=SMTP), EmailMessage(policy=SMTP)
     for name in ("Authentication-Results", "From", "Reply-To", "To", "Subject", "Date"):
         if old[name]:
             new[name] = old[name]
+    if not old["From"]:
+        new["From"] = "someone@example.org"
     part = old.get_body(("plain", "html"))
     text = part.get_content() if part else sample.decode()
     new.set_content(text)
@@ -128,7 +132,8 @@ def step(url, people: list[dict], rate: float, seconds: float, skip: float, seed
             local.used = NEVER
             error = str(problem) if type(problem) is ValueError else type(problem).__name__
         took = time.monotonic() - clock - at
-        done.append((at, f"scan of {size}" if kind == "scan" else kind, took, late, error or ("no answer in time" if took >= GIVE_UP else None)))
+        error = error or ("no answer in time" if took >= GIVE_UP else None)
+        done.append((at, f"scan of {size}" if kind == "scan" else kind, took, late, error))
 
     with ThreadPoolExecutor(THREADS) as pool:
         for action in actions:

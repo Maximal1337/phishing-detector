@@ -5,6 +5,8 @@ x-ours: &ours
   cgroup_parent: phishdetload.slice
   mem_limit: 1g
   memswap_limit: 1g  # no swap
+x-build: &commit  # which commit an image was built from; it doesn't disturb the build's cache
+  labels: {phishdet.commit: "${COMMIT:-unknown}"}
 x-check: &check
   interval: 30s  # not each 2 s: a check costs processor time too
   start_period: 60s
@@ -20,6 +22,7 @@ x-store: &store
 services:
   api:
     cgroup_parent: phishdetload.slice
+    build: *commit
     image: phishdet-load-api
     pull_policy: never
     cpus: ${API_CPUS:-0.5}  # the size under test; its 2 GB without swap are in compose.test.yml
@@ -33,11 +36,13 @@ services:
   first-admin: *job
   detector:
     <<: *ours  # 1 GB, as in infra/service/tasks.tf
+    build: *commit
     image: phishdet-load-detector
     pull_policy: never
     cpus: 2
   cognito:
     <<: *ours
+    build: *commit
     image: phishdet-load-cognito
     pull_policy: never
     cpus: 0.75
@@ -54,6 +59,7 @@ services:
     cpus: 0.5
   runner:  # stays up, so that its processor time can be read; load.sh starts load_test.py in it
     <<: *ours
+    build: *commit
     image: phishdet-load-runner
     pull_policy: never
     cpus: 0.75

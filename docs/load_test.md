@@ -29,9 +29,11 @@ A **step** is 150 s at one rate; the first 30 s don't count. It has **passed** w
 
 A step is **valid**, which is decided before anybody looks at its times, when the generator handed at least 99 % of the
 actions out within 50 ms of their moment (waiting for a free thread afterwards is part of the answer's time, not of this);
-other programs on the machine took at most 0.5 processors; the detector took less than 2 processors, the database less than 1,
-the stand-in for Cognito, the cache and the generator less than 0.5 each; and none of these helpers was held back by its
-limit in more than 1 % of the periods. A step that isn't valid is repeated once. If it isn't valid again, the run is void, and
+other programs on the machine took at most 0.5 processors over the step, and never more than a whole one for a minute; the
+detector took less than 2 processors, the database less than 1, the stand-in for Cognito, the cache and the generator less than
+0.5 each; and none of these helpers was held back by its limit in more than 5 % of its periods of 0.1 s. Only periods in which
+the container did something count, and a quiet helper has few: one of them can be more than 1 %, and it delays an answer by
+less than 0.1 s. A step that isn't valid is repeated once. If it isn't valid again, the run is void, and
 is repeated once at the end of the night. What is void then waits for one more night, with the same rule.
 
 **Rates**, in actions a second; four rows are a factor of 1.7:
@@ -42,18 +44,22 @@ goes up the rates. A step that failed is repeated once; the second failure ends 
 that passed. If the first rate fails twice, the run goes down until one passes. On the failed step the API must have used at
 least 80 % of its processor limit; otherwise something else was the limit, and the whole test stops.
 
-**The order.** One pilot for each size (3 minutes of warm-up, then a minute at every second rate until the first failure) only
-sets the first rate of the runs: two rows below the last one that passed. If the stand-in for Cognito takes more than half a
-processor there, 26 % of the actions renew the sign-in in all later runs, and the results say so. Then six runs: ½, 1, 1, ½, ½, 1
-processors, three pairs, each pair with its own seed. At last half an hour with half a processor at 60 % of the median of its
-three maxima.
+**The order.** First a rehearsal with half a processor: 4 actions a second must pass and 96.6 must not, otherwise nothing else
+begins. One pilot for each size (3 minutes of warm-up, then a minute at every second rate until the first failure) only sets
+the first rate of the runs: two rows below the last one that passed. If the stand-in for Cognito takes more than half a
+processor there or is held back by its limit, 26 % of the actions renew the sign-in in all later runs, and the results say so.
+Then six runs: ½, 1, 1, ½, ½, 1 processors, three pairs, each pair with its own seed. At last half an hour with half a
+processor at 60 % of the median of its three maxima.
 
 **Half against one.** In each pair, how many rows further did the whole processor get? The median decides: 5 or more: it
 carries at least 1.7 times as much. 3 or fewer: less than that. Exactly 4: not clear, somewhere between 1.49 and 1.94 times. It
 is also not clear when the pairs differ by more than 2 rows, or when fewer than three pairs are valid. No pairs are added.
+A run that passes the last rate has a maximum of "at least 96.6", and its pair a difference of "at least N rows": 5 or more is
+an answer, fewer is not clear.
 
-A bias known beforehand: the hard processor limit of the local containers holds a small copy back more often than Fargate
-does, so the factor measured here is rather too high.
+Biases known beforehand: the hard processor limit of the local containers holds a small copy back more often than Fargate
+does, so the factor measured here is rather too high. The API talks to the database and to the stand-in for Cognito without
+TLS here, which saves it work, so the number of people is rather too high as well.
 
 ## Results
 
