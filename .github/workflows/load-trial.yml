@@ -12,32 +12,20 @@ permissions:
 jobs:
   trial:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: mkdir -p out
-      - name: A whole processor at three high rates, half a one at the last rate
+      - name: How long until the API is warm
         env:
           CORES: 2-3
           MIN_IDLE: "0" # four processors: the build and the stack may use them all
         run: |
-          code=0; bash .github/load-trial/third.sh >/dev/null 2>out/third.err || code=$?
-          { echo "exit $code"; grep -hE '^20' out/third/load.log | sed -E 's/: (passed|failed|invalid).*/: done/'; python3 .github/load-trial/valid.py out/third/steps.jsonl
-            grep '"for": "rehearsal"' out/third/steps.jsonl | grep -o '"passed": [a-z]*' | sed 's/^/half a processor at 279.2: /'
-            tail -n 3 out/third.err
-            echo "commit $(git rev-parse HEAD), left: $(docker ps -aq --filter label=com.docker.compose.project=phishdet-load | wc -l) containers"; } > out/third.txt 2>&1
-          python3 .github/load-trial/notices.py third out/third.txt
-      - name: The stand-in for Cognito is killed in the middle of a step
-        if: always()
-        env:
-          CORES: 2-3
-          MIN_IDLE: "0"
-        run: |
-          bash .github/load-trial/dead.sh > out/dead.txt 2>&1 || true
-          tail -n 6 out/dead.out >> out/dead.txt
-          python3 .github/load-trial/notices.py dead out/dead.txt
+          code=0; bash .github/load-trial/warm.sh >/dev/null 2>out/warm.err || code=$?
+          { echo "exit $code"; python3 .github/load-trial/curve.py out/warm/warm.txt; python3 .github/load-trial/valid.py out/warm/steps.jsonl; tail -n 3 out/warm.err; } > out/warm.txt 2>&1
+          python3 .github/load-trial/notices.py warm out/warm.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
