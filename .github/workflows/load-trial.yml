@@ -17,18 +17,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: One step at 4 actions a second
+      - run: mkdir -p out
+      - name: A whole processor at three high rates, half a one at the last rate
         env:
           CORES: 2-3
-          MIN_IDLE: "0" # four processors: the build may use them all
-          WARM: "720"
-          SEED: trial-3
+          MIN_IDLE: "0" # four processors: the build and the stack may use them all
         run: |
-          code=0; bash scripts/load.sh run out/four 0.5 4.0 >/dev/null || code=$?
-          { echo "exit $code"; grep -hE '^20' out/four/load.log | sed -E 's/: (passed|failed|invalid).*/: done/'; python3 .github/load-trial/valid.py out/four/steps.jsonl
-            echo "commit $(git rev-parse HEAD)"
-            for i in api detector cognito runner; do docker image inspect -f "$i {{index .Config.Labels \"phishdet.commit\"}}" phishdet-load-$i; done; } > out/four.txt 2>&1
-          python3 .github/load-trial/notices.py four out/four.txt
+          code=0; bash .github/load-trial/third.sh >/dev/null 2>out/third.err || code=$?
+          { echo "exit $code"; grep -hE '^20' out/third/load.log | sed -E 's/: (passed|failed|invalid).*/: done/'; python3 .github/load-trial/valid.py out/third/steps.jsonl
+            grep '"for": "rehearsal"' out/third/steps.jsonl | grep -o '"passed": [a-z]*' | sed 's/^/half a processor at 279.2: /'
+            tail -n 3 out/third.err
+            echo "commit $(git rev-parse HEAD), left: $(docker ps -aq --filter label=com.docker.compose.project=phishdet-load | wc -l) containers"; } > out/third.txt 2>&1
+          python3 .github/load-trial/notices.py third out/third.txt
       - name: The stand-in for Cognito is killed in the middle of a step
         if: always()
         env:
