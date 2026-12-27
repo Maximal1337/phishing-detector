@@ -12,35 +12,32 @@ permissions:
 jobs:
   trial:
     runs-on: ubuntu-latest
-    timeout-minutes: 85
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Half a processor, then a whole one
+      - name: One step at 4 actions a second
         env:
           CORES: 2-3
-          MIN_IDLE: "0" # four processors: the stack may use them all
-          SEED: trial-2
+          MIN_IDLE: "0" # four processors: the build may use them all
+          WARM: "720"
+          SEED: trial-3
         run: |
-          code=0
-          bash scripts/load.sh run out/half 0.5 22.4 33.4 43.6 >/dev/null || code=$?
-          bash scripts/load.sh run out/whole 1.0 64.9 84.6 >/dev/null || code=$?
-          echo "exit $code" > out/lines.txt
-          echo "left: $(docker ps -aq | wc -l) containers, $(docker volume ls -q | grep -c phishdet-load) volumes, $(docker network ls --format '{{.Name}}' | grep -c phishdet-load) networks" >> out/lines.txt
-          exit "$code"
-      - name: Its lines on the page, without any times
+          code=0; bash scripts/load.sh run out/four 0.5 4.0 >/dev/null || code=$?
+          { echo "exit $code"; grep -hE '^20' out/four/load.log | sed -E 's/: (passed|failed|invalid).*/: done/'; python3 .github/load-trial/valid.py out/four/steps.jsonl
+            echo "commit $(git rev-parse HEAD)"
+            for i in api detector cognito runner; do docker image inspect -f "$i {{index .Config.Labels \"phishdet.commit\"}}" phishdet-load-$i; done; } > out/four.txt 2>&1
+          python3 .github/load-trial/notices.py four out/four.txt
+      - name: The stand-in for Cognito is killed in the middle of a step
         if: always()
+        env:
+          CORES: 2-3
+          MIN_IDLE: "0"
         run: |
-          grep -hE 'exit [0-9]|rror' out/*/load.log | tail -n 5 >> out/lines.txt || true
-          python3 .github/load-trial/valid.py out/*/steps.jsonl >> out/lines.txt
-          python3 .github/load-trial/notices.py valid out/lines.txt
-      - name: The leading process is killed
-        if: always()
-        run: |
-          bash .github/load-trial/killed.sh > out/killed.txt 2>&1 || true
-          tail -n 5 out/killed.out >> out/killed.txt
-          python3 .github/load-trial/notices.py killed out/killed.txt
+          bash .github/load-trial/dead.sh > out/dead.txt 2>&1 || true
+          tail -n 6 out/dead.out >> out/dead.txt
+          python3 .github/load-trial/notices.py dead out/dead.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
