@@ -51,12 +51,14 @@ export function SignInPage({ notice, become }: { notice: string; become: Become 
               <p className="text-sm text-slate-700">{`This password of ${name.trim()} works only once.`}</p>
               <HiddenName name={name.trim()} />
               <NewPasswordFields label="Choose your own password" chosen={chosen} again={again} onChosen={setChosen}
-                onAgain={setAgain} autoFocus />
+                onAgain={setAgain} readOnly={mutation.isPending} autoFocus />
             </>
           ) : (
             <>
-              <Field label="Name" autoComplete="username" hint="name@organisation" value={name} onChange={setName} />
-              <Field label="Password" type="password" autoComplete="current-password" value={password} onChange={setPassword} />
+              <Field label="Name" autoComplete="username" hint="name@organisation" value={name} onChange={setName}
+                readOnly={mutation.isPending} />
+              <Field label="Password" type="password" autoComplete="current-password" value={password} onChange={setPassword}
+                readOnly={mutation.isPending} />
             </>
           )}
           {differ ? <Banner>The two passwords are not the same.</Banner> : null}

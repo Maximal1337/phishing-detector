@@ -146,8 +146,9 @@ counters() {  # the machine's times, the whole stack's microseconds, then each c
     local name
     head -n 1 /proc/stat; echo "own $(own)"
     for name in "${!GROUP[@]}"; do
+        [[ -r ${GROUP[$name]}/cpu.stat ]] || continue  # a container that died has no group any more
         awk -v name="$name" '{v[$1] = $2} END {print name, v["usage_usec"], v["nr_periods"], v["nr_throttled"]}' \
-            "${GROUP[$name]}/cpu.stat" 2>/dev/null || true  # a container that died has no group any more
+            "${GROUP[$name]}/cpu.stat" 2>/dev/null || true
     done
 }
 
@@ -165,8 +166,8 @@ measured() {
 }
 
 step() {  # $1 what for, $2 processors, $3 rate, $4 seconds, $5 of them not counted: sets VERDICT, WHY it isn't valid, API
-    local pid begin end piece json passed=passed
-    ((!NOISY)) || hold 3600 3 "it didn't get quiet again" quiet 5
+    local name pid begin end piece json passed=passed
+    ((!NOISY)) || hold 14400 3 "it didn't get quiet again" quiet 5
     NOISY=0 SICK=0 STEP=1
     docker exec $P-runner-1 python scripts/load_test.py http://api:8000 /results/people.json --rate "$3" --seconds "$4" \
         --skip "$5" --seed "$SEED" --renew "$RENEW" >"$DIR/step.json" 2>>"$DIR/load.log" & pid=$!
@@ -174,6 +175,9 @@ step() {  # $1 what for, $2 processors, $3 rate, $4 seconds, $5 of them not coun
     guard sleep $(($4 - $5)); end=$(counters)  # before the last slow answers have come: the processor is as busy as in the step
     watch $pid || passed=failed
     healthy && ((!SICK)) || { SICK=1 passed=failed; }
+    for name in db-java cache-java cognito detector runner; do  # without them the API fails, but not at its own limit
+        [[ $end == *$'\n'"$name "[0-9]* ]] || leave 7 "$name died"
+    done
     STEP=
     { read -r piece; read -r API WHY; } < <(printf '%s\n' "$begin" "$end" | measured)
     json=$(<"$DIR/step.json")

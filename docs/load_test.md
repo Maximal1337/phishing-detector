@@ -39,10 +39,11 @@ is repeated once at the end of the night. What is void then waits for one more n
 **Rates**, in actions a second; four rows are a factor of 1.7:
 4.0 4.6 5.2 6.0 6.8 7.8 8.9 10.1 11.6 13.2 15.1 17.2 19.7 22.4 25.6 29.3 33.4 38.1 43.6 49.7 56.8 64.9 74.1 84.6 96.6.
 
-**A run** begins with a new container of the API and a warm-up of 6,000 actions at its first rate, 10 minutes at most. Then it
-goes up the rates. A step that failed is repeated once; the second failure ends the run, and the **maximum** is the last rate
-that passed. If the first rate fails twice, the run goes down until one passes. On the failed step the API must have used at
-least 80 % of its processor limit; otherwise something else was the limit, and the whole test stops.
+**A run** begins with a new container of the API and a warm-up of 6,000 actions at its first rate, 10 minutes at most. Then
+it goes up the rates. A step that failed is repeated once, with the same moments and mails; the second failure ends the run,
+and the **maximum** is the last rate that passed. If the first rate fails twice, the run goes down until one passes. On the
+failed step the API must have used at least 80 % of its processor limit; otherwise something else was the limit, and the
+whole test stops.
 
 **The order.** First a rehearsal with half a processor: 4 actions a second must pass and 96.6 must not, otherwise nothing else
 begins. One pilot for each size (3 minutes of warm-up, then a minute at every second rate until the first failure) only sets

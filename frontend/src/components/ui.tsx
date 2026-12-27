@@ -77,7 +77,7 @@ export function Banner({ children, tone = "amber" }: { children: ReactNode; tone
 }
 
 /** One line of text or a password, under its label; `hint` is read out with it. */
-export function Field({ label, value, onChange, type = "text", autoComplete, hint, autoFocus = false }: {
+export function Field({ label, value, onChange, type = "text", autoComplete, hint, autoFocus = false, readOnly }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -85,6 +85,7 @@ export function Field({ label, value, onChange, type = "text", autoComplete, hin
   autoComplete: "username" | "current-password" | "new-password" | "off";
   hint?: string;
   autoFocus?: boolean;
+  readOnly?: boolean;
 }) {
   const id = useId();
   return (
@@ -99,6 +100,7 @@ export function Field({ label, value, onChange, type = "text", autoComplete, hin
         autoCapitalize="none"
         spellCheck={false}
         autoFocus={autoFocus}
+        readOnly={readOnly}
         required
         aria-describedby={hint ? `${id}-hint` : undefined}
         className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
@@ -109,16 +111,18 @@ export function Field({ label, value, onChange, type = "text", autoComplete, hin
 }
 
 /** One of a few words; `empty` is the text for no choice yet. */
-export function Select<T extends string>({ label, value, options, onChange, empty }: {
+export function Select<T extends string>({ label, value, options, onChange, empty, disabled }: {
   label: string;
   value: T | null;
   options: readonly T[];
   onChange: (value: T) => void;
   empty?: string;
+  disabled?: boolean;
 }) {
   return (
     <select
       aria-label={label}
+        disabled={disabled}
       value={value ?? ""}
       onChange={(event) => onChange(event.target.value as T)}
       className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
@@ -160,19 +164,21 @@ export function HiddenName({ name }: { name: string }) {
 }
 
 /** The two fields for a new password, and what the server asks of it. */
-export function NewPasswordFields({ label, chosen, again, onChosen, onAgain, autoFocus = false }: {
+export function NewPasswordFields({ label, chosen, again, onChosen, onAgain, autoFocus = false, readOnly }: {
   label: string;
   chosen: string;
   again: string;
   onChosen: (value: string) => void;
   onAgain: (value: string) => void;
   autoFocus?: boolean;
+  readOnly?: boolean;
 }) {
   return (
     <>
       <Field label={label} type="password" autoComplete="new-password" value={chosen} onChange={onChosen} autoFocus={autoFocus}
-        hint="15 to 64 characters, not starting or ending with a space" />
-      <Field label="The same password again" type="password" autoComplete="new-password" value={again} onChange={onAgain} />
+        readOnly={readOnly} hint="15 to 64 characters, not starting or ending with a space" />
+      <Field label="The same password again" type="password" autoComplete="new-password" value={again} onChange={onAgain}
+        readOnly={readOnly} />
     </>
   );
 }

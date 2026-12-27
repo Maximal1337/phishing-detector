@@ -84,6 +84,36 @@ afterEach(() => {
 });
 
 describe("the scan page", () => {
+  it.each(["History", "Dashboard"])("refreshes %s when the scan finishes during its first load", async (page) => {
+    let finishScan!: (response: Response) => void;
+    let finishFirstRead!: (response: Response) => void;
+    let reads = 0;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (input) => {
+      const path = urlOf(input);
+      if (path === "/api/scan") {
+        return new Promise<Response>((resolve) => { finishScan = resolve; });
+      }
+      if (path.startsWith("/api/history")) {
+        if (++reads === 1) {
+          return new Promise<Response>((resolve) => { finishFirstRead = resolve; });
+        }
+        return json({ scans: HISTORY.scans.slice(0, 1) });
+      }
+      return json(VERSION);
+    }));
+    show("/");
+    fireEvent.change(screen.getByLabelText(/Raw email/), { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Scan" }));
+    await waitFor(() => expect(finishScan).toBeDefined());
+    fireEvent.click(screen.getByRole("link", { name: page }));
+    await waitFor(() => expect(reads).toBe(1));
+
+    finishScan(json(BODY_ONLY));
+    await waitFor(() => expect(reads).toBe(2));
+    finishFirstRead(json({ scans: [] }));
+    expect(await screen.findByText(page === "History" ? "1 of 1 scans shown" : /\(1 loaded\)/)).toBeTruthy();
+  });
+
   it("keeps a late response with the email that was submitted", async () => {
     api();
     show("/");

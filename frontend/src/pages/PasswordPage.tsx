@@ -41,8 +41,10 @@ export function PasswordPage({ person, become }: { person: Person; become: Becom
       <Card title="Change your password">
         <form onSubmit={submit} className="space-y-4">
           <HiddenName name={`${person.login}@${person.organisation}`} />
-          <Field label="Current password" type="password" autoComplete="current-password" value={current} onChange={setCurrent} />
-          <NewPasswordFields label="New password" chosen={chosen} again={again} onChosen={setChosen} onAgain={setAgain} />
+          <Field label="Current password" type="password" autoComplete="current-password" value={current} onChange={setCurrent}
+            readOnly={mutation.isPending} />
+          <NewPasswordFields label="New password" chosen={chosen} again={again} onChosen={setChosen} onAgain={setAgain}
+            readOnly={mutation.isPending} />
           <p className="text-xs text-slate-600">All your browsers are signed out, this one too.</p>
           {differ ? <Banner>The two passwords are not the same.</Banner> : null}
           {mutation.isError ? <Banner tone="red">{mutation.error.message}</Banner> : null}

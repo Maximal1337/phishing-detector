@@ -20,7 +20,12 @@ export function ScanPage() {
   const [pickerKey, setPickerKey] = useState(0); // a new picker after "Clear file", so the same file can be chosen again
   const mutation = useMutation({
     mutationFn: (input: { mode: Mode; text: string; file: File | null }) => scan(input.text, input.file),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["history"] }),
+    onSuccess: async () => {
+      // Invalidation alone reuses an unfinished first read, which can predate this scan.
+      const history = { queryKey: ["history"] };
+      await queryClient.cancelQueries(history);
+      await queryClient.invalidateQueries(history);
+    },
   });
 
   const textBytes = sentTextBytes(text);
