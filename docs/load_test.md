@@ -45,18 +45,27 @@ The first list ended at 96.6. A trial on another machine, before any run here, u
 would probably have passed the whole list; nobody looked at its answer times. (An earlier trial, whose times we did see, had
 mails that have been corrected since.)
 
-**A run** begins with a new container of the API and a warm-up of 6,000 actions at its first rate, 10 minutes at most. Then
-it goes up the rates. A step that failed is repeated once, with the same moments and mails; the second failure ends the run,
-and the **maximum** is the last rate that passed. If the first rate fails twice, the run goes down until one passes. On the
-failed step the API must have used at least 80 % of its processor limit; otherwise something else was the limit, and the
-whole test stops.
+**A run** begins with a new stack, so that each one meets the same history of 100,000 scans and an empty cache. The API then
+warms up for 10 minutes at the run's first rate, always with a whole processor; after that its container is cut down to the
+size under test. Then the run goes up the rates. A step that failed is repeated once, with the same moments and mails; the
+second failure ends the run, and the **maximum** is the last rate that passed. If the first rate fails twice, the run goes
+down until one passes. On the failed step the API must have used at least 80 % of its processor limit; otherwise something
+else was the limit, and the whole test stops.
+
+**Warm or cold.** A new JVM first runs code that it hasn't compiled yet, and compiling takes processor time. Both sizes are
+therefore measured with code that is equally warm. When the first rate of a run fails twice, the processor time for each
+planned action there is compared with the one on the last step of the same run: if it was higher by 15 % or more, the API was
+still cold, and the run is void and waits for another night. A new copy in use has no such help, and carries less until it is
+warm. In a trial on another machine, one with half a processor used all of it for about 6 minutes at 84.6 actions a second,
+and went down to its lasting 0.3 after 7 to 8; one with a whole processor needed about 4 minutes at 164.2.
 
 **The order.** First a rehearsal with half a processor: 4 actions a second must pass and 279.2 must not, otherwise nothing
-else begins. One pilot for each size (3 minutes of warm-up, then a minute at every second rate until the first failure) only
-sets the first rate of the runs: two rows below the last one that passed. If the stand-in for Cognito takes more than 80 % of
-its processor there or is held back by its limit, 26 % of the actions renew the sign-in in all later runs, and the results
-say so. Then six runs: ½, 1, 1, ½, ½, 1 processors, three pairs, each pair with its own seed. At last half an hour with half
-a processor at 60 % of the median of its three maxima.
+else begins. One pilot for each size (a minute at every second rate until the first failure) only sets the first rate of the
+runs: two rows below the last one that passed. These three share one stack, and before each of them a new API warms up at 4
+actions a second for 3 minutes. If the stand-in for Cognito takes more than 80 % of its processor in a pilot or is held back
+by its limit, 26 % of the actions renew the sign-in in all later runs, and the results say so. Then six runs: ½, 1, 1, ½, ½,
+1 processors, three pairs, each pair with its own seed. At last half an hour with half a processor at 60 % of the median of
+its three maxima, on a new stack and after the same warm-up as a run.
 
 **Half against one.** In each pair, how many rows further did the whole processor get? The median decides: 5 or more: it
 carries at least 1.7 times as much. 3 or fewer: less than that. Exactly 4: not clear, somewhere between 1.49 and 1.94 times.
