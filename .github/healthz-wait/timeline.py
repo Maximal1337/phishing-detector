@@ -3,11 +3,11 @@ import json, re, sys
 from collections import Counter, defaultdict
 from datetime import datetime
 base = sys.argv[1]; rows = [json.loads(l) for l in open(base + ".out") if l.startswith("{")]
-probes = [r for r in rows if r.get("probe") == 3]; result = rows[-1]
+every = [r for r in rows if r.get("probe") == 3]; probes = [r for r in every if not r.get("named")]; named = [r for r in every if r.get("named")]; result = rows[-1]
 start = min(p["wall"] for p in probes)
 q = lambda v, x: sorted(v)[min(len(v) - 1, int(x * len(v)))] if v else 0
-for name in ("connect", "answer"):
-    v = [p.get(name, p.get("gave_up", 60)) for p in probes]; print(name, "median %.3f p90 %.3f p95 %.3f max %.3f" % (q(v, .5), q(v, .9), q(v, .95), max(v)))
+for title, some, name in (("connect", probes, "connect"), ("answer", probes, "answer"), ("named: connect", named, "connect"), ("named: answer", named, "answer")):
+    v = [p.get(name, p.get("gave_up", 60)) for p in some] or [0]; print(title, len(v), "median %.3f p90 %.3f p95 %.3f max %.3f" % (q(v, .5), q(v, .9), q(v, .95), max(v)), "| over 1 s:", sum(x > 1 for x in v), "over 3 s:", sum(x > 3 for x in v))
 print("failed checks in a row", result["failed_checks_in_a_row"], "held", result["attacker"].get("held"), "during", result["during"]["health"])
 print("listen", next(r for r in rows if "listen" in r)["listen"])
 queue = [r for r in rows if "queue" in r and start <= r["wall"] <= start + 60]
@@ -15,6 +15,7 @@ print("accept queue max", max(r["queue"] for r in queue), "states max", {s: max(
 print("info", open(base + ".info").read().strip()); print("attacker", {k: v for k, v in result["attacker"].items()}, "first seconds", result["first_seconds"]["health"])
 print("sign_in", result["during"]["sign_in"], "scan", result["during"]["scan"])
 print("\nprobes, second:connect/answer"); print(" ".join(f"{p['wall'] - start:.0f}:{p.get('connect', -1):.2f}/{p.get('answer', p.get('gave_up', 60)):.1f}" for p in probes))
+if named: print("\nnamed probes, second:connect/answer"); print(" ".join(f"{p['wall'] - start:.0f}:{p.get('connect', -1):.2f}/{p.get('answer', p.get('gave_up', 60)):.1f}" for p in named))
 print("\nsecond:accept queue/ESTABLISHED/SYN_RECV/CLOSE_WAIT"); print(" ".join(f"{r['wall'] - start:.0f}:{r['queue']}/" + "/".join(str(r["states"].get(s, 0)) for s in ("01", "03", "08")) for r in queue[::3]))
 def dump(path):
     """The places where the threads of a dump wait, the most frequent first."""
@@ -26,7 +27,11 @@ def dump(path):
         lock = next((l.strip()[2:].split("@")[0] for l in rest if "waiting to lock" in l), ""); frames = [l.strip()[3:].split("(")[0].split("/")[-1] for l in rest if l.strip().startswith("at ")]
         places[f"{m[3]} {'virtual' if m[2] else m[1]} {lock} {' < '.join('.'.join(f.split('.')[-2:]) for f in [f for f in frames if not f.startswith(skip)][:5])}"] += 1
     return places
+blocks = []  # for each dump: when it began, and what each thread did
 for i in (1, 2, 3):
+    try:
+        text = open(f"{base}.td{i}.txt", errors="replace").read(); blocks.append({int(m[1]): m[0] for m in re.finditer(r"^#(\d+) .*?(?=^#\d+ |\Z)", text, re.M | re.S)})
+    except OSError: pass
     try: print(f"\ndump {i}"); [print(f"{n:4} {p}") for p, n in dump(f"{base}.td{i}.txt").most_common(9)]
     except OSError: pass
 try: events = json.load(open(base + ".events.json"))["recording"]["events"]
@@ -63,12 +68,24 @@ for kind in ("JavaMonitorEnter", "ThreadPark", "VirtualThreadPinned"):
 read, wrote = defaultdict(list), defaultdict(list)
 for v in by["SocketRead"]: read[v["port"]].append(v)
 for v in by["SocketWrite"]: wrote[v["port"]].append(v)
+def in_dumps(t):
+    found = []
+    for i, block in enumerate(blocks, 1):
+        if t in block: found.append(f"dump {i}: {'waits at ' + (re.search(r'waiting to lock <(.*?)@', block[t]) or ['', 'no lock'])[1]}{' in requestId' if 'RequestContextFilter.requestId' in block[t] else ''}")
+    return ", ".join(found)
+# How long after the request the thread started, and how long the thread itself took from its first read to its first write.
+for title, some in (("ordinary", probes), ("named", named)):
+    begun, inside = [], []
+    for p in some:
+        r = [v for v in read[p.get("port")] if v["t"] >= p["wall"] - 0.1]; w = [v for v in wrote[p.get("port")] if v["t"] >= p["wall"] - 0.1]
+        if r and w: inside.append(w[0]["t"] - r[0]["t"]); begun.append(r[0]["t"] - p["wall"] - p.get("connect", 0))
+    if inside: print(f"{title}: {len(inside)} matched; request to first read p50 {q(begun, .5):.3f} p95 {q(begun, .95):.3f} max {max(begun):.2f}; first read to first write p50 {q(inside, .5):.3f} p95 {q(inside, .95):.3f} max {max(inside):.2f}")
 print("\nprobe at, connect, answer | from the request to: the thread's start, the first read, the first write | the thread's waits")
 for p in probes:
-    if p.get("answer", 60) < float(sys.argv[2] if len(sys.argv) > 2 else 3): continue
+    if p.get("answer", 60) < float(sys.argv[2] if len(sys.argv) > 2 else 1): continue
     sent = p["wall"] + p.get("connect", 0)
     r = [v for v in read[p.get("port")] if v["t"] >= p["wall"] - 0.1]; w = [v for v in wrote[p.get("port")] if v["t"] >= p["wall"] - 0.1]
     t = thread(r[0]) if r else None
     show = lambda x: f"{x - sent:6.2f}" if x else "     -"
     print(f"{p['wall'] - start:5.1f} {p.get('connect', -1):6.3f} {p.get('answer', p.get('gave_up')):6.2f} | {show(began.get(t))} {show(r[0]['t'] if r else 0)} {show(w[0]['t'] if w else 0)} |",
-          "; ".join(f"{k} {c.split('.')[-1]} {d:.2f} s from {a - sent:.2f}" for a, d, k, c, _ in sorted(waits[t]) if d > 0.1 and a >= p["wall"] - 1) if t else "never read")
+          "; ".join(f"{k} {c.split('.')[-1]} {d:.2f} s from {a - sent:.2f}" for a, d, k, c, _ in sorted(waits[t]) if d > 0.1 and a >= p["wall"] - 1) if t else "never read", in_dumps(t))

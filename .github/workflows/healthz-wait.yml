@@ -26,8 +26,8 @@ jobs:
         run: bash .github/healthz-wait/attack.sh up
       - name: slow-form 500, with a recording
         run: |
-          bash .github/healthz-wait/attack.sh d1 phishdet-api-old yes slow-form --connections 500
-          python3 .github/healthz-wait/notices.py d1 out/d1.txt
+          NAMED=1 bash .github/healthz-wait/attack.sh d2 phishdet-api-old yes slow-form --connections 500
+          python3 .github/healthz-wait/notices.py d2 out/d2.txt
       - name: What went wrong, if anything
         if: always()
         run: |
