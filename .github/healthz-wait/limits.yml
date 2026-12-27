@@ -7,6 +7,10 @@ services:
     cpus: 0.5
     environment:
       ACCESS_TOKEN_MAX_AGE: "300"
+  api-b:
+    pull_policy: never
+    build: !reset null
+    cpus: 0.5
   detector:
     cpus: 0.5
     mem_limit: 1g

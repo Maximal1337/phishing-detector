@@ -1,5 +1,5 @@
-# Temporary, only on the branch healthz-wait and deleted before it is merged: why does /healthz wait for up to 38 s next to
-# 500 slow forms? One API with half a processor and 2 GB, as on ECS, on GitHub's machine.
+# Temporary, only on the branch healthz-wait and deleted before it is merged: /healthz next to 500 slow forms, before and after
+# the change of the request id. One API with half a processor and 2 GB, as on ECS, on GitHub's machine.
 name: healthz-wait
 
 on:
@@ -17,26 +17,42 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Images
+          fetch-depth: 0
+      - name: Images, of main and of this branch
         run: |
-          docker build --quiet --provenance=false --sbom=false -t phishdet-api-old -f backend/Dockerfile .
+          git worktree add -q ../old origin/main
+          docker build --quiet --provenance=false --sbom=false -t phishdet-api-old -f ../old/backend/Dockerfile ../old
+          docker build --quiet --provenance=false --sbom=false -t phishdet-api-new -f backend/Dockerfile .
           docker tag phishdet-api-old phishdet-test-api
           docker compose -p phishdet-test -f compose.test.yml --profile tools build --quiet detector cognito runner
       - name: Stack and people
         run: bash .github/healthz-wait/attack.sh up
-      - name: slow-form 500, with a recording
+      - name: Three pairs of slow-form 500
         run: |
-          NAMED=1 bash .github/healthz-wait/attack.sh d2 phishdet-api-old yes slow-form --connections 500
-          python3 .github/healthz-wait/notices.py d2 out/d2.txt
+          for run in old1 new1 new2 old2 old3 new3; do
+            bash .github/healthz-wait/attack.sh $run phishdet-api-${run%?} dumps slow-form --connections 500
+          done
+          python3 .github/healthz-wait/compare.py old1 new1 old2 new2 old3 new3 | tee out/pairs.txt
+          python3 .github/healthz-wait/notices.py pairs out/pairs.txt
+      - name: Two other attacks on the new image
+        run: |
+          bash .github/healthz-wait/attack.sh big phishdet-api-new dumps big-form --connections 500
+          bash .github/healthz-wait/attack.sh tail phishdet-api-new dumps form-tail --connections 100 --accounts 2
+          python3 .github/healthz-wait/compare.py big tail | tee out/others.txt
+          for r in new1 new2 new3 big tail; do echo "== $r"; sed -n '/^dump 1/,$p' out/$r.txt | cut -c1-230 | head -n 34; done >> out/others.txt
+          python3 .github/healthz-wait/notices.py others out/others.txt
+      - name: Six fresh starts of the new image
+        run: |
+          bash .github/healthz-wait/starts.sh phishdet-api-new 6
+          python3 .github/healthz-wait/notices.py starts out/starts.txt
       - name: What went wrong, if anything
         if: always()
         run: |
-          nproc; free -m; docker ps -a; ls -la out || true
-          tail -n 15 out/*.err out/*.jcmd > out/errors.txt 2>&1 || true
+          (docker ps -a --format '{{.Names}} {{.Status}}'; tail -n 5 out/*.err) > out/errors.txt 2>&1 || true
           python3 .github/healthz-wait/notices.py errors out/errors.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: healthz-wait
+          name: healthz-wait-pairs
           path: out/
           retention-days: 7
