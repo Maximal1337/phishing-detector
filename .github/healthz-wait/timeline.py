@@ -8,6 +8,8 @@ start = min(p["wall"] for p in probes)
 q = lambda v, x: sorted(v)[min(len(v) - 1, int(x * len(v)))] if v else 0
 for title, some, name in (("connect", probes, "connect"), ("answer", probes, "answer"), ("named: connect", named, "connect"), ("named: answer", named, "answer")):
     v = [p.get(name, p.get("gave_up", 60)) for p in some] or [0]; print(title, len(v), "median %.3f p90 %.3f p95 %.3f max %.3f" % (q(v, .5), q(v, .9), q(v, .95), max(v)), "| over 1 s:", sum(x > 1 for x in v), "over 3 s:", sum(x > 3 for x in v))
+for title, some in (("ordinary", probes), ("named", named)):
+    late = [p["wall"] - start for p in some if p.get("answer", p.get("gave_up", 60)) > 3]; print(title, "over 3 s: in the first 15 s", sum(x < 15 for x in late), "after", sum(x >= 15 for x in late))
 print("failed checks in a row", result["failed_checks_in_a_row"], "held", result["attacker"].get("held"), "during", result["during"]["health"])
 print("listen", next(r for r in rows if "listen" in r)["listen"])
 queue = [r for r in rows if "queue" in r and start <= r["wall"] <= start + 60]
@@ -28,12 +30,12 @@ def dump(path):
         places[f"{m[3]} {'virtual' if m[2] else m[1]} {lock} {' < '.join('.'.join(f.split('.')[-2:]) for f in [f for f in frames if not f.startswith(skip)][:5])}"] += 1
     return places
 blocks = []  # for each dump: when it began, and what each thread did
-for i in (1, 2, 3):
+for i in (1, 2, 3, 4):
     try:
         text = open(f"{base}.td{i}.txt", errors="replace").read(); blocks.append({int(m[1]): m[0] for m in re.finditer(r"^#(\d+) .*?(?=^#\d+ |\Z)", text, re.M | re.S)})
-    except OSError: pass
-    try: print(f"\ndump {i}"); [print(f"{n:4} {p}") for p, n in dump(f"{base}.td{i}.txt").most_common(9)]
-    except OSError: pass
+    except OSError: continue
+    try: print(f"\ndump {i}, begun at {datetime.fromisoformat(text.splitlines()[1][:26] + '+00:00').timestamp() - start:.1f} s"); [print(f"{n:4} {p}") for p, n in dump(f"{base}.td{i}.txt").most_common(9)]
+    except (OSError, IndexError): pass
 try: events = json.load(open(base + ".events.json"))["recording"]["events"]
 except OSError: sys.exit()
 def when(s):
@@ -81,11 +83,13 @@ for title, some in (("ordinary", probes), ("named", named)):
         if r and w: inside.append(w[0]["t"] - r[0]["t"]); begun.append(r[0]["t"] - p["wall"] - p.get("connect", 0))
     if inside: print(f"{title}: {len(inside)} matched; request to first read p50 {q(begun, .5):.3f} p95 {q(begun, .95):.3f} max {max(begun):.2f}; first read to first write p50 {q(inside, .5):.3f} p95 {q(inside, .95):.3f} max {max(inside):.2f}")
 print("\nprobe at, connect, answer | from the request to: the thread's start, the first read, the first write | the thread's waits")
-for p in probes:
+for p in probes + named:
     if p.get("answer", 60) < float(sys.argv[2] if len(sys.argv) > 2 else 1): continue
     sent = p["wall"] + p.get("connect", 0)
     r = [v for v in read[p.get("port")] if v["t"] >= p["wall"] - 0.1]; w = [v for v in wrote[p.get("port")] if v["t"] >= p["wall"] - 0.1]
     t = thread(r[0]) if r else None
     show = lambda x: f"{x - sent:6.2f}" if x else "     -"
-    print(f"{p['wall'] - start:5.1f} {p.get('connect', -1):6.3f} {p.get('answer', p.get('gave_up')):6.2f} | {show(began.get(t))} {show(r[0]['t'] if r else 0)} {show(w[0]['t'] if w else 0)} |",
+    print(f"{'named' if p.get('named') else '     '} {p['wall'] - start:5.1f} {p.get('connect', -1):6.3f} {p.get('answer', p.get('gave_up')):6.2f} | {show(began.get(t))} {show(r[0]['t'] if r else 0)} {show(w[0]['t'] if w else 0)} |",
           "; ".join(f"{k} {c.split('.')[-1]} {d:.2f} s from {a - sent:.2f}" for a, d, k, c, _ in sorted(waits[t]) if d > 0.1 and a >= p["wall"] - 1) if t else "never read", in_dumps(t))
+    for i, block in enumerate(blocks, 1):  # what a slow probe's own thread did
+        if t in block: print(f"        dump {i}: " + " < ".join([l.strip() for l in block[t].splitlines()[1:]][:14])[:900])

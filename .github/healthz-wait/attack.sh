@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Temporary. attack.sh up | attack.sh NAME IMAGE yes|dumps|no ATTACK ARGS...: one attack of contract_tests/slow_clients.py against a
 # fresh API, into out/NAME.*; with "yes" also a flight recording and three thread dumps, with "dumps" only these.
-# NAMED=1: as many probes again with a X-Request-Id of their own.
+# DUMPS="1 2 3 5": the dumps at these seconds of the attack, by a container that is up already. NAMED=1: as many probes again with a X-Request-Id of their own.
 set -uo pipefail
 cd "$(dirname "$0")/../.."; mkdir -p out
 A=phishdet-test-api-1
@@ -29,7 +29,14 @@ if [[ $jfr == yes ]]; then
 fi
 timeout 480 docker compose -p phishdet-test -f compose.test.yml -f .github/healthz-wait/limits.yml --profile tools \
   run --rm -T -e NAMED=${NAMED:-} slow-clients python /tools/waits.py "$@" --seconds 60 --warm-up 30 --alone 30 >"$f.out" 2>"$f.err" & w=$!
-if [[ $jfr != no ]]; then
+if [[ -n ${DUMPS:-} ]]; then
+  J=$(docker run -d --rm --cpus 1 --memory 512m --pids-limit 300 --read-only --tmpfs /tmp --network none --security-opt no-new-privileges --cap-drop ALL --user 10001 --pid "container:$A" "$JDK" sleep 600)
+  until grep -q '^PHASE 3' "$f.out" || ! kill -0 $w 2>/dev/null; do sleep 0.05; done
+  i=0; all=()
+  for s in $DUMPS; do i=$((i + 1)); (sleep "$s"; docker exec "$J" jcmd 1 Thread.dump_to_file -overwrite /tmp/td$i.txt >>"$f.jcmd" 2>&1) & all+=($!); done
+  wait "${all[@]}"; docker rm -f "$J" >/dev/null
+  for i in $(seq $i); do docker exec $A cat /tmp/td$i.txt >"$f.td$i.txt"; done
+elif [[ $jfr != no ]]; then
   until grep -q '^PHASE 3' "$f.out" || ! kill -0 $w 2>/dev/null; do sleep 0.5; done
   for i in 1 2 3; do
     sleep 12; jdk jcmd 1 Thread.dump_to_file -overwrite /tmp/td$i.txt >>"$f.jcmd" 2>&1; docker exec $A cat /tmp/td$i.txt >"$f.td$i.txt"
@@ -42,6 +49,8 @@ if [[ $jfr == yes ]]; then
     JavaMonitorEnter,VirtualThreadStart,VirtualThreadPinned,VirtualThreadSubmitFailed,ThreadPark,SocketRead,SocketWrite,GarbageCollection,CPUTimeSample \
     "/in/$(basename "$f").jfr" >"$f.events.json"
 fi
-echo "exit $code, API $(docker inspect -f '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.RestartCount}} {{.State.OOMKilled}} {{.State.Status}} {{.State.Health.Status}}' $A)" >"$f.info"
+echo "peak of memory and of processes $(docker exec $A cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/pids.peak 2>&1 | tr '\n' ' ')" >"$f.info"
+echo "state $(docker inspect -f 'code {{.State.ExitCode}} error "{{.State.Error}}" started {{.State.StartedAt}} finished {{.State.FinishedAt}}' $A)" >>"$f.info"
+echo "exit $code, API $(docker inspect -f '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.RestartCount}} {{.State.OOMKilled}} {{.State.Status}} {{.State.Health.Status}}' $A)" >>"$f.info"
 docker logs $A >"$f.log" 2>&1
-python3 .github/healthz-wait/timeline.py "$f" >"$f.txt" 2>&1
+python3 .github/healthz-wait/timeline.py "$f" >"$f.txt" 2>&1 || echo "no timeline of $f"

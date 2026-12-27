@@ -8,8 +8,31 @@ on:
 
 permissions:
   contents: read
+  actions: read # the files that an earlier run kept
 
 jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: healthz-wait-pairs
+          path: out/
+          run-id: "52075974628"
+          github-token: ${{ github.token }}
+      - name: The six runs of the earlier try
+        run: |
+          python3 .github/healthz-wait/compare.py old1 new1 new2 old2 old3 new3 > out/pairs.txt 2>&1 || true
+          python3 .github/healthz-wait/notices.py kept-pairs out/pairs.txt
+      - name: How the API stopped
+        run: |
+          python3 .github/healthz-wait/stopped.py new3 > out/stop.txt 2>&1 || true
+          python3 .github/healthz-wait/notices.py kept-stop out/stop.txt
+
   measure:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -18,41 +41,46 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Images, of main and of this branch
+      - name: Images, of main before this branch and of this branch
         run: |
-          git worktree add -q ../old origin/main
+          git worktree add -q ../old "$(git merge-base HEAD origin/main)"
           docker build --quiet --provenance=false --sbom=false -t phishdet-api-old -f ../old/backend/Dockerfile ../old
           docker build --quiet --provenance=false --sbom=false -t phishdet-api-new -f backend/Dockerfile .
           docker tag phishdet-api-old phishdet-test-api
           docker compose -p phishdet-test -f compose.test.yml --profile tools build --quiet detector cognito runner
       - name: Stack and people
-        run: bash .github/healthz-wait/attack.sh up
-      - name: Three pairs of slow-form 500
+        run: |
+          mkdir -p out
+          nohup docker events --filter type=container --filter event=die --filter event=oom --filter event=kill \
+            --format '{{.TimeNano}} {{.Action}} {{.Actor.Attributes.name}} {{.Actor.Attributes.exitCode}}' > out/events.txt 2>&1 &
+          bash .github/healthz-wait/attack.sh up
+      - name: Three pairs of slow-form 500, without dumps
         run: |
           for run in old1 new1 new2 old2 old3 new3; do
-            bash .github/healthz-wait/attack.sh $run phishdet-api-${run%?} dumps slow-form --connections 500
+            bash .github/healthz-wait/attack.sh $run phishdet-api-${run%?} no slow-form --connections 500 || true
+            python3 .github/healthz-wait/compare.py $run > out/$run.line 2>&1 || true
+            python3 .github/healthz-wait/notices.py $run out/$run.line
           done
-          python3 .github/healthz-wait/compare.py old1 new1 old2 new2 old3 new3 | tee out/pairs.txt
+          python3 .github/healthz-wait/compare.py old1 new1 old2 new2 old3 new3 2>&1 | grep '^pair' > out/pairs.txt || true
           python3 .github/healthz-wait/notices.py pairs out/pairs.txt
       - name: Two other attacks on the new image
         run: |
-          bash .github/healthz-wait/attack.sh big phishdet-api-new dumps big-form --connections 500
-          bash .github/healthz-wait/attack.sh tail phishdet-api-new dumps form-tail --connections 100 --accounts 2
-          python3 .github/healthz-wait/compare.py big tail | tee out/others.txt
-          for r in new1 new2 new3 big tail; do echo "== $r"; sed -n '/^dump 1/,$p' out/$r.txt | cut -c1-230 | head -n 34; done >> out/others.txt
+          bash .github/healthz-wait/attack.sh big phishdet-api-new no big-form --connections 500 || true
+          bash .github/healthz-wait/attack.sh tail phishdet-api-new no form-tail --connections 100 --accounts 2 || true
+          python3 .github/healthz-wait/compare.py big tail > out/others.txt 2>&1 || true
           python3 .github/healthz-wait/notices.py others out/others.txt
       - name: Six fresh starts of the new image
         run: |
-          bash .github/healthz-wait/starts.sh phishdet-api-new 6
+          bash .github/healthz-wait/starts.sh phishdet-api-new 6 || true
           python3 .github/healthz-wait/notices.py starts out/starts.txt
-      - name: What went wrong, if anything
+      - name: Which containers stopped, and what went wrong
         if: always()
         run: |
-          (docker ps -a --format '{{.Names}} {{.Status}}'; tail -n 5 out/*.err) > out/errors.txt 2>&1 || true
+          (docker ps -a --format '{{.Names}} {{.Status}}'; grep 'api-1' out/events.txt; tail -n 3 out/*.err) > out/errors.txt 2>&1 || true
           python3 .github/healthz-wait/notices.py errors out/errors.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: healthz-wait-pairs
+          name: healthz-wait-pairs-2
           path: out/
           retention-days: 7
