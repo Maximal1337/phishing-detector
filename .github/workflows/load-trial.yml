@@ -1,0 +1,48 @@
+# Temporary, only on the branch load-trial, which is never merged: does scripts/load.sh work from end to end? The numbers of
+# this small machine mean nothing.
+name: load-trial
+
+on:
+  push:
+    branches: [load-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A step that must pass and one that can't
+        env:
+          CORES: 2-3
+          MIN_IDLE: "0" # four processors: the second step may use them all
+          WARM: "720"
+          SEED: trial
+        run: |
+          code=0; bash scripts/load.sh run out/run 0.5 4.0 96.6 || code=$?
+          echo "exit $code" >> out/run/load.log
+          echo "left: $(docker ps -aq | wc -l) containers, $(docker volume ls -q | grep -c phishdet-load) volumes, $(docker network ls --format '{{.Name}}' | grep -c phishdet-load) networks" >> out/run/load.log
+          exit "$code"
+      - name: Its lines on the page
+        if: always()
+        run: |
+          grep -E '^20|^left|^exit|rror' out/run/load.log > out/lines.txt; cat out/run/steps.jsonl >> out/lines.txt
+          tail -n 12 out/run/watch.log >> out/lines.txt; nproc >> out/lines.txt
+          python3 .github/load-trial/notices.py run out/lines.txt
+      - name: The leading process is killed
+        if: always()
+        run: |
+          bash .github/load-trial/killed.sh > out/killed.txt 2>&1 || true
+          tail -n 5 out/killed.out >> out/killed.txt
+          python3 .github/load-trial/notices.py killed out/killed.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: load-trial
+          path: out/
+          retention-days: 7
