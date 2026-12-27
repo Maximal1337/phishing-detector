@@ -12,28 +12,29 @@ permissions:
 jobs:
   trial:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: A step that must pass and one that can't
+      - name: Half a processor, then a whole one
         env:
           CORES: 2-3
-          MIN_IDLE: "0" # four processors: the second step may use them all
-          WARM: "720"
-          SEED: trial
+          MIN_IDLE: "0" # four processors: the stack may use them all
+          SEED: trial-2
         run: |
-          code=0; bash scripts/load.sh run out/run 0.5 4.0 96.6 || code=$?
-          echo "exit $code" >> out/run/load.log
-          echo "left: $(docker ps -aq | wc -l) containers, $(docker volume ls -q | grep -c phishdet-load) volumes, $(docker network ls --format '{{.Name}}' | grep -c phishdet-load) networks" >> out/run/load.log
+          code=0
+          bash scripts/load.sh run out/half 0.5 22.4 33.4 43.6 >/dev/null || code=$?
+          bash scripts/load.sh run out/whole 1.0 64.9 84.6 >/dev/null || code=$?
+          echo "exit $code" > out/lines.txt
+          echo "left: $(docker ps -aq | wc -l) containers, $(docker volume ls -q | grep -c phishdet-load) volumes, $(docker network ls --format '{{.Name}}' | grep -c phishdet-load) networks" >> out/lines.txt
           exit "$code"
-      - name: Its lines on the page
+      - name: Its lines on the page, without any times
         if: always()
         run: |
-          grep -E '^20|^left|^exit|rror' out/run/load.log > out/lines.txt; cat out/run/steps.jsonl >> out/lines.txt
-          tail -n 12 out/run/watch.log >> out/lines.txt; nproc >> out/lines.txt
-          python3 .github/load-trial/notices.py run out/lines.txt
+          grep -hE 'exit [0-9]|rror' out/*/load.log | tail -n 5 >> out/lines.txt || true
+          python3 .github/load-trial/valid.py out/*/steps.jsonl >> out/lines.txt
+          python3 .github/load-trial/notices.py valid out/lines.txt
       - name: The leading process is killed
         if: always()
         run: |
