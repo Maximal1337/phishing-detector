@@ -1,0 +1,42 @@
+# Temporary, only on the branch healthz-wait and deleted before it is merged: why does /healthz wait for up to 38 s next to
+# 500 slow forms? One API with half a processor and 2 GB, as on ECS, on GitHub's machine.
+name: healthz-wait
+
+on:
+  push:
+    branches: [healthz-wait]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Images
+        run: |
+          docker build --quiet --provenance=false --sbom=false -t phishdet-api-old -f backend/Dockerfile .
+          docker tag phishdet-api-old phishdet-test-api
+          docker compose -p phishdet-test -f compose.test.yml --profile tools build --quiet detector cognito runner
+      - name: Stack and people
+        run: bash .github/healthz-wait/attack.sh up
+      - name: slow-form 500, with a recording
+        run: |
+          bash .github/healthz-wait/attack.sh d1 phishdet-api-old yes slow-form --connections 500
+          python3 .github/healthz-wait/notices.py d1 out/d1.txt
+      - name: What went wrong, if anything
+        if: always()
+        run: |
+          nproc; free -m; docker ps -a; ls -la out || true
+          tail -n 15 out/*.err out/*.jcmd > out/errors.txt 2>&1 || true
+          python3 .github/healthz-wait/notices.py errors out/errors.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: healthz-wait
+          path: out/
+          retention-days: 7

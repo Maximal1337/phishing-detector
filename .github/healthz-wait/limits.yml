@@ -1,0 +1,27 @@
+# Temporary, with .github/workflows/healthz-wait.yml: the limits of ECS for the stack of compose.test.yml.
+services:
+  api:
+    image: ${API_IMAGE:-phishdet-api-old}
+    pull_policy: never
+    build: !reset null
+    cpus: 0.5
+    environment:
+      ACCESS_TOKEN_MAX_AGE: "300"
+  detector:
+    cpus: 0.5
+    mem_limit: 1g
+    memswap_limit: 1g
+  db-java:
+    cpus: 1
+  cache-java:
+    cpus: 0.5
+  cognito:
+    cpus: 0.75
+  slow-clients:
+    cpus: 2
+    pids_limit: 1500
+    volumes:
+      - ./.github/healthz-wait:/tools:ro
+  runner:
+    volumes:
+      - ./.github/healthz-wait:/tools:ro
