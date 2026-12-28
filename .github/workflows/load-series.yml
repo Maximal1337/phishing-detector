@@ -1,0 +1,103 @@
+# Temporary, only on branches that are never merged: the series of docs/load_test.md on this machine (.github/load-series/rule.md).
+# load-series-trial tries the scripts with short steps; load-series-1 and load-series-2 are the long jobs, on the same commit.
+name: load-series
+
+on:
+  push:
+    branches: [load-series-trial, load-series-1, load-series-2]
+
+permissions:
+  contents: read
+
+env:
+  TESTED: 7c6cb158130ac32e36cfadd5a31cfe65dcffd4ae
+  CORES: 2-3
+  MIN_IDLE: "0" # nobody else is on this machine: a full one makes a step invalid, but stops nothing
+  OUT: out/series
+
+jobs:
+  series:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.ref_name == 'load-series-trial' && 40 || 350 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The machine and the commit
+        run: |
+          mkdir -p "$OUT"; date +%s >"$OUT/begun"
+          git diff --quiet "$TESTED" HEAD -- . ':(exclude).github' || { echo "::error::this isn't the commit under test"; exit 8; }
+          model=$(lscpu | awk -F': *' '/^Model name|^Thread|^Core|^L3|^Hypervisor/ {printf "%s; ", $2}')
+          echo "::notice title=machine::$model$(nproc) processors, $(free -m | awk '/^Mem/ {print $2}') MB, $(uname -r), image $ImageVersion"
+      - name: Short steps for a trial of the scripts
+        if: github.ref_name == 'load-series-trial'
+        run: |
+          cat >>"$GITHUB_ENV" <<'END'
+          ONLY_RATES=4.0 22.4 64.9 126.0 187.5 214.1 279.2
+          RUN_STEP=40 10
+          PILOT_STEP=20 5
+          HALF_STEP=60 10
+          PILOT_WARM=240
+          RUN_WARM=320
+          PROBE_SECONDS=20
+          LAST_RUN=22
+          LEAST_RUNS=1
+          END=36
+          END
+      - name: Images
+        run: bash .github/load-series/series.sh "$OUT" build
+      - name: Trial, a probe that refuses the machine
+        if: github.ref_name == 'load-series-trial'
+        run: |
+          code=0; MOST_GAPS=-1 bash .github/load-series/series.sh out/refused probe start || code=$?
+          [ "$code" = 10 ]
+      - name: Probe at the start
+        run: bash .github/load-series/series.sh "$OUT" probe start
+      - name: Rehearsal and pilots
+        run: bash .github/load-series/series.sh "$OUT" pilots
+      - name: Run, first
+        run: bash .github/load-series/series.sh "$OUT" next
+      - name: Run, second
+        run: bash .github/load-series/series.sh "$OUT" next
+      - name: Run, third
+        run: bash .github/load-series/series.sh "$OUT" next
+      - name: Run, fourth
+        run: bash .github/load-series/series.sh "$OUT" next
+      - name: Run, fifth
+        run: bash .github/load-series/series.sh "$OUT" next
+      - name: Run, sixth
+        run: bash .github/load-series/series.sh "$OUT" next
+      - name: Void runs once more, first
+        run: bash .github/load-series/series.sh "$OUT" next
+      - name: Void runs once more, second
+        run: bash .github/load-series/series.sh "$OUT" next
+      - name: Trial, a run that the job's end cuts off
+        if: github.ref_name == 'load-series-trial'
+        run: |
+          cp -r "$OUT" out/cut; code=0
+          LAST_RUN=999 END=$((($(date +%s) - $(cat "$OUT/begun")) / 60 + 3)) bash .github/load-series/series.sh out/cut next || code=$?
+          [ "$code" = 124 ] && cmp "$OUT/results" out/cut/results
+      - name: Half an hour
+        run: bash .github/load-series/series.sh "$OUT" half-hour
+      - name: Probe at the end
+        if: ${{ !cancelled() }}
+        run: bash .github/load-series/series.sh "$OUT" probe end
+      - name: Nothing is left
+        if: ${{ !cancelled() }}
+        run: |
+          sleep 10
+          left=$(docker ps -aq; docker volume ls -q -f label=com.docker.compose.project=phishdet-load
+            docker network ls -q -f label=com.docker.compose.project=phishdet-load)
+          echo "::notice title=left over::containers, volumes and networks: ${left:-none}; minute $((($(date +%s) - $(cat "$OUT/begun")) / 60))"
+          [ -z "$left" ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ github.ref_name }}
+          path: |
+            out/*/results
+            out/*/*.jsonl
+            out/*/load.log
+            out/*/watch.log
+          retention-days: 30
