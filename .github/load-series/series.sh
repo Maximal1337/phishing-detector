@@ -113,10 +113,11 @@ rehearse() {  # 4 actions a second must pass, the last rate must not, and each n
     for part in machine_idle others cpu at_limit api_peak_mb scans_in_1s failed failures sent_in_50ms scan history page; do
         [[ $(grep -c "\"$part\": " <<<"$last") == 2 ]] || leave 8 "$part is missing in steps.jsonl"
     done
+    last=$(sed 's/.*"cpu": {\([^}]*\)}.*/\1/' <<<"$last")  # the same names stand in at_limit too
     for part in db-java cache-java detector runner api; do
         [[ $(grep -c "\"$part\": [0-9.]*[1-9]" <<<"$last") == 2 ]] || leave 8 "$part has no processor time"
     done  # cognito works only when somebody's sign-in is renewed: 0.000 of a processor is an honest number for it
-    [[ $(grep -c '"cognito": [0-9]' <<<"$last") == 2 ]] || leave 8 "cognito is missing in steps.jsonl"
+    [[ $(grep -c '"cognito": [0-9]' <<<"$last") == 2 ]] || leave 8 "cognito has no number of processors"
     save rehearsal passed
 }
 

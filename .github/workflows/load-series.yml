@@ -18,7 +18,7 @@ env:
 jobs:
   series:
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.ref_name == 'load-series-trial' && 40 || 350 }}
+    timeout-minutes: ${{ github.ref_name == 'load-series-trial' && 50 || 350 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,9 +41,10 @@ jobs:
           PILOT_WARM=240
           RUN_WARM=320
           PROBE_SECONDS=20
+          LAST_PAIR=22
           LAST_RUN=22
           LEAST_RUNS=1
-          END=36
+          END=46
           END
       - name: Images
         run: bash .github/load-series/series.sh "$OUT" build
@@ -72,11 +73,20 @@ jobs:
         run: bash .github/load-series/series.sh "$OUT" next
       - name: Void runs once more, second
         run: bash .github/load-series/series.sh "$OUT" next
+      - name: Trial, a step that a full machine makes invalid
+        if: github.ref_name == 'load-series-trial'
+        run: | # if no rate has filled this machine, one more run for which it counts as full below 99 % idle
+          full='"not_valid": "[^"]*machine'
+          grep -q "$full" "$OUT/steps.jsonl" && { echo "::notice title=full machine::by the load itself"; exit; }
+          cp -r "$OUT" out/full
+          LEAST_IDLE=0.99 LAST_PAIR=999 LAST_RUN=999 bash .github/load-series/series.sh out/full next
+          grep -q "$full" out/full/steps.jsonl
       - name: Trial, a run that the job's end cuts off
         if: github.ref_name == 'load-series-trial'
-        run: |
+        run: | # in the warm-up: a step that wouldn't fit before the end doesn't begin
           cp -r "$OUT" out/cut; code=0
-          LAST_RUN=999 END=$((($(date +%s) - $(cat "$OUT/begun")) / 60 + 3)) bash .github/load-series/series.sh out/cut next || code=$?
+          export RUN_WARM=999999 LAST_PAIR=999 LAST_RUN=999 END=$((($(date +%s) - $(cat "$OUT/begun")) / 60 + 4))
+          bash .github/load-series/series.sh out/cut next || code=$?
           [ "$code" = 124 ] && cmp "$OUT/results" out/cut/results
       - name: Half an hour
         run: bash .github/load-series/series.sh "$OUT" half-hour
